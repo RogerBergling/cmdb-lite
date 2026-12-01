@@ -1,9 +1,14 @@
 package main
 
 import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func validAgentHost() agentHost {
@@ -21,6 +26,69 @@ func validAgentHost() agentHost {
 		CPUCores:      8,
 		MemoryMB:      16384,
 		KernelVersion: "6.8.0",
+	}
+}
+
+type countingBody struct {
+	reads int
+}
+
+func (b *countingBody) Read([]byte) (int, error) {
+	b.reads++
+	return 0, io.EOF
+}
+
+func (b *countingBody) Close() error {
+	return nil
+}
+
+func TestAgentReportAuthenticatesBeforeReadingBody(t *testing.T) {
+	requests, requestsWriter := io.Pipe()
+	responsesReader, responsesWriter := io.Pipe()
+	defer requests.Close()
+	defer requestsWriter.Close()
+	defer responsesReader.Close()
+	defer responsesWriter.Close()
+
+	rpc := &rpcClient{stdin: requestsWriter, stdout: bufio.NewReader(responsesReader)}
+	go func() {
+		scanner := bufio.NewScanner(requests)
+		for scanner.Scan() {
+			var call map[string]any
+			if err := json.Unmarshal(scanner.Bytes(), &call); err != nil {
+				return
+			}
+			id := call["id"]
+			method, _ := call["method"].(string)
+			if method == "agents.auth" {
+				fmt.Fprintf(responsesWriter,
+					`{"id":%v,"ok":false,"error":{"code":"auth","message":"invalid token"}}`+"\n",
+					id)
+				continue
+			}
+			fmt.Fprintf(responsesWriter, `{"id":%v,"ok":true,"result":{}}`+"\n", id)
+		}
+	}()
+
+	s := &server{
+		rpc:              rpc,
+		state:            authState{Users: []userRecord{{ID: "user-1", Username: "admin"}}},
+		agentReportIP:    newAttemptLimiter(10, time.Minute),
+		agentReportToken: newAttemptLimiter(10, time.Minute),
+	}
+	body := &countingBody{}
+	request := httptest.NewRequest("POST", "/api/v1/agent/report", body)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set("Authorization", "Bearer "+strings.Repeat("ab", 32))
+	recorder := httptest.NewRecorder()
+
+	s.handleAgentReport(recorder, request)
+
+	if recorder.Code != 401 {
+		t.Fatalf("status = %d, want 401", recorder.Code)
+	}
+	if body.reads != 0 {
+		t.Fatalf("request body was read %d time(s) before token authentication", body.reads)
 	}
 }
 

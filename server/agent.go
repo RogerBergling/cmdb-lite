@@ -275,18 +275,9 @@ func (s *server) handleAgentReport(w http.ResponseWriter, r *http.Request) {
 			"too many report attempts; try again later")
 		return
 	}
-	var request agentReportRequest
-	r.Body = http.MaxBytesReader(w, r.Body, agentMaxReportBytes)
-	if err := decodeJSONLimit(r, &request, agentMaxReportBytes); err != nil {
-		s.agentReportIP.fail("ip:" + ip)
-		writeAPIError(w, http.StatusBadRequest, "invalid_json", err.Error())
-		return
-	}
-	if err := request.validate(); err != nil {
-		s.agentReportIP.fail("ip:" + ip)
-		writeAPIError(w, http.StatusBadRequest, "validation", err.Error())
-		return
-	}
+	// Authenticate before reading or validating the body. The report endpoint
+	// is unauthenticated until this point; parsing a 32 MiB JSON document first
+	// would let an invalid token block the serialized API under reqMu.
 	rawAuth, err := s.rpc.call("agents.auth", map[string]any{"token": token}, "agent")
 	if err != nil {
 		s.agentReportIP.fail("ip:" + ip)
@@ -301,6 +292,19 @@ func (s *server) handleAgentReport(w http.ResponseWriter, r *http.Request) {
 	if err := json.Unmarshal(rawAuth, &authResult); err != nil || authResult.Agent.ID == "" {
 		writeAPIError(w, http.StatusInternalServerError, "agent_failed",
 			"invalid agent authentication response")
+		return
+	}
+
+	var request agentReportRequest
+	r.Body = http.MaxBytesReader(w, r.Body, agentMaxReportBytes)
+	if err := decodeJSONLimit(r, &request, agentMaxReportBytes); err != nil {
+		s.agentReportIP.fail("ip:" + ip)
+		writeAPIError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if err := request.validate(); err != nil {
+		s.agentReportIP.fail("ip:" + ip)
+		writeAPIError(w, http.StatusBadRequest, "validation", err.Error())
 		return
 	}
 	params := agentHostParams(&request.Host)
