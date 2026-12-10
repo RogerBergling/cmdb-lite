@@ -419,9 +419,9 @@
               <button id="ipcalc-v6" type="button" class="segment" role="tab" aria-selected="false">IPv6</button>
             </div>
             <form id="ipcalc-form" autocomplete="off">
-              <label for="ipcalc-input" id="ipcalc-input-label">IPv4 address or CIDR</label>
-              <input id="ipcalc-input" type="text" spellcheck="false" placeholder="192.168.10.0/24">
-              <p id="ipcalc-hint" class="hint">Enter an address with a prefix, for example 10.0.0.0/24. A bare address is treated as a single host.</p>
+              <label for="ipcalc-input" id="ipcalc-input-label">IPv4 address, CIDR, or subnet mask</label>
+              <input id="ipcalc-input" type="text" spellcheck="false" placeholder="192.168.10.0/24 or 192.168.10.0 255.255.255.0">
+              <p id="ipcalc-hint" class="hint">Enter 10.0.0.0/24, 10.0.0.0/255.255.255.0, or 10.0.0.0 255.255.255.0. A bare address is treated as a single host (/32).</p>
               <label for="ipcalc-new-prefix">Split into prefix (optional)</label>
               <input id="ipcalc-new-prefix" type="number" min="0" max="32" placeholder="e.g. 26">
               <div class="button-row">
@@ -433,6 +433,7 @@
             <div class="ipcalc-examples">
               <span class="hint">Try:</span>
               <button type="button" class="link-button" data-example="10.20.30.0/24">10.20.30.0/24</button>
+              <button type="button" class="link-button" data-example="10.20.30.0 255.255.255.0">10.20.30.0 255.255.255.0</button>
               <button type="button" class="link-button" data-example="172.16.0.0/12">172.16.0.0/12</button>
               <button type="button" class="link-button" data-example="2001:db8:10::/64">2001:db8:10::/64</button>
               <button type="button" class="link-button" data-example="fd00:1234::/48">fd00:1234::/48</button>

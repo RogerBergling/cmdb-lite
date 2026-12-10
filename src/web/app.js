@@ -4184,6 +4184,22 @@ function ipv4MaskNumber(prefix) {
   return prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
 }
 
+function parseIpv4Mask(text) {
+  const bytes = parseIpv4Address(String(text || "").trim());
+  if (!bytes) {
+    throw new Error("Enter a valid dotted subnet mask, for example 255.255.255.0.");
+  }
+  const mask = ipv4ToNumber(bytes);
+  let prefix = 0;
+  while (prefix < 32 && ((mask >>> (31 - prefix)) & 1) === 1) {
+    prefix++;
+  }
+  if (ipv4MaskNumber(prefix) !== mask) {
+    throw new Error("Subnet mask must have contiguous 1 bits followed by 0 bits.");
+  }
+  return prefix;
+}
+
 function ipv4Network(value, prefix) {
   return (value & ipv4MaskNumber(prefix)) >>> 0;
 }
@@ -4199,22 +4215,41 @@ function parsePrefix(text, bits, label) {
   return value;
 }
 
-function parseIpv4Cidr(text) {
+function parseIpv4Network(text) {
   const input = String(text || "").trim();
   if (!input) {
-    throw new Error("Enter an IPv4 address or CIDR.");
+    throw new Error("Enter an IPv4 address with a prefix or subnet mask.");
   }
   const slash = input.indexOf("/");
   if (slash >= 0 && input.indexOf("/", slash + 1) >= 0) {
-    throw new Error("Use at most one /prefix.");
+    throw new Error("Use at most one /prefix or /subnet-mask separator.");
   }
-  const addressText = slash >= 0 ? input.slice(0, slash) : input;
-  const prefix = slash >= 0
-    ? parsePrefix(input.slice(slash + 1), 32, "IPv4 prefix")
-    : 32;
+  let addressText;
+  let maskText = "";
+  if (slash >= 0) {
+    addressText = input.slice(0, slash).trim();
+    maskText = input.slice(slash + 1).trim();
+    if (!addressText || !maskText) {
+      throw new Error("Enter an IPv4 address followed by a prefix or dotted subnet mask.");
+    }
+  } else {
+    const spaced = input.match(/^(\S+)\s+(.+)$/);
+    if (spaced) {
+      addressText = spaced[1];
+      maskText = spaced[2].trim();
+    } else {
+      addressText = input;
+    }
+  }
+  let prefix = 32;
+  if (maskText) {
+    prefix = maskText.includes(".")
+      ? parseIpv4Mask(maskText)
+      : parsePrefix(maskText, 32, "IPv4 prefix");
+  }
   const bytes = parseIpv4Address(addressText);
   if (!bytes) {
-    throw new Error("Enter a valid IPv4 address, for example 192.168.1.0/24.");
+    throw new Error("Enter a valid IPv4 address, for example 192.168.1.0/24 or 192.168.1.0 255.255.255.0.");
   }
   const value = ipv4ToNumber(bytes);
   const mask = ipv4MaskNumber(prefix);
@@ -4473,7 +4508,7 @@ function ipv6ReverseZone(value, prefix) {
 }
 
 function buildIpv4Calculation(text, newPrefixText) {
-  const parsed = parseIpv4Cidr(text);
+  const parsed = parseIpv4Network(text);
   const splitPrefix = String(newPrefixText || "").trim() === ""
     ? null
     : parsePrefix(newPrefixText, 32, "Split prefix");
@@ -4694,11 +4729,13 @@ function setIpCalcFamily(family) {
   $("ipcalc-v6").setAttribute("aria-selected", String(ipv6));
   $("ipcalc-input-label").textContent = ipv6
     ? "IPv6 address or CIDR"
-    : "IPv4 address or CIDR";
-  $("ipcalc-input").placeholder = ipv6 ? "2001:db8:10::/64" : "192.168.10.0/24";
+    : "IPv4 address, CIDR, or subnet mask";
+  $("ipcalc-input").placeholder = ipv6
+    ? "2001:db8:10::/64"
+    : "192.168.10.0/24 or 192.168.10.0 255.255.255.0";
   $("ipcalc-hint").textContent = ipv6
     ? "Enter an IPv6 address with a prefix, for example 2001:db8::/64. A bare address is treated as a single host (/128)."
-    : "Enter an address with a prefix, for example 10.0.0.0/24. A bare address is treated as a single host (/32).";
+    : "Enter 10.0.0.0/24, 10.0.0.0/255.255.255.0, or 10.0.0.0 255.255.255.0. A bare address is treated as a single host (/32).";
   $("ipcalc-new-prefix").max = ipv6 ? "128" : "32";
   $("ipcalc-new-prefix").value = "";
   $("ipcalc-input").value = ipv6 ? "2001:db8:10::/64" : "10.20.30.0/24";
@@ -4800,7 +4837,8 @@ function bindEvents() {
       setIpCalcFamily(value.includes(":") ? "ipv6" : "ipv4");
       $("ipcalc-input").value = value;
       $("ipcalc-new-prefix").value =
-        value.includes(":") ? "68" : (value.endsWith("/24") ? "26" : "28");
+        value.includes(":") ? "68"
+          : (value.endsWith("/24") || value.endsWith("255.255.255.0") ? "26" : "28");
       calculateIp();
     });
   }

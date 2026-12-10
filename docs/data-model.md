@@ -357,7 +357,9 @@ or static address is allowed, because a DHCP reservation normally sits inside or
 next to its pool; duplicate start addresses are rejected.
 
 The IP calculator is client-side only. It uses JavaScript `BigInt` for exact
-IPv6 arithmetic and never sends addresses to the database or network.
+IPv6 arithmetic and never sends addresses to the database or network. IPv4
+input accepts `/24`, `/255.255.255.0`, or `10.0.0.0 255.255.255.0`; dotted
+masks must have contiguous one bits.
 
 ## `audit_log`
 

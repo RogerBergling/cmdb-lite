@@ -635,8 +635,9 @@ password vault instead.
   and assignment filters; and audit entries for changes.
 - **Offline IP calculator** for IPv4 and IPv6: network, broadcast/last address,
   usable range, netmask/wildcard, binary or expanded forms, scope, reverse-DNS
-  zone, and optional subnet splitting. The page also explains addressing,
-  prefixes, DHCP modes, ports, private ranges, and IPv6 concepts.
+  zone, and optional subnet splitting. IPv4 input accepts a CIDR prefix or a
+  dotted-decimal subnet mask. The page also explains addressing, prefixes, DHCP
+  modes, ports, private ranges, and IPv6 concepts.
 - **Encrypted database backup** from the application; the backup is consistent
   while the database is open and includes the matching `.meta` sidecar.
 - **Restore to a new database path** from the unlock screen.
@@ -779,7 +780,9 @@ start addresses, and CI links. It is a planning record, not a live lease
 database: it does not scan, ping, or modify DHCP servers. The **IP Calculator**
 tab performs IPv4 and IPv6 calculations locally in the browser, including
 network/broadcast or last address, usable ranges, masks, scope, reverse-DNS
-zones, and optional subnet splits.
+zones, and optional subnet splits. For IPv4, enter a prefix (`10.0.0.0/24`), a
+dotted mask after the slash (`10.0.0.0/255.255.255.0`), or an address followed
+by a dotted mask (`10.0.0.0 255.255.255.0`). Masks must use contiguous one bits.
 
 ## Relationship model
 
