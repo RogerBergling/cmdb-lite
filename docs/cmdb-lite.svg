@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-labelledby="title">
+  <title id="title">cmdb-lite</title>
+  <defs>
+    <linearGradient id="bg" x1="8" y1="4" x2="88" y2="92" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0f1d3a"/><stop offset="1" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="24" cy="18" r="76" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff" stop-opacity=".30"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="96" height="96" rx="24" fill="url(#bg)"/>
+  <rect width="96" height="96" rx="24" fill="url(#glow)"/>
+  <circle cx="10" cy="10" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="24" cy="10" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="38" cy="10" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="52" cy="10" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="66" cy="10" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="80" cy="10" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="10" cy="24" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="24" cy="24" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="38" cy="24" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="52" cy="24" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="66" cy="24" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="80" cy="24" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="10" cy="38" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="24" cy="38" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="38" cy="38" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="52" cy="38" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="66" cy="38" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="80" cy="38" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="10" cy="52" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="24" cy="52" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="38" cy="52" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="52" cy="52" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="66" cy="52" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="80" cy="52" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="10" cy="66" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="24" cy="66" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="38" cy="66" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="52" cy="66" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="66" cy="66" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="80" cy="66" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="10" cy="80" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="24" cy="80" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="38" cy="80" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="52" cy="80" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="66" cy="80" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="80" cy="80" r="1.1" fill="#93c5fd" fill-opacity=".22"/>
+  <circle cx="48" cy="48" r="33" fill="#fff" fill-opacity=".055"/>
+  <circle cx="48" cy="48" r="39" fill="none" stroke="#93c5fd" stroke-opacity=".22" stroke-width="1.2"/>
+  <g transform="translate(12.8 13.6) scale(3)" fill="none" stroke="#020617" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" color="#020617" opacity=".24"><rect x="3" y="4" width="8" height="5" rx="1.5"/>
+      <rect x="3" y="15" width="8" height="5" rx="1.5"/>
+      <rect x="15" y="9.5" width="6" height="5" rx="1.5"/>
+      <path d="M11 6.5h2a2 2 0 0 1 2 2v1M11 17.5h2a2 2 0 0 0 2-2v-1"/></g>
+  <g transform="translate(12 12) scale(3)" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" color="#fff"><rect x="3" y="4" width="8" height="5" rx="1.5"/>
+      <rect x="3" y="15" width="8" height="5" rx="1.5"/>
+      <rect x="15" y="9.5" width="6" height="5" rx="1.5"/>
+      <path d="M11 6.5h2a2 2 0 0 1 2 2v1M11 17.5h2a2 2 0 0 0 2-2v-1"/></g>
+  <rect x="1" y="1" width="94" height="94" rx="23" fill="none" stroke="#fff" stroke-opacity=".14"/>
+</svg>

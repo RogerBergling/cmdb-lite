@@ -1,6 +1,6 @@
-> **Live demos and hosted apps:** <https://blog.bergling.net/apps/>
-
 # cmdb-lite
+
+> **Live demos and hosted apps:** <https://blog.bergling.net/apps/>
 
 **Project facts (2026-11-25):** version **0.7.3** · C17/CMake + Go server/agent, SQLCipher and Argon2id · CTest and Go tests · MIT licensed.
 
@@ -41,6 +41,31 @@ Windows.
 > checklist in [`docs/server.md`](docs/server.md): dedicated service account,
 > root-only passphrase file, TLS at HAProxy/VPN, accurate time, backup/restore
 > drill, and a tested break-glass procedure for the one-admin deployment.
+
+<img src="docs/cmdb-lite.svg" alt="cmdb-lite icon" width="96" height="96">
+
+[![blog.bergling.net](https://img.shields.io/badge/blog-blog.bergling.net-21759b?logo=wordpress&logoColor=white)](https://blog.bergling.net)
+
+## Screenshots
+
+These captures show the desktop-local UI. They pre-date the server/agent
+screens (Applications, Satellites and the connect-to-server selector); the
+unlock capture may not show the current build identity. Regenerate them when a
+browser is available.
+
+| Inventory | Network discovery |
+|---|---|
+| ![Inventory](docs/screenshots/inventory.png) | ![Network discovery](docs/screenshots/discovery.png) |
+| **Diagram editor** | **Dependency map** |
+| ![Diagram editor](docs/screenshots/diagrams.png) | ![Dependency map](docs/screenshots/dependency-map.png) |
+| **CI types and custom fields** | **Light theme** |
+| ![CI types](docs/screenshots/ci-types.png) | ![Light theme](docs/screenshots/inventory-light.png) |
+| **Audit log** | **HIBP export** |
+| ![Audit log](docs/screenshots/audit.png) | ![HIBP export](docs/screenshots/export.png) |
+| **Relationships and impact** | **Unlock / recent databases** |
+| ![Relationships and impact](docs/screenshots/dependencies.png) | ![Unlock](docs/screenshots/unlock.png) |
+
+The screenshots use sample inventory data.
 
 ## At a glance
 
@@ -157,27 +182,6 @@ Environment="APP_THEME=dark"
 
 Invalid values fall back to `dark`. The server serves the pre-paint resolver at
 `/theme.js`, so there is no theme flash.
-
-## Screenshots
-
-These captures show the desktop-local UI. They pre-date the server/agent
-screens (Applications, Satellites and the connect-to-server selector); the
-unlock capture may not show the current build identity. Regenerate them when a
-browser is available.
-
-| Inventory | Network discovery |
-|---|---|
-| ![Inventory](docs/screenshots/inventory.png) | ![Network discovery](docs/screenshots/discovery.png) |
-| **Diagram editor** | **Dependency map** |
-| ![Diagram editor](docs/screenshots/diagrams.png) | ![Dependency map](docs/screenshots/dependency-map.png) |
-| **CI types and custom fields** | **Light theme** |
-| ![CI types](docs/screenshots/ci-types.png) | ![Light theme](docs/screenshots/inventory-light.png) |
-| **Audit log** | **HIBP export** |
-| ![Audit log](docs/screenshots/audit.png) | ![HIBP export](docs/screenshots/export.png) |
-| **Relationships and impact** | **Unlock / recent databases** |
-| ![Relationships and impact](docs/screenshots/dependencies.png) | ![Unlock](docs/screenshots/unlock.png) |
-
-The screenshots use sample inventory data.
 
 ## Installation
 
@@ -2255,7 +2259,6 @@ contact process are documented in [`SECURITY.md`](SECURITY.md).
 
 Do not open a public issue containing a working exploit or sensitive data. Use
 GitHub private vulnerability reporting or `github@bergling.net`.
-
 
 ## AI assistance
 
