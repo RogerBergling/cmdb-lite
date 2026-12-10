@@ -26,6 +26,7 @@ int main(void) {
   RUN_TEST(test_graph);
   RUN_TEST(test_drawio);
   RUN_TEST(test_import);
+  RUN_TEST(test_ipam);
   RUN_TEST(test_export);
   RUN_TEST(test_api);
   RUN_TEST(test_scan);

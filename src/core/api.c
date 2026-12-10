@@ -12,6 +12,7 @@
 #include "cmdb/export.h"
 #include "cmdb/graph.h"
 #include "cmdb/import.h"
+#include "cmdb/ipam.h"
 #include "cmdb/json_util.h"
 #include "cmdb/relationships.h"
 #include "cmdb/scan.h"
@@ -4023,6 +4024,270 @@ static cJSON *handle_agents_prune(cmdb_app_t *app, cJSON *params,
   return result;
 }
 
+static cJSON *ip_subnet_to_json(const cmdb_ip_subnet_t *subnet) {
+  cJSON *obj = cJSON_CreateObject();
+
+  if (obj == NULL) {
+    return NULL;
+  }
+  cJSON_AddStringToObject(obj, "id", subnet->id);
+  cJSON_AddStringToObject(obj, "name", subnet->name);
+  cJSON_AddStringToObject(obj, "cidr", subnet->cidr);
+  cJSON_AddStringToObject(obj, "gateway", subnet->gateway);
+  cJSON_AddStringToObject(obj, "vlan", subnet->vlan);
+  cJSON_AddStringToObject(obj, "description", subnet->description);
+  cJSON_AddNumberToObject(obj, "address_count", (double)subnet->address_count);
+  cJSON_AddNumberToObject(obj, "dhcp_count", (double)subnet->dhcp_count);
+  cJSON_AddNumberToObject(obj, "reservation_count",
+                          (double)subnet->reservation_count);
+  cJSON_AddNumberToObject(obj, "static_count", (double)subnet->static_count);
+  cJSON_AddNumberToObject(obj, "assigned_count",
+                          (double)subnet->assigned_count);
+  cJSON_AddStringToObject(obj, "created_at", subnet->created_at);
+  cJSON_AddStringToObject(obj, "updated_at", subnet->updated_at);
+  return obj;
+}
+
+static cJSON *ip_address_to_json(const cmdb_ip_address_t *address) {
+  cJSON *obj = cJSON_CreateObject();
+
+  if (obj == NULL) {
+    return NULL;
+  }
+  cJSON_AddStringToObject(obj, "id", address->id);
+  cJSON_AddStringToObject(obj, "subnet_id", address->subnet_id);
+  cJSON_AddStringToObject(obj, "address", address->address);
+  cJSON_AddStringToObject(obj, "range_end", address->range_end);
+  cJSON_AddStringToObject(obj, "assignment", address->assignment);
+  cJSON_AddStringToObject(obj, "ci_id", address->ci_id);
+  cJSON_AddStringToObject(obj, "ci_name", address->ci_name);
+  cJSON_AddStringToObject(obj, "ci_type_name", address->ci_type_name);
+  cJSON_AddNumberToObject(obj, "port", address->port);
+  cJSON_AddStringToObject(obj, "hostname", address->hostname);
+  cJSON_AddStringToObject(obj, "description", address->description);
+  cJSON_AddStringToObject(obj, "created_at", address->created_at);
+  cJSON_AddStringToObject(obj, "updated_at", address->updated_at);
+  return obj;
+}
+
+static cJSON *handle_ipam_subnets_list(cmdb_app_t *app, cmdb_error_t *err) {
+  cmdb_ip_subnet_t *subnets = NULL;
+  size_t count = 0;
+  size_t i;
+  cJSON *result = cJSON_CreateObject();
+  cJSON *items = cJSON_CreateArray();
+
+  if (result == NULL || items == NULL) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot create subnet list");
+    return NULL;
+  }
+  if (cmdb_ipam_subnets_list(app->db, &subnets, &count, err) != 0) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    return NULL;
+  }
+  for (i = 0; i < count; i++) {
+    cJSON *item = ip_subnet_to_json(&subnets[i]);
+    if (item != NULL) {
+      cJSON_AddItemToArray(items, item);
+    }
+  }
+  cmdb_ipam_subnets_free(subnets);
+  cJSON_AddItemToObject(result, "items", items);
+  return result;
+}
+
+static int read_subnet_params(cJSON *params, cmdb_ip_subnet_input_t *input,
+                              cmdb_error_t *err) {
+  return require_params(params, err) ||
+         get_string(params, "name", &input->name, 1, err) != 0 ||
+         get_string(params, "cidr", &input->cidr, 1, err) != 0 ||
+         get_string(params, "gateway", &input->gateway, 0, err) != 0 ||
+         get_string(params, "vlan", &input->vlan, 0, err) != 0 ||
+         get_string(params, "description", &input->description, 0, err) != 0;
+}
+
+static cJSON *handle_ipam_subnet_create(cmdb_app_t *app, cJSON *params,
+                                        cmdb_error_t *err) {
+  cmdb_ip_subnet_input_t input;
+  char id[37];
+  cJSON *result;
+
+  memset(&input, 0, sizeof(input));
+  if (read_subnet_params(params, &input, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_ipam_subnet_create(app->db, &input, id, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  if (result != NULL) {
+    cJSON_AddStringToObject(result, "id", id);
+  }
+  return result;
+}
+
+static cJSON *handle_ipam_subnet_update(cmdb_app_t *app, cJSON *params,
+                                        cmdb_error_t *err) {
+  cmdb_ip_subnet_input_t input;
+  const char *id = NULL;
+  cJSON *result;
+
+  memset(&input, 0, sizeof(input));
+  if (require_params(params, err) != 0 ||
+      get_string(params, "id", &id, 1, err) != 0 ||
+      read_subnet_params(params, &input, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_ipam_subnet_update(app->db, id, &input, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  if (result != NULL) {
+    cJSON_AddStringToObject(result, "id", id);
+  }
+  return result;
+}
+
+static cJSON *handle_ipam_subnet_delete(cmdb_app_t *app, cJSON *params,
+                                        cmdb_error_t *err) {
+  const char *id = NULL;
+  cJSON *result;
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "id", &id, 1, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_ipam_subnet_delete(app->db, id, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  if (result != NULL) {
+    cJSON_AddStringToObject(result, "id", id);
+  }
+  return result;
+}
+
+static cJSON *handle_ipam_addresses_list(cmdb_app_t *app, cJSON *params,
+                                         cmdb_error_t *err) {
+  const char *subnet_id = NULL;
+  cmdb_ip_address_t *addresses = NULL;
+  size_t count = 0;
+  size_t i;
+  cJSON *result = cJSON_CreateObject();
+  cJSON *items = cJSON_CreateArray();
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "subnet_id", &subnet_id, 1, err) != 0) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    return NULL;
+  }
+  if (result == NULL || items == NULL) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot create address list");
+    return NULL;
+  }
+  if (cmdb_ipam_addresses_list(app->db, subnet_id, &addresses, &count,
+                               err) != 0) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    return NULL;
+  }
+  for (i = 0; i < count; i++) {
+    cJSON *item = ip_address_to_json(&addresses[i]);
+    if (item != NULL) {
+      cJSON_AddItemToArray(items, item);
+    }
+  }
+  cmdb_ipam_addresses_free(addresses);
+  cJSON_AddItemToObject(result, "items", items);
+  return result;
+}
+
+static int read_address_params(cJSON *params, cmdb_ip_address_input_t *input,
+                               cmdb_error_t *err) {
+  int port = 0;
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "subnet_id", &input->subnet_id, 1, err) != 0 ||
+      get_string(params, "address", &input->address, 1, err) != 0 ||
+      get_string(params, "range_end", &input->range_end, 0, err) != 0 ||
+      get_string(params, "assignment", &input->assignment, 1, err) != 0 ||
+      get_string(params, "ci_id", &input->ci_id, 0, err) != 0 ||
+      get_int(params, "port", 0, 0, 65535, &port, err) != 0 ||
+      get_string(params, "hostname", &input->hostname, 0, err) != 0 ||
+      get_string(params, "description", &input->description, 0, err) != 0) {
+    return -1;
+  }
+  input->port = port;
+  return 0;
+}
+
+static cJSON *handle_ipam_address_create(cmdb_app_t *app, cJSON *params,
+                                         cmdb_error_t *err) {
+  cmdb_ip_address_input_t input;
+  char id[37];
+  cJSON *result;
+
+  memset(&input, 0, sizeof(input));
+  if (read_address_params(params, &input, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_ipam_address_create(app->db, &input, id, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  if (result != NULL) {
+    cJSON_AddStringToObject(result, "id", id);
+  }
+  return result;
+}
+
+static cJSON *handle_ipam_address_update(cmdb_app_t *app, cJSON *params,
+                                         cmdb_error_t *err) {
+  cmdb_ip_address_input_t input;
+  const char *id = NULL;
+  cJSON *result;
+
+  memset(&input, 0, sizeof(input));
+  if (require_params(params, err) != 0 ||
+      get_string(params, "id", &id, 1, err) != 0 ||
+      read_address_params(params, &input, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_ipam_address_update(app->db, id, &input, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  if (result != NULL) {
+    cJSON_AddStringToObject(result, "id", id);
+  }
+  return result;
+}
+
+static cJSON *handle_ipam_address_delete(cmdb_app_t *app, cJSON *params,
+                                         cmdb_error_t *err) {
+  const char *id = NULL;
+  cJSON *result;
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "id", &id, 1, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_ipam_address_delete(app->db, id, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  if (result != NULL) {
+    cJSON_AddStringToObject(result, "id", id);
+  }
+  return result;
+}
+
 cJSON *cmdb_api_handle(cmdb_app_t *app, cJSON *request) {
   cJSON *params;
   cJSON *id;
@@ -4160,6 +4425,38 @@ cJSON *cmdb_api_handle(cmdb_app_t *app, cJSON *request) {
   } else if (strcmp(method, "import.commit") == 0) {
     if (require_db(app, &err) == 0) {
       result = handle_import(app, params, 1, &err);
+    }
+  } else if (strcmp(method, "ipam.subnets_list") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_ipam_subnets_list(app, &err);
+    }
+  } else if (strcmp(method, "ipam.subnet_create") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_ipam_subnet_create(app, params, &err);
+    }
+  } else if (strcmp(method, "ipam.subnet_update") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_ipam_subnet_update(app, params, &err);
+    }
+  } else if (strcmp(method, "ipam.subnet_delete") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_ipam_subnet_delete(app, params, &err);
+    }
+  } else if (strcmp(method, "ipam.addresses_list") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_ipam_addresses_list(app, params, &err);
+    }
+  } else if (strcmp(method, "ipam.address_create") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_ipam_address_create(app, params, &err);
+    }
+  } else if (strcmp(method, "ipam.address_update") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_ipam_address_update(app, params, &err);
+    }
+  } else if (strcmp(method, "ipam.address_delete") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_ipam_address_delete(app, params, &err);
     }
   } else if (strcmp(method, "graph.dependencies") == 0) {
     if (require_db(app, &err) == 0) {

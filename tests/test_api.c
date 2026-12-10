@@ -106,6 +106,8 @@ void test_api(void) {
   char response_id[37] = "";
   char imported_id[37] = "";
   char rel_id[37] = "";
+  char ipam_subnet_id[37] = "";
+  char ipam_address_id[37] = "";
   cmdb_api_host_t host;
   char drawio_path[4096];
   char backup_path[4096];
@@ -334,6 +336,135 @@ void test_api(void) {
     cJSON_Delete(response);
   }
   (void)cmdb_str_copy(ci_id, sizeof(ci_id), response_id);
+
+  response = api_call(app, "{\"id\":60,\"method\":\"ipam.subnet_create\",\"params\":{"
+                            "\"name\":\"API LAN\",\"cidr\":\"10.44.0.0/24\","
+                            "\"gateway\":\"10.44.0.1\",\"vlan\":\"44\","
+                            "\"description\":\"Created via API\"}}");
+  TEST_ASSERT(response != NULL);
+  if (response != NULL) {
+    ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+    TEST_ASSERT(cJSON_IsTrue(ok));
+    result = cJSON_GetObjectItemCaseSensitive(response, "result");
+    if (cJSON_IsObject(result)) {
+      cJSON *id = cJSON_GetObjectItemCaseSensitive(result, "id");
+      TEST_ASSERT(cJSON_IsString(id));
+      if (cJSON_IsString(id)) {
+        (void)cmdb_str_copy(ipam_subnet_id, sizeof(ipam_subnet_id),
+                            id->valuestring);
+      }
+    }
+    cJSON_Delete(response);
+  }
+  TEST_ASSERT(ipam_subnet_id[0] != '\0');
+
+  (void)snprintf(request, sizeof(request),
+                 "{\"id\":61,\"method\":\"ipam.address_create\",\"params\":{"
+                 "\"subnet_id\":\"%s\",\"address\":\"10.44.0.10\","
+                 "\"range_end\":\"10.44.0.20\",\"assignment\":\"static\","
+                 "\"ci_id\":\"%s\",\"port\":443,\"hostname\":\"api-app\","
+                 "\"description\":\"HTTPS\"}}",
+                 ipam_subnet_id, ci_id);
+  response = api_call(app, request);
+  TEST_ASSERT(response != NULL);
+  if (response != NULL) {
+    ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+    TEST_ASSERT(cJSON_IsTrue(ok));
+    result = cJSON_GetObjectItemCaseSensitive(response, "result");
+    if (cJSON_IsObject(result)) {
+      cJSON *id = cJSON_GetObjectItemCaseSensitive(result, "id");
+      TEST_ASSERT(cJSON_IsString(id));
+      if (cJSON_IsString(id)) {
+        (void)cmdb_str_copy(ipam_address_id, sizeof(ipam_address_id),
+                            id->valuestring);
+      }
+    }
+    cJSON_Delete(response);
+  }
+  TEST_ASSERT(ipam_address_id[0] != '\0');
+
+  response = api_call(app, "{\"id\":62,\"method\":\"ipam.subnets_list\",\"params\":{}}");
+  TEST_ASSERT(response != NULL);
+  if (response != NULL) {
+    result = cJSON_GetObjectItemCaseSensitive(response, "result");
+    if (cJSON_IsObject(result)) {
+      cJSON *items = cJSON_GetObjectItemCaseSensitive(result, "items");
+      TEST_ASSERT(cJSON_GetArraySize(items) == 1);
+      if (cJSON_GetArraySize(items) == 1) {
+        cJSON *subnet = cJSON_GetArrayItem(items, 0);
+        cJSON *count = cJSON_GetObjectItemCaseSensitive(subnet,
+                                                        "address_count");
+        cJSON *assigned = cJSON_GetObjectItemCaseSensitive(subnet,
+                                                           "assigned_count");
+        cJSON *cidr = cJSON_GetObjectItemCaseSensitive(subnet, "cidr");
+        TEST_ASSERT(cJSON_IsString(cidr));
+        TEST_ASSERT(cidr != NULL && strcmp(cidr->valuestring,
+                                           "10.44.0.0/24") == 0);
+        TEST_ASSERT(count != NULL && count->valueint == 1);
+        TEST_ASSERT(assigned != NULL && assigned->valueint == 1);
+      }
+    }
+    cJSON_Delete(response);
+  }
+
+  (void)snprintf(request, sizeof(request),
+                 "{\"id\":63,\"method\":\"ipam.addresses_list\",\"params\":{"
+                 "\"subnet_id\":\"%s\"}}", ipam_subnet_id);
+  response = api_call(app, request);
+  TEST_ASSERT(response != NULL);
+  if (response != NULL) {
+    result = cJSON_GetObjectItemCaseSensitive(response, "result");
+    if (cJSON_IsObject(result)) {
+      cJSON *items = cJSON_GetObjectItemCaseSensitive(result, "items");
+      TEST_ASSERT(cJSON_GetArraySize(items) == 1);
+      if (cJSON_GetArraySize(items) == 1) {
+        cJSON *item = cJSON_GetArrayItem(items, 0);
+        cJSON *ci_name = cJSON_GetObjectItemCaseSensitive(item, "ci_name");
+        cJSON *port = cJSON_GetObjectItemCaseSensitive(item, "port");
+        TEST_ASSERT(ci_name != NULL &&
+                    strcmp(ci_name->valuestring, "api-app") == 0);
+        TEST_ASSERT(port != NULL && port->valueint == 443);
+      }
+    }
+    cJSON_Delete(response);
+  }
+
+  (void)snprintf(request, sizeof(request),
+                 "{\"id\":64,\"method\":\"ipam.address_update\",\"params\":{"
+                 "\"id\":\"%s\",\"subnet_id\":\"%s\","
+                 "\"address\":\"10.44.0.11\",\"range_end\":\"\","
+                 "\"assignment\":\"reservation\",\"ci_id\":\"%s\","
+                 "\"port\":8443,\"hostname\":\"api-app\","
+                 "\"description\":\"Updated\"}}",
+                 ipam_address_id, ipam_subnet_id, ci_id);
+  response = api_call(app, request);
+  TEST_ASSERT(response != NULL);
+  if (response != NULL) {
+    ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+    TEST_ASSERT(cJSON_IsTrue(ok));
+    cJSON_Delete(response);
+  }
+
+  (void)snprintf(request, sizeof(request),
+                 "{\"id\":65,\"method\":\"ipam.address_delete\",\"params\":{"
+                 "\"id\":\"%s\"}}", ipam_address_id);
+  response = api_call(app, request);
+  TEST_ASSERT(response != NULL);
+  if (response != NULL) {
+    ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+    TEST_ASSERT(cJSON_IsTrue(ok));
+    cJSON_Delete(response);
+  }
+  (void)snprintf(request, sizeof(request),
+                 "{\"id\":66,\"method\":\"ipam.subnet_delete\",\"params\":{"
+                 "\"id\":\"%s\"}}", ipam_subnet_id);
+  response = api_call(app, request);
+  TEST_ASSERT(response != NULL);
+  if (response != NULL) {
+    ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+    TEST_ASSERT(cJSON_IsTrue(ok));
+    cJSON_Delete(response);
+  }
 
   response = api_call(app, "{\"id\":5,\"method\":\"cis.list\",\"params\":{}}");
   TEST_ASSERT(response != NULL);

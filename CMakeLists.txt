@@ -241,6 +241,7 @@ add_library(cmdb_core STATIC
   src/core/export.c
   src/core/graph.c
   src/core/import.c
+  src/core/ipam.c
   src/core/json_util.c
   src/core/meta.c
   src/core/relationships.c
@@ -531,6 +532,7 @@ if(CMDB_BUILD_TESTS)
     tests/test_export.c
     tests/test_graph.c
     tests/test_import.c
+    tests/test_ipam.c
     tests/test_relationships.c
     tests/test_scan.c
     tests/test_settings.c

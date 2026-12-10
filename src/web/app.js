@@ -16,6 +16,12 @@ const IMPACT_HINTS = {
   informational: "Documentation or association only; no runtime impact."
 };
 
+const IPAM_ASSIGNMENTS = {
+  dhcp: { label: "DHCP pool", css: "dhcp" },
+  reservation: { label: "DHCP reservation", css: "reservation" },
+  static: { label: "Static / hard-set", css: "static" }
+};
+
 const INVENTORY_COLUMNS_KEY = "cmdb.inventory.columns";
 
 const INVENTORY_COLUMN_DEFS = [
@@ -112,6 +118,15 @@ const state = {
   fleetAppResults: [],
   fleetAppTotal: 0,
   fleetAppQuery: "",
+  ipamSubnets: [],
+  ipamSelectedSubnetId: null,
+  ipamAddresses: [],
+  ipamAddressQuery: "",
+  ipamAssignmentFilter: "",
+  ipamEditingAddressId: null,
+  ipamEditingSubnetId: null,
+  ipCalcFamily: "ipv4",
+  ipCalcInitialized: false,
   mapGraph: null,
   mapParams: null,
   mapNodeIds: new Set(),
@@ -612,6 +627,13 @@ async function lockApplication() {
   state.fleetAppResults = [];
   state.fleetAppTotal = 0;
   state.fleetAppQuery = "";
+  state.ipamSubnets = [];
+  state.ipamSelectedSubnetId = null;
+  state.ipamAddresses = [];
+  state.ipamAddressQuery = "";
+  state.ipamAssignmentFilter = "";
+  state.ipamEditingAddressId = null;
+  state.ipamEditingSubnetId = null;
   $("fleet-app-search").value = "";
   renderFleetApps();
   hide($("agent-detail"));
@@ -644,6 +666,7 @@ async function loadAll() {
     renderDiagramSelects();
     await loadCis();
     await loadRelationships();
+    await loadIpamSubnets();
     await loadAgents();
   } catch (error) {
     toast(formatError(error), "error");
@@ -675,6 +698,9 @@ async function loadCis() {
     renderMapCiList();
     renderRelationshipSelects();
     renderDiagramSelects();
+    if (state.ipamSelectedSubnetId) {
+      renderIpamCiSelect();
+    }
   } catch (error) {
     toast(formatError(error), "error");
   }
@@ -3697,6 +3723,1009 @@ async function revokeEnrollmentToken(token) {
   }
 }
 
+function ipamAssignmentInfo(value) {
+  return IPAM_ASSIGNMENTS[value] || { label: value || "Unknown", css: "" };
+}
+
+async function loadIpamSubnets(preferredId = null) {
+  try {
+    const result = await api("ipam.subnets_list");
+    state.ipamSubnets = result.items || [];
+    const wanted = preferredId || state.ipamSelectedSubnetId;
+    const selected = state.ipamSubnets.some((subnet) => subnet.id === wanted)
+      ? wanted
+      : (state.ipamSubnets[0] ? state.ipamSubnets[0].id : null);
+    state.ipamSelectedSubnetId = selected;
+    renderIpamSubnetList();
+    if (!selected) {
+      state.ipamAddresses = [];
+      renderIpamDetail();
+      return;
+    }
+    await loadIpamAddresses();
+    renderIpamDetail();
+  } catch (error) {
+    toast(formatError(error), "error");
+  }
+}
+
+function renderIpamSubnetList() {
+  const list = $("ipam-subnet-list");
+  clear(list);
+  for (const subnet of state.ipamSubnets) {
+    const counts = `${Number(subnet.address_count) || 0} entries`;
+    const assigned = `${Number(subnet.assigned_count) || 0} assigned`;
+    list.append(el("button", {
+      type: "button",
+      class: subnet.id === state.ipamSelectedSubnetId ? "active" : "",
+      onclick: () => selectIpamSubnet(subnet.id)
+    }, [
+      el("span", { class: "ipam-subnet-name" }, [
+        el("strong", { text: subnet.name }),
+        el("span", { class: "ipam-subnet-cidr", text: subnet.cidr })
+      ]),
+      el("span", { class: "ipam-subnet-counts" }, [
+        el("span", { text: counts }),
+        el("span", { text: assigned })
+      ])
+    ]));
+  }
+  $("ipam-subnet-count").textContent = state.ipamSubnets.length === 1
+    ? "1 subnet"
+    : `${state.ipamSubnets.length} subnets`;
+  $("ipam-subnet-empty").classList.toggle("hidden",
+    state.ipamSubnets.length !== 0);
+  $("ipam-summary").textContent = state.ipamSubnets.length === 0
+    ? "Plan subnets and ranges, then assign addresses to applications or any other CI."
+    : `${state.ipamSubnets.length} planned subnet${state.ipamSubnets.length === 1 ? "" : "s"} · ${state.ipamSubnets.reduce((sum, subnet) => sum + (Number(subnet.address_count) || 0), 0)} address entries`;
+}
+
+async function selectIpamSubnet(id) {
+  if (!id || id === state.ipamSelectedSubnetId) {
+    if (!id) {
+      state.ipamSelectedSubnetId = null;
+      renderIpamDetail();
+    }
+    return;
+  }
+  state.ipamSelectedSubnetId = id;
+  resetIpamAddressForm();
+  renderIpamSubnetList();
+  await loadIpamAddresses();
+  renderIpamDetail();
+}
+
+function selectedIpamSubnet() {
+  return state.ipamSubnets.find(
+    (subnet) => subnet.id === state.ipamSelectedSubnetId
+  ) || null;
+}
+
+async function loadIpamAddresses() {
+  if (!state.ipamSelectedSubnetId) {
+    state.ipamAddresses = [];
+    renderIpamAddresses();
+    return;
+  }
+  try {
+    const result = await api("ipam.addresses_list", {
+      subnet_id: state.ipamSelectedSubnetId
+    });
+    state.ipamAddresses = result.items || [];
+    renderIpamAddresses();
+  } catch (error) {
+    toast(formatError(error), "error");
+  }
+}
+
+function renderIpamDetail() {
+  const subnet = selectedIpamSubnet();
+  const detail = $("ipam-detail");
+  const empty = $("ipam-detail-empty");
+  if (!subnet) {
+    hide(detail);
+    show(empty);
+    return;
+  }
+  show(detail);
+  hide(empty);
+  $("ipam-detail-name").textContent = subnet.name;
+  const parts = [subnet.cidr];
+  if (subnet.gateway) parts.push(`gateway ${subnet.gateway}`);
+  if (subnet.vlan) parts.push(`VLAN ${subnet.vlan}`);
+  if (subnet.description) parts.push(subnet.description);
+  $("ipam-detail-meta").textContent = parts.join(" \u00b7 ");
+  const cards = $("ipam-summary-cards");
+  clear(cards);
+  cards.append(
+    summaryCard("Entries", String(Number(subnet.address_count) || 0),
+      "planned addresses and ranges"),
+    summaryCard("DHCP pool", String(Number(subnet.dhcp_count) || 0),
+      "dynamic assignments"),
+    summaryCard("Reservations", String(Number(subnet.reservation_count) || 0),
+      "fixed by DHCP"),
+    summaryCard("Static", String(Number(subnet.static_count) || 0),
+      "hard-set addresses"),
+    summaryCard("Assigned", String(Number(subnet.assigned_count) || 0),
+      "linked to CIs")
+  );
+  renderIpamCiSelect();
+  renderIpamAddresses();
+}
+
+function renderIpamCiSelect(extraId = null, extraLabel = null) {
+  const select = $("ipam-ci");
+  const previous = select.value;
+  populateSelect(select, state.cis.map((ci) => ({
+    value: ci.id,
+    label: `${ci.name} — ${ci.type_name || "CI"}`
+  })), "Unassigned");
+  if (extraId &&
+      ![...select.options].some((option) => option.value === extraId)) {
+    select.append(el("option", {
+      value: extraId,
+      text: extraLabel || "Linked CI"
+    }));
+  }
+  if (extraId) {
+    select.value = extraId;
+  } else if (previous &&
+             [...select.options].some((option) => option.value === previous)) {
+    select.value = previous;
+  }
+}
+
+function ipamAddressText(address) {
+  return address.range_end
+    ? `${address.address} \u2013 ${address.range_end}`
+    : address.address;
+}
+
+function renderIpamAddresses() {
+  const tbody = $("ipam-address-table");
+  clear(tbody);
+  const query = state.ipamAddressQuery.trim().toLowerCase();
+  const filter = state.ipamAssignmentFilter;
+  const visible = state.ipamAddresses.filter((address) => {
+    if (filter && address.assignment !== filter) {
+      return false;
+    }
+    if (!query) {
+      return true;
+    }
+    return [
+      address.address,
+      address.range_end,
+      address.hostname,
+      address.description,
+      address.ci_name,
+      address.ci_type_name
+    ].some((value) => String(value || "").toLowerCase().includes(query));
+  });
+  for (const address of visible) {
+    const assignment = ipamAssignmentInfo(address.assignment);
+    const edit = el("button", {
+      type: "button",
+      class: "secondary small",
+      text: "Edit",
+      onclick: () => editIpamAddress(address)
+    });
+    const remove = el("button", {
+      type: "button",
+      class: "danger small",
+      text: "Delete",
+      onclick: () => deleteIpamAddress(address)
+    });
+    const ciCell = address.ci_name
+      ? el("div", { title: `${address.ci_name}${address.ci_type_name ? ` (${address.ci_type_name})` : ""}` }, [
+        el("span", { text: address.ci_name }),
+        address.ci_type_name
+          ? el("span", { class: "small-text muted", text: ` \u00b7 ${address.ci_type_name}` })
+          : null
+      ])
+      : document.createTextNode("\u2014");
+    tbody.append(el("tr", {}, [
+      el("td", {}, el("span", { class: "mono", text: ipamAddressText(address) })),
+      el("td", {}, el("span", { class: `badge ${assignment.css}`, text: assignment.label })),
+      el("td", {}, ciCell),
+      el("td", { text: address.port ? String(address.port) : "\u2014" }),
+      el("td", { text: address.hostname || "\u2014" }),
+      el("td", { text: address.description || "\u2014" }),
+      el("td", {}, el("div", { class: "table-actions" }, [edit, remove]))
+    ]));
+  }
+  $("ipam-address-empty").classList.toggle("hidden", visible.length !== 0);
+  $("ipam-address-meta").textContent = state.ipamAddresses.length === visible.length
+    ? `${visible.length} entr${visible.length === 1 ? "y" : "ies"}`
+    : `${visible.length} of ${state.ipamAddresses.length} entries shown`;
+}
+
+function resetIpamAddressForm() {
+  state.ipamEditingAddressId = null;
+  $("ipam-address-id").value = "";
+  $("ipam-address").value = "";
+  $("ipam-range-end").value = "";
+  $("ipam-assignment").value = "dhcp";
+  $("ipam-port").value = "";
+  $("ipam-hostname").value = "";
+  $("ipam-description").value = "";
+  $("ipam-address-error").textContent = "";
+  $("ipam-address-form-title").textContent = "Add an IP address or range";
+  $("ipam-address-save").textContent = "Add IP";
+  renderIpamCiSelect();
+  $("ipam-ci").value = "";
+  hide($("ip-address-modal"));
+}
+
+function openIpamAddressModal(address = null) {
+  if (!address) {
+    resetIpamAddressForm();
+    show($("ip-address-modal"));
+    $("ipam-address").focus();
+    return;
+  }
+  state.ipamEditingAddressId = address.id;
+  $("ipam-address-id").value = address.id;
+  $("ipam-address").value = address.address;
+  $("ipam-range-end").value = address.range_end || "";
+  $("ipam-assignment").value = address.assignment;
+  $("ipam-port").value = address.port ? String(address.port) : "";
+  $("ipam-hostname").value = address.hostname || "";
+  $("ipam-description").value = address.description || "";
+  $("ipam-address-error").textContent = "";
+  $("ipam-address-form-title").textContent = "Edit IP address or range";
+  $("ipam-address-save").textContent = "Save changes";
+  renderIpamCiSelect(address.ci_id || null, address.ci_name || null);
+  if (!address.ci_id) {
+    $("ipam-ci").value = "";
+  }
+  show($("ip-address-modal"));
+  $("ipam-address").focus();
+}
+
+function editIpamAddress(address) {
+  openIpamAddressModal(address);
+}
+
+async function saveIpamAddress(event) {
+  event.preventDefault();
+  const subnet = selectedIpamSubnet();
+  if (!subnet) {
+    return;
+  }
+  const address = $("ipam-address").value.trim();
+  const rangeEnd = $("ipam-range-end").value.trim();
+  const portText = $("ipam-port").value.trim();
+  let port = 0;
+  if (portText) {
+    port = Number(portText);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      $("ipam-address-error").textContent =
+        "Port must be a whole number between 0 and 65535.";
+      return;
+    }
+  }
+  if (!address) {
+    $("ipam-address-error").textContent = "An IP address or range start is required.";
+    return;
+  }
+  const params = {
+    subnet_id: subnet.id,
+    address,
+    range_end: rangeEnd,
+    assignment: $("ipam-assignment").value,
+    ci_id: $("ipam-ci").value,
+    port,
+    hostname: $("ipam-hostname").value.trim(),
+    description: $("ipam-description").value.trim()
+  };
+  try {
+    if (state.ipamEditingAddressId) {
+      await api("ipam.address_update", {
+        id: state.ipamEditingAddressId,
+        ...params
+      });
+      toast("IP address updated.", "success");
+    } else {
+      await api("ipam.address_create", params);
+      toast("IP address added.", "success");
+    }
+    resetIpamAddressForm();
+    await loadIpamSubnets(subnet.id);
+  } catch (error) {
+    $("ipam-address-error").textContent = formatError(error);
+  }
+}
+
+async function deleteIpamAddress(address) {
+  const confirmed = await askConfirm(
+    "Delete IP address",
+    `Delete ${ipamAddressText(address)} from the plan? This cannot be undone.`,
+    "Delete"
+  );
+  if (!confirmed) {
+    return;
+  }
+  try {
+    await api("ipam.address_delete", { id: address.id });
+    toast("IP address deleted.", "success");
+    if (state.ipamEditingAddressId === address.id) {
+      resetIpamAddressForm();
+    }
+    await loadIpamSubnets(state.ipamSelectedSubnetId);
+  } catch (error) {
+    toast(formatError(error), "error");
+  }
+}
+
+function openSubnetModal(subnet = null) {
+  state.ipamEditingSubnetId = subnet ? subnet.id : null;
+  $("subnet-id").value = subnet ? subnet.id : "";
+  $("subnet-name").value = subnet ? subnet.name : "";
+  $("subnet-cidr").value = subnet ? subnet.cidr : "";
+  $("subnet-gateway").value = subnet ? subnet.gateway : "";
+  $("subnet-vlan").value = subnet ? subnet.vlan : "";
+  $("subnet-description").value = subnet ? subnet.description : "";
+  $("subnet-error").textContent = "";
+  $("subnet-modal-title").textContent = subnet ? "Edit subnet" : "Add subnet";
+  $("subnet-save").textContent = subnet ? "Save changes" : "Save subnet";
+  show($("subnet-modal"));
+  $("subnet-name").focus();
+}
+
+async function saveSubnet(event) {
+  event.preventDefault();
+  const params = {
+    name: $("subnet-name").value.trim(),
+    cidr: $("subnet-cidr").value.trim(),
+    gateway: $("subnet-gateway").value.trim(),
+    vlan: $("subnet-vlan").value.trim(),
+    description: $("subnet-description").value.trim()
+  };
+  $("subnet-error").textContent = "";
+  try {
+    let subnetId = state.ipamEditingSubnetId;
+    if (subnetId) {
+      await api("ipam.subnet_update", { id: subnetId, ...params });
+      toast("Subnet updated.", "success");
+    } else {
+      const result = await api("ipam.subnet_create", params);
+      subnetId = result.id;
+      toast("Subnet created.", "success");
+    }
+    hide($("subnet-modal"));
+    state.ipamEditingSubnetId = null;
+    await loadIpamSubnets(subnetId);
+  } catch (error) {
+    $("subnet-error").textContent = formatError(error);
+  }
+}
+
+function editSelectedSubnet() {
+  const subnet = selectedIpamSubnet();
+  if (subnet) {
+    openSubnetModal(subnet);
+  }
+}
+
+async function deleteSelectedSubnet() {
+  const subnet = selectedIpamSubnet();
+  if (!subnet) {
+    return;
+  }
+  const entries = Number(subnet.address_count) || 0;
+  const confirmed = await askConfirm(
+    "Delete subnet",
+    `Delete "${subnet.name}" (${subnet.cidr}) and its ${entries} planned address entr${entries === 1 ? "y" : "ies"}? This cannot be undone.`,
+    "Delete"
+  );
+  if (!confirmed) {
+    return;
+  }
+  try {
+    await api("ipam.subnet_delete", { id: subnet.id });
+    toast("Subnet deleted.", "success");
+    state.ipamSelectedSubnetId = null;
+    resetIpamAddressForm();
+    await loadIpamSubnets();
+  } catch (error) {
+    toast(formatError(error), "error");
+  }
+}
+
+/*
+ * Client-side IPv4/IPv6 calculator. Nothing here touches the database; BigInt
+ * keeps 128-bit IPv6 arithmetic exact.
+ */
+
+const IPV6_FULL = (1n << 128n) - 1n;
+
+function parseIpv4Address(text) {
+  const parts = String(text || "").trim().split(".");
+  if (parts.length !== 4) {
+    return null;
+  }
+  const bytes = [];
+  for (const part of parts) {
+    if (!/^(0|[1-9][0-9]{0,2})$/.test(part)) {
+      return null;
+    }
+    const value = Number(part);
+    if (value > 255) {
+      return null;
+    }
+    bytes.push(value);
+  }
+  return bytes;
+}
+
+function ipv4ToNumber(bytes) {
+  return (((bytes[0] << 24) >>> 0) +
+    (bytes[1] << 16) +
+    (bytes[2] << 8) +
+    bytes[3]) >>> 0;
+}
+
+function ipv4FromNumber(value) {
+  const num = Number(value) >>> 0;
+  return [
+    (num >>> 24) & 255,
+    (num >>> 16) & 255,
+    (num >>> 8) & 255,
+    num & 255
+  ];
+}
+
+function formatIpv4Number(value) {
+  return ipv4FromNumber(value).join(".");
+}
+
+function ipv4MaskNumber(prefix) {
+  return prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+}
+
+function ipv4Network(value, prefix) {
+  return (value & ipv4MaskNumber(prefix)) >>> 0;
+}
+
+function parsePrefix(text, bits, label) {
+  if (!/^[0-9]{1,3}$/.test(String(text || "").trim())) {
+    throw new Error(`${label} must be a number between 0 and ${bits}.`);
+  }
+  const value = Number(text);
+  if (!Number.isInteger(value) || value < 0 || value > bits) {
+    throw new Error(`${label} must be a number between 0 and ${bits}.`);
+  }
+  return value;
+}
+
+function parseIpv4Cidr(text) {
+  const input = String(text || "").trim();
+  if (!input) {
+    throw new Error("Enter an IPv4 address or CIDR.");
+  }
+  const slash = input.indexOf("/");
+  if (slash >= 0 && input.indexOf("/", slash + 1) >= 0) {
+    throw new Error("Use at most one /prefix.");
+  }
+  const addressText = slash >= 0 ? input.slice(0, slash) : input;
+  const prefix = slash >= 0
+    ? parsePrefix(input.slice(slash + 1), 32, "IPv4 prefix")
+    : 32;
+  const bytes = parseIpv4Address(addressText);
+  if (!bytes) {
+    throw new Error("Enter a valid IPv4 address, for example 192.168.1.0/24.");
+  }
+  const value = ipv4ToNumber(bytes);
+  const mask = ipv4MaskNumber(prefix);
+  const network = (value & mask) >>> 0;
+  const broadcast = (network | ((~mask) >>> 0)) >>> 0;
+  const total = 2 ** (32 - prefix);
+  const usable = prefix >= 31 ? total : Math.max(0, total - 2);
+  const first = prefix >= 31 ? network : (network + 1) >>> 0;
+  const last = prefix >= 31 ? broadcast : (broadcast - 1) >>> 0;
+  return {
+    family: "IPv4",
+    addressText,
+    prefix,
+    value,
+    network,
+    broadcast,
+    first,
+    last,
+    total,
+    usable,
+    hostBits: 32 - prefix
+  };
+}
+
+function parseIpv6Address(text) {
+  let value = String(text || "").trim().toLowerCase();
+  if (!value || value.includes("%")) {
+    return null;
+  }
+  if (value.includes(".")) {
+    const lastColon = value.lastIndexOf(":");
+    if (lastColon < 0) {
+      return null;
+    }
+    const v4 = parseIpv4Address(value.slice(lastColon + 1));
+    if (!v4) {
+      return null;
+    }
+    const high = ((v4[0] << 8) | v4[1]).toString(16);
+    const low = ((v4[2] << 8) | v4[3]).toString(16);
+    value = `${value.slice(0, lastColon + 1)}${high}:${low}`;
+  }
+  const firstDouble = value.indexOf("::");
+  if (firstDouble >= 0 && value.indexOf("::", firstDouble + 1) >= 0) {
+    return null;
+  }
+  const parseGroups = (part) => {
+    if (part === "") {
+      return [];
+    }
+    const pieces = part.split(":");
+    if (pieces.some((piece) => piece === "")) {
+      return null;
+    }
+    const groups = [];
+    for (const piece of pieces) {
+      if (!/^[0-9a-f]{1,4}$/.test(piece)) {
+        return null;
+      }
+      groups.push(parseInt(piece, 16));
+    }
+    return groups;
+  };
+  let groups;
+  if (firstDouble >= 0) {
+    const left = parseGroups(value.slice(0, firstDouble));
+    const right = parseGroups(value.slice(firstDouble + 2));
+    if (!left || !right) {
+      return null;
+    }
+    const zeros = 8 - left.length - right.length;
+    if (zeros < 1) {
+      return null;
+    }
+    groups = left.concat(new Array(zeros).fill(0), right);
+  } else {
+    groups = parseGroups(value);
+    if (!groups || groups.length !== 8) {
+      return null;
+    }
+  }
+  return groups;
+}
+
+function ipv6ToBigInt(groups) {
+  return groups.reduce((value, group) => (value << 16n) | BigInt(group), 0n);
+}
+
+function ipv6FromBigInt(value) {
+  const groups = new Array(8);
+  let current = value;
+  for (let i = 7; i >= 0; i--) {
+    groups[i] = Number(current & 0xffffn);
+    current >>= 16n;
+  }
+  return groups;
+}
+
+function formatIpv6Groups(groups) {
+  const hex = groups.map((group) => group.toString(16));
+  let bestStart = -1;
+  let bestLength = 0;
+  for (let i = 0; i < 8;) {
+    if (groups[i] !== 0) {
+      i++;
+      continue;
+    }
+    let end = i;
+    while (end < 8 && groups[end] === 0) {
+      end++;
+    }
+    if (end - i > bestLength) {
+      bestStart = i;
+      bestLength = end - i;
+    }
+    i = end;
+  }
+  if (bestLength < 2) {
+    return hex.join(":");
+  }
+  if (bestStart === 0 && bestLength === 8) {
+    return "::";
+  }
+  if (bestStart === 0) {
+    return `::${hex.slice(bestLength).join(":")}`;
+  }
+  if (bestStart + bestLength === 8) {
+    return `${hex.slice(0, bestStart).join(":")}::`;
+  }
+  return `${hex.slice(0, bestStart).join(":")}::${hex.slice(bestStart + bestLength).join(":")}`;
+}
+
+function formatIpv6(value) {
+  return formatIpv6Groups(ipv6FromBigInt(value));
+}
+
+function ipv6Mask(prefix) {
+  return prefix === 0 ? 0n : (IPV6_FULL << BigInt(128 - prefix)) & IPV6_FULL;
+}
+
+function ipv6HostMask(prefix) {
+  return prefix === 0 ? IPV6_FULL : ((1n << BigInt(128 - prefix)) - 1n);
+}
+
+function parseIpv6Cidr(text) {
+  const input = String(text || "").trim();
+  if (!input) {
+    throw new Error("Enter an IPv6 address or CIDR.");
+  }
+  const slash = input.indexOf("/");
+  if (slash >= 0 && input.indexOf("/", slash + 1) >= 0) {
+    throw new Error("Use at most one /prefix.");
+  }
+  const addressText = slash >= 0 ? input.slice(0, slash) : input;
+  const prefix = slash >= 0
+    ? parsePrefix(input.slice(slash + 1), 128, "IPv6 prefix")
+    : 128;
+  const groups = parseIpv6Address(addressText);
+  if (!groups) {
+    throw new Error("Enter a valid IPv6 address, for example 2001:db8::/64.");
+  }
+  const value = ipv6ToBigInt(groups);
+  const network = value & ipv6Mask(prefix);
+  const hostMask = ipv6HostMask(prefix);
+  const last = network | hostMask;
+  const total = 1n << BigInt(128 - prefix);
+  return {
+    family: "IPv6",
+    addressText,
+    groups,
+    value,
+    prefix,
+    network,
+    last,
+    total,
+    usable: total,
+    hostBits: 128 - prefix
+  };
+}
+
+function formatBigInt(value) {
+  return value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+function ipv4Scope(value) {
+  const inRange = (network, prefix) => {
+    const base = ipv4ToNumber(parseIpv4Address(network));
+    return ipv4Network(value, prefix) === ipv4Network(base, prefix);
+  };
+  if (inRange("10.0.0.0", 8) ||
+      inRange("172.16.0.0", 12) ||
+      inRange("192.168.0.0", 16)) {
+    return "Private (RFC 1918)";
+  }
+  if (inRange("100.64.0.0", 10)) return "Carrier-grade NAT";
+  if (inRange("127.0.0.0", 8)) return "Loopback";
+  if (inRange("169.254.0.0", 16)) return "Link-local";
+  if (inRange("192.0.2.0", 24) || inRange("198.51.100.0", 24) ||
+      inRange("203.0.113.0", 24)) {
+    return "Documentation (TEST-NET)";
+  }
+  if (inRange("224.0.0.0", 4)) return "Multicast";
+  if (inRange("240.0.0.0", 4)) return "Reserved";
+  return "Public";
+}
+
+function ipv4Class(value) {
+  const first = (value >>> 24) & 255;
+  if (first === 0) return "A (this network)";
+  if (first < 128) return "A";
+  if (first < 192) return "B";
+  if (first < 224) return "C";
+  if (first < 240) return "D (multicast)";
+  return "E (reserved)";
+}
+
+function ipv4Binary(value) {
+  return ipv4FromNumber(value)
+    .map((byte) => byte.toString(2).padStart(8, "0"))
+    .join(".");
+}
+
+function ipv4ReverseZone(value, prefix) {
+  const keep = Math.ceil(prefix / 8);
+  if (keep === 0) {
+    return "in-addr.arpa";
+  }
+  return `${ipv4FromNumber(value).slice(0, keep).reverse().join(".")}.in-addr.arpa`;
+}
+
+function ipv6Scope(value) {
+  if (value === 0n) return "Unspecified";
+  if (value === 1n) return "Loopback";
+  const inPrefix = (base, prefix) => {
+    const baseValue = ipv6ToBigInt(parseIpv6Address(base));
+    return (value & ipv6Mask(prefix)) === (baseValue & ipv6Mask(prefix));
+  };
+  if (inPrefix("::ffff:0:0", 96)) return "IPv4-mapped";
+  if (inPrefix("fe80::", 10)) return "Link-local";
+  if (inPrefix("fc00::", 7)) return "Unique local (private)";
+  if (inPrefix("ff00::", 8)) return "Multicast";
+  if (inPrefix("2001:db8::", 32)) return "Documentation";
+  if (inPrefix("2000::", 3)) return "Global unicast";
+  return "Reserved / special";
+}
+
+function ipv6ReverseZone(value, prefix) {
+  const groups = ipv6FromBigInt(value)
+    .map((group) => group.toString(16).padStart(4, "0"))
+    .join("");
+  const keep = Math.ceil(prefix / 4);
+  if (keep === 0) {
+    return "ip6.arpa";
+  }
+  return `${groups.slice(0, keep).split("").reverse().join(".")}.ip6.arpa`;
+}
+
+function buildIpv4Calculation(text, newPrefixText) {
+  const parsed = parseIpv4Cidr(text);
+  const splitPrefix = String(newPrefixText || "").trim() === ""
+    ? null
+    : parsePrefix(newPrefixText, 32, "Split prefix");
+  if (splitPrefix !== null && splitPrefix < parsed.prefix) {
+    throw new Error("The split prefix must be longer than the input prefix.");
+  }
+  const summary = [
+    { label: "Network", value: formatIpv4Number(parsed.network),
+      detail: `/${parsed.prefix}` },
+    { label: "First usable", value: formatIpv4Number(parsed.first),
+      detail: parsed.prefix >= 31 ? "point-to-point / host" : "network + 1" },
+    { label: "Last usable", value: formatIpv4Number(parsed.last),
+      detail: parsed.prefix >= 31 ? "point-to-point / host" : "broadcast - 1" },
+    { label: "Usable hosts", value: formatBigInt(BigInt(parsed.usable)),
+      detail: `${formatBigInt(BigInt(parsed.total))} total addresses` }
+  ];
+  const details = [
+    { key: "CIDR", value: `${formatIpv4Number(parsed.network)}/${parsed.prefix}` },
+    { key: "Netmask", value: formatIpv4Number(ipv4MaskNumber(parsed.prefix)) },
+    { key: "Wildcard", value: formatIpv4Number((~ipv4MaskNumber(parsed.prefix)) >>> 0) },
+    { key: "Broadcast", value: formatIpv4Number(parsed.broadcast) },
+    { key: "Total addresses", value: formatBigInt(BigInt(parsed.total)) },
+    { key: "Host bits", value: String(parsed.hostBits) },
+    { key: "Address class", value: ipv4Class(parsed.value) },
+    { key: "Scope", value: ipv4Scope(parsed.value) },
+    { key: "Binary", value: ipv4Binary(parsed.value) },
+    { key: "Reverse DNS zone", value: ipv4ReverseZone(parsed.network, parsed.prefix) }
+  ];
+  let split = null;
+  if (splitPrefix !== null) {
+    const size = 2 ** (32 - splitPrefix);
+    const count = 2 ** (splitPrefix - parsed.prefix);
+    const rows = [];
+    const limit = Math.min(count, 64);
+    for (let i = 0; i < limit; i++) {
+      const network = (parsed.network + i * size) >>> 0;
+      const broadcast = (network + size - 1) >>> 0;
+      const first = splitPrefix >= 31 ? network : (network + 1) >>> 0;
+      const last = splitPrefix >= 31 ? broadcast : (broadcast - 1) >>> 0;
+      rows.push({
+        index: i + 1,
+        network: `${formatIpv4Number(network)}/${splitPrefix}`,
+        first: formatIpv4Number(first),
+        last: formatIpv4Number(last),
+        broadcast: formatIpv4Number(broadcast),
+        size: formatBigInt(BigInt(size))
+      });
+    }
+    split = {
+      prefix: splitPrefix,
+      count,
+      rows,
+      truncated: count > limit,
+      description: `${formatBigInt(BigInt(count))} subnet${count === 1 ? "" : "s"} of ${formatBigInt(BigInt(size))} addresses`
+    };
+  }
+  return {
+    family: "IPv4",
+    summary,
+    details,
+    split,
+    note: "IPv4 network and broadcast addresses are not normally assigned to hosts. A /31 can use both addresses on a point-to-point link; a /32 is a single host."
+  };
+}
+
+function buildIpv6Calculation(text, newPrefixText) {
+  const parsed = parseIpv6Cidr(text);
+  const splitPrefix = String(newPrefixText || "").trim() === ""
+    ? null
+    : parsePrefix(newPrefixText, 128, "Split prefix");
+  if (splitPrefix !== null && splitPrefix < parsed.prefix) {
+    throw new Error("The split prefix must be longer than the input prefix.");
+  }
+  const summary = [
+    { label: "Network", value: formatIpv6(parsed.network),
+      detail: `/${parsed.prefix}` },
+    { label: "First address", value: formatIpv6(parsed.network),
+      detail: "subnet-router anycast" },
+    { label: "Last address", value: formatIpv6(parsed.last),
+      detail: "all host bits set" },
+    { label: "Addresses", value: `2^${parsed.hostBits}`,
+      detail: `${formatBigInt(parsed.total)} total` }
+  ];
+  const details = [
+    { key: "CIDR", value: `${formatIpv6(parsed.network)}/${parsed.prefix}` },
+    { key: "Expanded network", value: ipv6FromBigInt(parsed.network).map((group) => group.toString(16).padStart(4, "0")).join(":") },
+    { key: "Host bits", value: String(parsed.hostBits) },
+    { key: "Total addresses", value: formatBigInt(parsed.total) },
+    { key: "Scope", value: ipv6Scope(parsed.value) },
+    { key: "Reverse DNS zone", value: ipv6ReverseZone(parsed.network, parsed.prefix) }
+  ];
+  let split = null;
+  if (splitPrefix !== null) {
+    const count = 1n << BigInt(splitPrefix - parsed.prefix);
+    const size = 1n << BigInt(128 - splitPrefix);
+    const rows = [];
+    const limit = count > 64n ? 64 : Number(count);
+    for (let i = 0; i < limit; i++) {
+      const network = parsed.network + BigInt(i) * size;
+      const last = network + size - 1n;
+      rows.push({
+        index: i + 1,
+        network: `${formatIpv6(network)}/${splitPrefix}`,
+        first: formatIpv6(network),
+        last: formatIpv6(last),
+        broadcast: formatIpv6(last),
+        size: `2^${128 - splitPrefix}`
+      });
+    }
+    split = {
+      prefix: splitPrefix,
+      count,
+      rows,
+      truncated: count > 64n,
+      description: `${formatBigInt(count)} subnet${count === 1n ? "" : "s"} of ${formatBigInt(size)} addresses`
+    };
+  }
+  return {
+    family: "IPv6",
+    summary,
+    details,
+    split,
+    note: "IPv6 has no broadcast address. All addresses in the prefix are usable; the all-zero interface identifier is the subnet-router anycast address in standard /64 subnetting."
+  };
+}
+
+function renderIpCalc(result) {
+  hide($("ipcalc-empty"));
+  show($("ipcalc-results"));
+  const summary = $("ipcalc-summary");
+  clear(summary);
+  for (const card of result.summary) {
+    summary.append(summaryCard(card.label, card.value, card.detail));
+  }
+  const details = $("ipcalc-details");
+  clear(details);
+  for (const item of result.details) {
+    details.append(el("div", { class: "ipcalc-detail" }, [
+      el("div", { class: "ipcalc-key", text: item.key }),
+      el("div", { class: "ipcalc-value", text: item.value })
+    ]));
+  }
+  const splitWrap = $("ipcalc-split-wrap");
+  const splitHead = $("ipcalc-split-head");
+  const splitTable = $("ipcalc-split-table");
+  clear(splitHead);
+  clear(splitTable);
+  if (result.split) {
+    show(splitWrap);
+    $("ipcalc-split-meta").textContent = result.split.truncated
+      ? `${result.split.description}; showing the first ${result.split.rows.length}.`
+      : result.split.description;
+    const header = el("tr");
+    const ipv6 = result.family === "IPv6";
+    header.append(
+      el("th", { text: "#", style: "width: 3rem" }),
+      el("th", { text: "Network", style: ipv6 ? "width: 30%" : null })
+    );
+    if (ipv6) {
+      header.append(el("th", { text: "First \u2013 last", style: "width: 46%" }));
+    } else {
+      header.append(
+        el("th", { text: "First usable" }),
+        el("th", { text: "Last usable" }),
+        el("th", { text: "Broadcast / last" })
+      );
+    }
+    header.append(el("th", { text: "Addresses" }));
+    splitHead.append(header);
+    for (const row of result.split.rows) {
+      const cells = [
+        el("td", { text: String(row.index) }),
+        el("td", {}, el("span", { class: "mono", text: row.network }))
+      ];
+      if (ipv6) {
+        cells.push(el("td", {}, el("span", {
+          class: "mono",
+          text: `${row.first} \u2013 ${row.last}`
+        })));
+      } else {
+        cells.push(
+          el("td", {}, el("span", { class: "mono", text: row.first })),
+          el("td", {}, el("span", { class: "mono", text: row.last })),
+          el("td", {}, el("span", { class: "mono", text: row.broadcast }))
+        );
+      }
+      cells.push(el("td", { text: row.size }));
+      splitTable.append(el("tr", {}, cells));
+    }
+  } else {
+    hide(splitWrap);
+  }
+  $("ipcalc-note").textContent = result.note;
+}
+
+function calculateIp() {
+  $("ipcalc-error").textContent = "";
+  try {
+    const input = $("ipcalc-input").value.trim();
+    const newPrefix = $("ipcalc-new-prefix").value.trim();
+    const result = state.ipCalcFamily === "ipv6"
+      ? buildIpv6Calculation(input, newPrefix)
+      : buildIpv4Calculation(input, newPrefix);
+    renderIpCalc(result);
+  } catch (error) {
+    $("ipcalc-error").textContent = error.message || String(error);
+    hide($("ipcalc-results"));
+    show($("ipcalc-empty"));
+  }
+}
+
+function setIpCalcFamily(family) {
+  state.ipCalcFamily = family === "ipv6" ? "ipv6" : "ipv4";
+  const ipv6 = state.ipCalcFamily === "ipv6";
+  $("ipcalc-v4").classList.toggle("active", !ipv6);
+  $("ipcalc-v6").classList.toggle("active", ipv6);
+  $("ipcalc-v4").setAttribute("aria-selected", String(!ipv6));
+  $("ipcalc-v6").setAttribute("aria-selected", String(ipv6));
+  $("ipcalc-input-label").textContent = ipv6
+    ? "IPv6 address or CIDR"
+    : "IPv4 address or CIDR";
+  $("ipcalc-input").placeholder = ipv6 ? "2001:db8:10::/64" : "192.168.10.0/24";
+  $("ipcalc-hint").textContent = ipv6
+    ? "Enter an IPv6 address with a prefix, for example 2001:db8::/64. A bare address is treated as a single host (/128)."
+    : "Enter an address with a prefix, for example 10.0.0.0/24. A bare address is treated as a single host (/32).";
+  $("ipcalc-new-prefix").max = ipv6 ? "128" : "32";
+  $("ipcalc-new-prefix").value = "";
+  $("ipcalc-input").value = ipv6 ? "2001:db8:10::/64" : "10.20.30.0/24";
+  $("ipcalc-error").textContent = "";
+  hide($("ipcalc-results"));
+  show($("ipcalc-empty"));
+}
+
+function ensureIpCalcInitialized() {
+  if (state.ipCalcInitialized) {
+    return;
+  }
+  state.ipCalcInitialized = true;
+  setIpCalcFamily("ipv4");
+  $("ipcalc-new-prefix").value = "26";
+  calculateIp();
+}
+
+function resetIpCalc() {
+  $("ipcalc-input").value = "";
+  $("ipcalc-new-prefix").value = "";
+  $("ipcalc-error").textContent = "";
+  hide($("ipcalc-results"));
+  show($("ipcalc-empty"));
+  $("ipcalc-input").focus();
+}
+
 function bindEvents() {
   $("mode-open").addEventListener("click", () => setUnlockMode("open"));
   $("mode-create").addEventListener("click", () => setUnlockMode("create"));
@@ -3739,6 +4768,42 @@ function bindEvents() {
   $("agent-fill-ci").addEventListener("click", fillAgentCi);
   $("agent-revoke").addEventListener("click", revokeSelectedAgent);
   $("agent-delete").addEventListener("click", deleteSelectedAgent);
+
+  $("ipam-refresh").addEventListener("click", () =>
+    loadIpamSubnets(state.ipamSelectedSubnetId));
+  $("ipam-add-subnet").addEventListener("click", () => openSubnetModal());
+  $("ipam-add-address").addEventListener("click", () => openIpamAddressModal());
+  $("ipam-edit-subnet").addEventListener("click", editSelectedSubnet);
+  $("ipam-delete-subnet").addEventListener("click", deleteSelectedSubnet);
+  $("subnet-form").addEventListener("submit", saveSubnet);
+  $("ipam-address-form").addEventListener("submit", saveIpamAddress);
+  $("ipam-address-cancel").addEventListener("click", resetIpamAddressForm);
+  $("ipam-address-search").addEventListener("input", (event) => {
+    state.ipamAddressQuery = event.target.value;
+    renderIpamAddresses();
+  });
+  $("ipam-assignment-filter").addEventListener("change", (event) => {
+    state.ipamAssignmentFilter = event.target.value;
+    renderIpamAddresses();
+  });
+
+  $("ipcalc-v4").addEventListener("click", () => setIpCalcFamily("ipv4"));
+  $("ipcalc-v6").addEventListener("click", () => setIpCalcFamily("ipv6"));
+  $("ipcalc-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    calculateIp();
+  });
+  $("ipcalc-reset").addEventListener("click", resetIpCalc);
+  for (const example of document.querySelectorAll("[data-example]")) {
+    example.addEventListener("click", () => {
+      const value = example.dataset.example || "";
+      setIpCalcFamily(value.includes(":") ? "ipv6" : "ipv4");
+      $("ipcalc-input").value = value;
+      $("ipcalc-new-prefix").value =
+        value.includes(":") ? "68" : (value.endsWith("/24") ? "26" : "28");
+      calculateIp();
+    });
+  }
 
   for (const tab of document.querySelectorAll(".tab")) {
     tab.addEventListener("click", () => activateTab(tab.dataset.tab));
@@ -3876,6 +4941,12 @@ function activateTab(name) {
     if (canManageAgents() && !$("agent-enrollment-panel").classList.contains("hidden")) {
       loadAgentTokens();
     }
+  }
+  if (name === "ipam") {
+    loadIpamSubnets(state.ipamSelectedSubnetId);
+  }
+  if (name === "iptools") {
+    ensureIpCalcInitialized();
   }
 }
 

@@ -101,7 +101,7 @@ void test_agents(void) {
   }
   TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                    sizeof(schema), &err) == 0);
-  TEST_ASSERT(strcmp(schema, "6") == 0);
+  TEST_ASSERT(strcmp(schema, "7") == 0);
 
   TEST_ASSERT(cmdb_agent_token_create(db, "test enrollment", "tester", 3600,
                                       enrollment_token, &token, &err) == 0);
@@ -367,7 +367,7 @@ void test_agents(void) {
     int found_kernel = 0;
     TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                      sizeof(schema), &err) == 0);
-    TEST_ASSERT(strcmp(schema, "6") == 0);
+    TEST_ASSERT(strcmp(schema, "7") == 0);
     TEST_ASSERT(cmdb_agent_list(db, &agents, &agent_count, &err) == 0);
     TEST_ASSERT(agent_count == 0);
     cmdb_agent_list_free(agents);
@@ -407,7 +407,7 @@ void test_agents(void) {
     int found_kernel = 0;
     TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                      sizeof(schema), &err) == 0);
-    TEST_ASSERT(strcmp(schema, "6") == 0);
+    TEST_ASSERT(strcmp(schema, "7") == 0);
     TEST_ASSERT(cmdb_agent_list(db, &agents, &agent_count, &err) == 0);
     TEST_ASSERT(agent_count == 0);
     cmdb_agent_list_free(agents);

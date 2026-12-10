@@ -1,13 +1,14 @@
 # Data model
 
 The database is a single SQLCipher file. All tables live in the same encrypted
-file. Schema version 6 is created and migrated by `src/core/schema.c`.
+file. Schema version 7 is created and migrated by `src/core/schema.c`.
 
-Schema v6 adds host facts to the agent record and a `kernel_version` field to the
-seeded compute CI types. Schema v5 added the application-inventory agent tables.
-Schema v4 added the relationship impact fields, the Service CI type, and the
-managed category tables. Authentication state is still a JSON document in
-`app_meta`, not a typed table set.
+Schema v7 adds the IP planner tables (`ip_subnets` and `ip_addresses`). Schema v6
+added host facts to the agent record and a `kernel_version` field to the seeded
+compute CI types. Schema v5 added the application-inventory agent tables. Schema
+v4 added the relationship impact fields, the Service CI type, and the managed
+category tables. Authentication state is still a JSON document in `app_meta`,
+not a typed table set.
 
 ## `app_meta`
 
@@ -15,7 +16,7 @@ Key/value application metadata stored inside the encrypted database.
 
 | Key | Meaning |
 |---|---|
-| `schema_version` | Integer schema version; currently `6`. |
+| `schema_version` | Integer schema version; currently `7`. |
 | `created_at` | Database creation timestamp (UTC). |
 | `app_version` | Application version that created/updated the schema. |
 | `ui.theme` | Optional `system`, `light`, or `dark` preference. |
@@ -166,7 +167,7 @@ UUID and may carry a relationship type; connecting nodes creates a real row in
 
 ## Authentication state
 
-Server-mode accounts do **not** add a schema version. Schema v6 keeps the same
+Server-mode accounts do **not** add a schema version. Schema v7 keeps the same
 `auth.state` JSON document in the existing `app_meta` table:
 
 | Key | Contents |
@@ -310,6 +311,54 @@ Retention deletes old `agent_reports` rows and cascades to their events. Current
 the server flags `--agent-retention-days` and `--agent-reports-per-host` control
 the bounds.
 
+## IP planner
+
+Schema v7 adds subnets and planned addresses. The planner stores intent, not
+live network state: it does not scan, ping, or lease addresses.
+
+### `ip_subnets`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | TEXT | UUID primary key. |
+| `name` | TEXT | Operator-facing subnet name. |
+| `cidr` | TEXT | Normalised IPv4 or IPv6 network and prefix; unique. Host bits are cleared. |
+| `gateway` | TEXT | Optional gateway; it must belong to the subnet. |
+| `vlan` | TEXT | Optional VLAN or segment label. |
+| `description` | TEXT | Free text. |
+| `created_at`, `updated_at` | TEXT | ISO 8601 UTC. |
+
+Deleting a subnet cascades to its `ip_addresses` rows. A subnet's CIDR cannot be
+changed if the new network would exclude an existing planned address or range.
+
+### `ip_addresses`
+
+One row for a single address or an inclusive range. A range is represented by
+`address` plus a non-empty `range_end`; a single address leaves `range_end`
+empty.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | TEXT | UUID primary key. |
+| `subnet_id` | TEXT | FK to `ip_subnets.id`, cascade delete. |
+| `address` | TEXT | Canonical start address; unique per subnet. |
+| `range_end` | TEXT | Inclusive end address, or empty for one address. |
+| `assignment` | TEXT | `dhcp` (dynamic pool), `reservation` (DHCP reservation), or `static` (hard-set). |
+| `ci_id` | TEXT | Optional linked CI; cleared by a trigger when the CI is deleted. |
+| `port` | INTEGER | Optional service port, `0` when unset, otherwise 1–65535. |
+| `hostname` | TEXT | Optional host or service name. |
+| `description` | TEXT | Free text. |
+| `created_at`, `updated_at` | TEXT | ISO 8601 UTC. |
+
+The core validates IPv4/IPv6 syntax, address family, subnet containment, range
+ordering, assignment values, ports, and CI links. Addresses and ranges are
+ordered numerically in the UI. Overlap between a dynamic pool and a reservation
+or static address is allowed, because a DHCP reservation normally sits inside or
+next to its pool; duplicate start addresses are rejected.
+
+The IP calculator is client-side only. It uses JavaScript `BigInt` for exact
+IPv6 arithmetic and never sends addresses to the database or network.
+
 ## `audit_log`
 
 | Column | Type | Notes |
@@ -342,6 +391,8 @@ agents  1 ─── n agent_apps
 agents  1 ─── n agent_app_events
 agent_reports 1 ─── n agent_app_events
 agents  n ─── 1 cis             (optional link)
+ip_subnets 1 ─── n ip_addresses
+ip_addresses n ─── 1 cis        (optional assignment)
 ```
 
 ## Multi-user architecture

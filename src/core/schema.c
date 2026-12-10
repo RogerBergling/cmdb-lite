@@ -271,6 +271,43 @@ static const char agents_schema_sql[] =
   "CREATE INDEX IF NOT EXISTS idx_ci_attributes_lookup\n"
   "  ON ci_attributes(field_key, value);\n";
 
+static const char ipam_schema_sql[] =
+  "CREATE TABLE IF NOT EXISTS ip_subnets (\n"
+  "  id TEXT PRIMARY KEY NOT NULL,\n"
+  "  name TEXT NOT NULL,\n"
+  "  cidr TEXT NOT NULL COLLATE NOCASE UNIQUE,\n"
+  "  gateway TEXT NOT NULL DEFAULT '',\n"
+  "  vlan TEXT NOT NULL DEFAULT '',\n"
+  "  description TEXT NOT NULL DEFAULT '',\n"
+  "  created_at TEXT NOT NULL,\n"
+  "  updated_at TEXT NOT NULL\n"
+  ");\n"
+  "CREATE TABLE IF NOT EXISTS ip_addresses (\n"
+  "  id TEXT PRIMARY KEY NOT NULL,\n"
+  "  subnet_id TEXT NOT NULL REFERENCES ip_subnets(id) ON DELETE CASCADE,\n"
+  "  address TEXT NOT NULL COLLATE NOCASE,\n"
+  "  range_end TEXT NOT NULL DEFAULT '',\n"
+  "  assignment TEXT NOT NULL DEFAULT 'dhcp'\n"
+  "    CHECK (assignment IN ('dhcp','reservation','static')),\n"
+  "  ci_id TEXT NOT NULL DEFAULT '',\n"
+  "  port INTEGER NOT NULL DEFAULT 0\n"
+  "    CHECK (port BETWEEN 0 AND 65535),\n"
+  "  hostname TEXT NOT NULL DEFAULT '',\n"
+  "  description TEXT NOT NULL DEFAULT '',\n"
+  "  created_at TEXT NOT NULL,\n"
+  "  updated_at TEXT NOT NULL,\n"
+  "  UNIQUE(subnet_id, address)\n"
+  ");\n"
+  "CREATE INDEX IF NOT EXISTS idx_ip_addresses_subnet\n"
+  "  ON ip_addresses(subnet_id);\n"
+  "CREATE INDEX IF NOT EXISTS idx_ip_addresses_ci\n"
+  "  ON ip_addresses(ci_id);\n"
+  "CREATE TRIGGER IF NOT EXISTS trg_ip_address_ci_delete\n"
+  "AFTER DELETE ON cis\n"
+  "BEGIN\n"
+  "  UPDATE ip_addresses SET ci_id = '' WHERE ci_id = OLD.id;\n"
+  "END;\n";
+
 typedef struct {
   const char *id;
   const char *name;
@@ -468,7 +505,10 @@ int cmdb_schema_create(cmdb_db_t *db, cmdb_error_t *err) {
   if (cmdb_db_exec(db, scan_schema_sql, err) != 0) {
     return -1;
   }
-  return cmdb_db_exec(db, agents_schema_sql, err);
+  if (cmdb_db_exec(db, agents_schema_sql, err) != 0) {
+    return -1;
+  }
+  return cmdb_db_exec(db, ipam_schema_sql, err);
 }
 
 int cmdb_schema_meta_set(cmdb_db_t *db, const char *key, const char *value,
@@ -1111,6 +1151,12 @@ int cmdb_schema_migrate(cmdb_db_t *db, cmdb_error_t *err) {
   }
   if (version < 6) {
     if (schema_migrate_v6(db, err) != 0) {
+      (void)cmdb_db_rollback(db, NULL);
+      return -1;
+    }
+  }
+  if (version < 7) {
+    if (cmdb_db_exec(db, ipam_schema_sql, err) != 0) {
       (void)cmdb_db_rollback(db, NULL);
       return -1;
     }

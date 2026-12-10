@@ -15,10 +15,12 @@ Windows.
 > database backup, the desktop webview shell, and the Go `cmdb-server` with
 > first-run setup, password login, TOTP, recovery codes, sessions, and admin
 > account management. **Application inventory agents** for Windows and Linux
-> report installed software, current state, and a bounded change timeline. Linux,
-> Fedora, Windows, and Flatpak CI builds are defined; the Windows job runs a real
-> WebView2 smoke test and produces the portable ZIP, MSI, and agent packages. A
-> clean-Windows-VM install/uninstall check is still recommended.
+> report installed software, current state, and a bounded change timeline.
+> **IP planning** adds subnets, DHCP pools, reservations, static addresses, and
+> CI assignments, plus an offline IPv4/IPv6 calculator. Linux, Fedora, Windows,
+> and Flatpak CI builds are defined; the Windows job runs a real WebView2 smoke
+> test and produces the portable ZIP, MSI, and agent packages. A clean-Windows-VM
+> install/uninstall check is still recommended.
 
 > **Security note:** the 2026-11-25 audit's MFA-reset fix is in the working
 > tree and is not part of the published v0.7.3 packages. Rebuild the server and
@@ -48,14 +50,17 @@ Windows.
 
 ## Screenshots
 
-These captures show the desktop-local UI. They pre-date the server/agent
-screens (Applications, Satellites and the connect-to-server selector); the
-unlock capture may not show the current build identity. Regenerate them when a
-browser is available.
+These captures show the desktop-local UI. Most pre-date the server/agent screens
+(Applications, the connect-to-server selector, and Satellites); the unlock
+capture may not show the current build identity. The IP planner and calculator
+captures reflect the current UI. Regenerate older captures when a browser is
+available.
 
 | Inventory | Network discovery |
 |---|---|
 | ![Inventory](docs/screenshots/inventory.png) | ![Network discovery](docs/screenshots/discovery.png) |
+| **IP planner** | **IP calculator** |
+| ![IP planner](docs/screenshots/ip-planner.png) | ![IP calculator](docs/screenshots/ip-calculator.png) |
 | **Diagram editor** | **Dependency map** |
 | ![Diagram editor](docs/screenshots/diagrams.png) | ![Dependency map](docs/screenshots/dependency-map.png) |
 | **CI types and custom fields** | **Light theme** |
@@ -65,7 +70,9 @@ browser is available.
 | **Relationships and impact** | **Unlock / recent databases** |
 | ![Relationships and impact](docs/screenshots/dependencies.png) | ![Unlock](docs/screenshots/unlock.png) |
 
-The screenshots use sample inventory data.
+The screenshots use sample inventory data. The IP planner and calculator
+captures were rendered from the same UI with a stubbed bridge and sample
+subnets.
 
 ## At a glance
 
@@ -81,6 +88,9 @@ The screenshots use sample inventory data.
   installed applications to `cmdb-server`; administrators see current software
   and a change timeline in the **Applications** tab. Agents use per-host bearer
   tokens obtained through short-lived one-time enrollment tokens.
+- **IP planning:** subnets and address ranges with DHCP pool, DHCP reservation,
+  and static/hard-set assignments; optional CI and port links; and a local
+  IPv4/IPv6 calculator with subnet splitting and reverse-DNS details.
 - **Platforms built by CI:** Linux x86_64 (desktop+server `.deb`, RPM, portable
   tarball, server-only `.deb`/RPM/tarball, Flatpak, agent `.deb`/RPM/tarball) and
   Windows x86_64 (portable ZIP, MSI, agent ZIP/MSI). The Windows server is not
@@ -516,17 +526,18 @@ Application upgrades replace the executable only. Your database and `.meta`
 sidecar stay where they are. The application remembers the last database and
 shows recent databases on the unlock screen.
 
-Schema version 6 is current. A v5 database opens with a one-time migration that
-adds the agent IP address, serial number, CPU, memory, and kernel fields, plus a
-`kernel_version` attribute on the seeded compute CI types. v0.7.3 did not change
-the schema; a v0.7.0, v0.7.1, or v0.7.2 database opens without migration. v0.7.0
-migrated the database from schema version 4 to version 5. It added the
-application inventory agent tables, the Linux server package, and authenticated
-server mode. Existing databases open normally and keep the same passphrase. A
-pre-migration backup is created and its path is shown after opening. Server
-accounts remain stored inside the same encrypted database under `app_meta`; a
-normal backup includes them. The desktop client remains local unless
-`CMDB_SERVER_URL` is set.
+Schema version 7 is current. A v6 database opens with a one-time migration that
+adds the IP planner tables (`ip_subnets` and `ip_addresses`). A v5 database also
+receives the v6 host-fact migration: agent IP address, serial number, CPU,
+memory, and kernel fields, plus a `kernel_version` attribute on the seeded
+compute CI types. v0.7.3 did not change the schema; a v0.7.0, v0.7.1, or v0.7.2
+database opens with the v6/v7 migrations. v0.7.0 migrated the database from
+schema version 4 to version 5. It added the application inventory agent tables,
+the Linux server package, and authenticated server mode. Existing databases open
+normally and keep the same passphrase. A pre-migration backup is created and its
+path is shown after opening. Server accounts remain stored inside the same
+encrypted database under `app_meta`; a normal backup includes them. The desktop
+client remains local unless `CMDB_SERVER_URL` is set.
 
 v0.6.0 migrated the database from schema version 3 to version 4. It added
 relationship impact classes, new management/monitoring/provider relationship
@@ -617,6 +628,15 @@ password vault instead.
   per-host token enrollment, revocable access, current software, a bounded
   added/removed/updated timeline, optional CI linking with a one-shot
   **Fill CI from agent** action, and a dedicated Applications view.
+- **IP planner** for IPv4 and IPv6: named subnets with CIDR, gateway, VLAN, and
+  description; single addresses and inclusive ranges; DHCP pool, DHCP
+  reservation, and static/hard-set assignment modes; optional hostname, port,
+  description, and link to an application or any other CI; client-side search
+  and assignment filters; and audit entries for changes.
+- **Offline IP calculator** for IPv4 and IPv6: network, broadcast/last address,
+  usable range, netmask/wildcard, binary or expanded forms, scope, reverse-DNS
+  zone, and optional subnet splitting. The page also explains addressing,
+  prefixes, DHCP modes, ports, private ranges, and IPv6 concepts.
 - **Encrypted database backup** from the application; the backup is consistent
   while the database is open and includes the matching `.meta` sidecar.
 - **Restore to a new database path** from the unlock screen.
@@ -741,6 +761,26 @@ Each type can define custom fields with a key, label, data type (`text`,
 The seeded types include useful fields such as `ip_address`, `serial_number`,
 `os_version`, `vendor`, `model`, `url`, and `version`.
 
+### IP planning and calculator
+
+The **IP Planner** tab stores subnets and planned addresses in the encrypted
+database. A subnet has a name, CIDR (IPv4 or IPv6, normalised to the network
+address), optional gateway, VLAN, and description. Address entries may be a
+single IP or an inclusive range and carry one assignment mode:
+
+- **DHCP pool** — a dynamic range the DHCP server may hand out.
+- **DHCP reservation** — an address fixed to a client by DHCP.
+- **Static / hard-set** — configured directly on the device.
+
+An entry can optionally link to any CI (an application, server, network device,
+and so on), record a service port, hostname, and description. The planner
+validates address syntax, family, subnet containment, range ordering, duplicate
+start addresses, and CI links. It is a planning record, not a live lease
+database: it does not scan, ping, or modify DHCP servers. The **IP Calculator**
+tab performs IPv4 and IPv6 calculations locally in the browser, including
+network/broadcast or last address, usable ranges, masks, scope, reverse-DNS
+zones, and optional subnet splits.
+
 ## Relationship model
 
 Relationships are directed, typed edges between two CIs:
@@ -830,8 +870,8 @@ The Linux package provides a Go `cmdb-server` and the C `cmdb-rpc` bridge:
   user sessions; enrollment tokens are administrator-issued and single-use.
 
 Authentication state is JSON in `app_meta`; schema v5 added the agent inventory
-tables and schema v6 adds reported host facts, but user authentication state
-stays in that JSON document. Sessions are
+tables, schema v6 adds reported host facts, and schema v7 adds the IP planner
+tables, but user authentication state stays in that JSON document. Sessions are
 memory-only. The desktop client does not start the server automatically, and
 Windows server support is future work. See
 [`docs/authentication.md`](docs/authentication.md) for architecture, flags,
@@ -1483,7 +1523,7 @@ expat, and the system webview are the other runtime dependencies.
 
 ```text
 include/cmdb/        Public C headers for the core
-src/core/            Crypto, database, domain, import, graph, scan, agents, diagrams, API
+src/core/            Crypto, database, domain, import, graph, scan, agents, IP planner, diagrams, API
 src/ui/              Native webview shell, native file dialogs, cmdb-rpc bridge
 server/              Go cmdb-server: HTTP, auth, sessions, TOTP, admin API, agent ingest
 agent/               Go application inventory agent for Windows and Linux
@@ -1948,7 +1988,10 @@ API, reopen it, and verify data and `.meta` handling.
 The agent tests cover dpkg and RPM parsing (including held packages), config
 permissions, URL/token validation, the HTTP enroll/report contract, and the C
 core token lifecycle, report diff, partial-report retention behavior, CI link,
-revocation, re-enrollment, and schema v4→v6 and v5→v6 migrations. The agent DEB/TGZ package
+revocation, re-enrollment, and schema v4→v7 and v5→v7 migrations. The IP planner
+tests cover IPv4 and IPv6 validation, ranges, duplicate prevention, assignment
+modes, CI links and cleanup, subnet shrink protection, cascade delete, and the
+v6→v7 migration. The agent DEB/TGZ package
 was built and inspected: it contains `/usr/bin/cmdb-agent`, the hardened
 `cmdb-agent.service`, docs, and the DEB control scripts, and does not contain
 the desktop or server binaries. The full desktop+server DEB/TGZ and server-only
