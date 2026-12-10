@@ -1,6 +1,7 @@
 #include "cmdb/export.h"
 
 #include "cmdb/ci.h"
+#include "cmdb/ipam.h"
 #include "cmdb/relationships.h"
 #include "cmdb/util.h"
 
@@ -10,6 +11,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static cJSON *export_ipam_json_object(cmdb_db_t *db, cmdb_error_t *err);
 
 static void export_csv_field(cmdb_strbuf_t *buffer, const char *value) {
   const char *cursor;
@@ -682,6 +685,13 @@ static int export_json(cmdb_db_t *db, const char *path, cmdb_error_t *err) {
   }
   cJSON_AddItemToObject(root, "cis", cis);
   cJSON_AddItemToObject(root, "relationships", rels);
+  {
+    cJSON *ipam = export_ipam_json_object(db, err);
+    if (ipam == NULL) {
+      goto fail;
+    }
+    cJSON_AddItemToObject(root, "ipam", ipam);
+  }
   json = cJSON_PrintUnformatted(root);
   cJSON_Delete(root);
   if (json == NULL) {
@@ -699,6 +709,219 @@ fail:
   return -1;
 }
 
+static cJSON *export_ipam_json_object(cmdb_db_t *db, cmdb_error_t *err) {
+  cmdb_ip_subnet_t *subnets = NULL;
+  size_t subnet_count = 0;
+  size_t i;
+  cJSON *root = cJSON_CreateObject();
+  cJSON *items = cJSON_CreateArray();
+
+  if (root == NULL || items == NULL) {
+    cJSON_Delete(root);
+    cJSON_Delete(items);
+    cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot build IP plan JSON");
+    return NULL;
+  }
+  if (cmdb_ipam_subnets_list(db, &subnets, &subnet_count, err) != 0) {
+    cJSON_Delete(root);
+    cJSON_Delete(items);
+    return NULL;
+  }
+  for (i = 0; i < subnet_count; i++) {
+    cmdb_ip_address_t *addresses = NULL;
+    size_t address_count = 0;
+    size_t j;
+    cJSON *subnet = cJSON_CreateObject();
+    cJSON *address_items = cJSON_CreateArray();
+    if (subnet == NULL || address_items == NULL) {
+      cJSON_Delete(subnet);
+      cJSON_Delete(address_items);
+      cmdb_ipam_subnets_free(subnets);
+      cJSON_Delete(root);
+      cJSON_Delete(items);
+      cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot build IP plan JSON");
+      return NULL;
+    }
+    cJSON_AddStringToObject(subnet, "id", subnets[i].id);
+    cJSON_AddStringToObject(subnet, "name", subnets[i].name);
+    cJSON_AddStringToObject(subnet, "cidr", subnets[i].cidr);
+    cJSON_AddStringToObject(subnet, "gateway", subnets[i].gateway);
+    cJSON_AddStringToObject(subnet, "vlan", subnets[i].vlan);
+    cJSON_AddStringToObject(subnet, "description", subnets[i].description);
+    cJSON_AddStringToObject(subnet, "network_ci_id",
+                            subnets[i].network_ci_id);
+    cJSON_AddStringToObject(subnet, "network_ci_name",
+                            subnets[i].network_ci_name);
+    if (cmdb_ipam_addresses_list(db, subnets[i].id, &addresses,
+                                 &address_count, err) != 0) {
+      cJSON_Delete(subnet);
+      cJSON_Delete(address_items);
+      cmdb_ipam_subnets_free(subnets);
+      cJSON_Delete(root);
+      cJSON_Delete(items);
+      return NULL;
+    }
+    for (j = 0; j < address_count; j++) {
+      cJSON *address = cJSON_CreateObject();
+      cJSON *ports = cJSON_CreateArray();
+      size_t p;
+      if (address == NULL || ports == NULL) {
+        cJSON_Delete(address);
+        cJSON_Delete(ports);
+        cmdb_ipam_addresses_free(addresses);
+        cJSON_Delete(subnet);
+        cJSON_Delete(address_items);
+        cmdb_ipam_subnets_free(subnets);
+        cJSON_Delete(root);
+        cJSON_Delete(items);
+        cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot build IP plan JSON");
+        return NULL;
+      }
+      cJSON_AddStringToObject(address, "id", addresses[j].id);
+      cJSON_AddStringToObject(address, "address", addresses[j].address);
+      cJSON_AddStringToObject(address, "range_end", addresses[j].range_end);
+      cJSON_AddStringToObject(address, "assignment",
+                              addresses[j].assignment);
+      cJSON_AddStringToObject(address, "ci_id", addresses[j].ci_id);
+      cJSON_AddStringToObject(address, "ci_name", addresses[j].ci_name);
+      cJSON_AddStringToObject(address, "ci_type_name",
+                              addresses[j].ci_type_name);
+      for (p = 0; p < addresses[j].port_count; p++) {
+        cJSON *port = cJSON_CreateNumber(addresses[j].ports[p]);
+        if (port != NULL) {
+          cJSON_AddItemToArray(ports, port);
+        }
+      }
+      cJSON_AddItemToObject(address, "ports", ports);
+      cJSON_AddStringToObject(address, "hostname", addresses[j].hostname);
+      cJSON_AddStringToObject(address, "description",
+                              addresses[j].description);
+      cJSON_AddItemToArray(address_items, address);
+    }
+    cmdb_ipam_addresses_free(addresses);
+    cJSON_AddItemToObject(subnet, "addresses", address_items);
+    cJSON_AddItemToArray(items, subnet);
+  }
+  cmdb_ipam_subnets_free(subnets);
+  cJSON_AddItemToObject(root, "subnets", items);
+  return root;
+}
+
+static int export_ipam_csv(cmdb_db_t *db, const char *path,
+                           cmdb_error_t *err) {
+  cmdb_ip_subnet_t *subnets = NULL;
+  size_t subnet_count = 0;
+  size_t i;
+  cmdb_strbuf_t buffer;
+  int rc = -1;
+
+  cmdb_strbuf_init(&buffer);
+  cmdb_strbuf_append(
+    &buffer,
+    "subnet_name,subnet_cidr,gateway,vlan,network_ci,address,range_end,"
+    "assignment,ci_name,ci_type,ports,hostname,description\n");
+  if (cmdb_ipam_subnets_list(db, &subnets, &subnet_count, err) != 0) {
+    cmdb_strbuf_free(&buffer);
+    return -1;
+  }
+  for (i = 0; i < subnet_count; i++) {
+    cmdb_ip_address_t *addresses = NULL;
+    size_t address_count = 0;
+    size_t j;
+    if (cmdb_ipam_addresses_list(db, subnets[i].id, &addresses,
+                                 &address_count, err) != 0) {
+      cmdb_ipam_subnets_free(subnets);
+      cmdb_strbuf_free(&buffer);
+      return -1;
+    }
+    for (j = 0; j < address_count; j++) {
+      char ports[512];
+      size_t p;
+      size_t offset = 0;
+      ports[0] = '\0';
+      for (p = 0; p < addresses[j].port_count; p++) {
+        int written = snprintf(ports + offset, sizeof(ports) - offset,
+                               "%s%d", p == 0 ? "" : ", ",
+                               addresses[j].ports[p]);
+        if (written < 0 || (size_t)written >= sizeof(ports) - offset) {
+          break;
+        }
+        offset += (size_t)written;
+      }
+      export_csv_field(&buffer, subnets[i].name);
+      export_csv_end(&buffer, 0);
+      export_csv_field(&buffer, subnets[i].cidr);
+      export_csv_end(&buffer, 0);
+      export_csv_field(&buffer, subnets[i].gateway);
+      export_csv_end(&buffer, 0);
+      export_csv_field(&buffer, subnets[i].vlan);
+      export_csv_end(&buffer, 0);
+      export_csv_field(&buffer, subnets[i].network_ci_name);
+      export_csv_end(&buffer, 0);
+      export_csv_field(&buffer, addresses[j].address);
+      export_csv_end(&buffer, 0);
+      export_csv_field(&buffer, addresses[j].range_end);
+      export_csv_end(&buffer, 0);
+      export_csv_field(&buffer, addresses[j].assignment);
+      export_csv_end(&buffer, 0);
+      export_csv_field(&buffer, addresses[j].ci_name);
+      export_csv_end(&buffer, 0);
+      export_csv_field(&buffer, addresses[j].ci_type_name);
+      export_csv_end(&buffer, 0);
+      export_csv_field(&buffer, ports);
+      export_csv_end(&buffer, 0);
+      export_csv_field(&buffer, addresses[j].hostname);
+      export_csv_end(&buffer, 0);
+      export_csv_field(&buffer, addresses[j].description);
+      cmdb_strbuf_append(&buffer, "\n");
+    }
+    cmdb_ipam_addresses_free(addresses);
+  }
+  cmdb_ipam_subnets_free(subnets);
+  {
+    char *data = cmdb_strbuf_steal(&buffer);
+    if (data == NULL) {
+      cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot build IP plan CSV");
+      return -1;
+    }
+    rc = cmdb_file_write_atomic(path, data, strlen(data), 0600, err);
+    free(data);
+  }
+  return rc;
+}
+
+static int export_ipam_json(cmdb_db_t *db, const char *path,
+                            cmdb_error_t *err) {
+  cJSON *root = cJSON_CreateObject();
+  cJSON *ipam;
+  char now[21];
+  char *json;
+  int rc;
+
+  if (root == NULL) {
+    cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot build IP plan JSON");
+    return -1;
+  }
+  ipam = export_ipam_json_object(db, err);
+  if (ipam == NULL) {
+    cJSON_Delete(root);
+    return -1;
+  }
+  cmdb_iso8601_now(now);
+  cJSON_AddNumberToObject(root, "format_version", 1);
+  cJSON_AddStringToObject(root, "exported_at", now);
+  cJSON_AddItemToObject(root, "ipam", ipam);
+  json = cJSON_PrintUnformatted(root);
+  cJSON_Delete(root);
+  if (json == NULL) {
+    cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot encode IP plan JSON");
+    return -1;
+  }
+  rc = cmdb_file_write_atomic(path, json, strlen(json), 0600, err);
+  free(json);
+  return rc;
+}
+
 int cmdb_export_save(cmdb_db_t *db, cmdb_export_kind_t kind,
                      const char *path, cmdb_error_t *err) {
   if (db == NULL || path == NULL || path[0] == '\0') {
@@ -712,6 +935,10 @@ int cmdb_export_save(cmdb_db_t *db, cmdb_export_kind_t kind,
       return export_relationships_csv(db, path, err);
     case CMDB_EXPORT_JSON:
       return export_json(db, path, err);
+    case CMDB_EXPORT_IPAM_CSV:
+      return export_ipam_csv(db, path, err);
+    case CMDB_EXPORT_IPAM_JSON:
+      return export_ipam_json(db, path, err);
     default:
       cmdb_error_set(err, CMDB_ERR_INVALID_ARGUMENT, "Invalid export format");
       return -1;

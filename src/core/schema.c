@@ -279,6 +279,7 @@ static const char ipam_schema_sql[] =
   "  gateway TEXT NOT NULL DEFAULT '',\n"
   "  vlan TEXT NOT NULL DEFAULT '',\n"
   "  description TEXT NOT NULL DEFAULT '',\n"
+  "  network_ci_id TEXT NOT NULL DEFAULT '',\n"
   "  created_at TEXT NOT NULL,\n"
   "  updated_at TEXT NOT NULL\n"
   ");\n"
@@ -298,14 +299,28 @@ static const char ipam_schema_sql[] =
   "  updated_at TEXT NOT NULL,\n"
   "  UNIQUE(subnet_id, address)\n"
   ");\n"
+  "CREATE TABLE IF NOT EXISTS ip_address_ports (\n"
+  "  id TEXT PRIMARY KEY NOT NULL,\n"
+  "  ip_address_id TEXT NOT NULL REFERENCES ip_addresses(id) ON DELETE CASCADE,\n"
+  "  port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),\n"
+  "  created_at TEXT NOT NULL,\n"
+  "  UNIQUE(ip_address_id, port)\n"
+  ");\n"
   "CREATE INDEX IF NOT EXISTS idx_ip_addresses_subnet\n"
   "  ON ip_addresses(subnet_id);\n"
   "CREATE INDEX IF NOT EXISTS idx_ip_addresses_ci\n"
   "  ON ip_addresses(ci_id);\n"
+  "CREATE INDEX IF NOT EXISTS idx_ip_address_ports_ip\n"
+  "  ON ip_address_ports(ip_address_id, port);\n"
   "CREATE TRIGGER IF NOT EXISTS trg_ip_address_ci_delete\n"
   "AFTER DELETE ON cis\n"
   "BEGIN\n"
   "  UPDATE ip_addresses SET ci_id = '' WHERE ci_id = OLD.id;\n"
+  "END;\n"
+  "CREATE TRIGGER IF NOT EXISTS trg_ip_subnet_ci_delete\n"
+  "AFTER DELETE ON cis\n"
+  "BEGIN\n"
+  "  UPDATE ip_subnets SET network_ci_id = '' WHERE network_ci_id = OLD.id;\n"
   "END;\n";
 
 typedef struct {
@@ -971,16 +986,19 @@ static int schema_migrate_v4(cmdb_db_t *db, const char *now,
     err);
 }
 
-static int schema_agent_column_exists(cmdb_db_t *db, const char *name,
-                                      int *exists, cmdb_error_t *err) {
+static int schema_table_column_exists(cmdb_db_t *db, const char *table,
+                                      const char *name, int *exists,
+                                      cmdb_error_t *err) {
   sqlite3_stmt *stmt = NULL;
+  char sql[128];
   int rc;
 
   *exists = 0;
-  if (sqlite3_prepare_v2(cmdb_db_sqlite(db), "PRAGMA table_info(agents);",
-                         -1, &stmt, NULL) != SQLITE_OK) {
+  (void)snprintf(sql, sizeof(sql), "PRAGMA table_info(%s);", table);
+  if (sqlite3_prepare_v2(cmdb_db_sqlite(db), sql, -1, &stmt, NULL) !=
+      SQLITE_OK) {
     cmdb_error_set(err, CMDB_ERR_DATABASE,
-                   "Cannot inspect the agent table");
+                   "Cannot inspect the %s table", table);
     return -1;
   }
   while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
@@ -993,7 +1011,7 @@ static int schema_agent_column_exists(cmdb_db_t *db, const char *name,
   sqlite3_finalize(stmt);
   if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
     cmdb_error_set(err, CMDB_ERR_DATABASE,
-                   "Cannot inspect the agent table");
+                   "Cannot inspect the %s table", table);
     return -1;
   }
   return 0;
@@ -1021,7 +1039,8 @@ static int schema_migrate_v6(cmdb_db_t *db, cmdb_error_t *err) {
   for (i = 0; i < sizeof(columns) / sizeof(columns[0]); i++) {
     int exists = 0;
     char sql[256];
-    if (schema_agent_column_exists(db, columns[i].name, &exists, err) != 0) {
+    if (schema_table_column_exists(db, "agents", columns[i].name, &exists,
+                                   err) != 0) {
       return -1;
     }
     if (exists) {
@@ -1066,6 +1085,96 @@ static int schema_migrate_v6(cmdb_db_t *db, cmdb_error_t *err) {
   }
   sqlite3_finalize(stmt);
   return 0;
+}
+
+static int schema_migrate_v8(cmdb_db_t *db, cmdb_error_t *err) {
+  sqlite3_stmt *select_ports = NULL;
+  sqlite3_stmt *insert_port = NULL;
+  char now[21];
+  int exists = 0;
+  int rc;
+
+  if (schema_table_column_exists(db, "ip_subnets", "network_ci_id", &exists,
+                                 err) != 0) {
+    return -1;
+  }
+  if (!exists &&
+      cmdb_db_exec(db,
+                   "ALTER TABLE ip_subnets ADD COLUMN "
+                   "network_ci_id TEXT NOT NULL DEFAULT '';",
+                   err) != 0) {
+    return -1;
+  }
+  if (cmdb_db_exec(
+        db,
+        "CREATE TABLE IF NOT EXISTS ip_address_ports (\n"
+        "  id TEXT PRIMARY KEY NOT NULL,\n"
+        "  ip_address_id TEXT NOT NULL REFERENCES ip_addresses(id) "
+        "ON DELETE CASCADE,\n"
+        "  port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),\n"
+        "  created_at TEXT NOT NULL,\n"
+        "  UNIQUE(ip_address_id, port)\n"
+        ");\n"
+        "CREATE INDEX IF NOT EXISTS idx_ip_address_ports_ip\n"
+        "  ON ip_address_ports(ip_address_id, port);\n"
+        "CREATE TRIGGER IF NOT EXISTS trg_ip_subnet_ci_delete\n"
+        "AFTER DELETE ON cis\n"
+        "BEGIN\n"
+        "  UPDATE ip_subnets SET network_ci_id = '' WHERE network_ci_id = OLD.id;\n"
+        "END;\n",
+        err) != 0) {
+    return -1;
+  }
+  cmdb_iso8601_now(now);
+  if (sqlite3_prepare_v2(
+        cmdb_db_sqlite(db),
+        "SELECT id, port FROM ip_addresses WHERE port > 0;", -1,
+        &select_ports, NULL) != SQLITE_OK ||
+      sqlite3_prepare_v2(
+        cmdb_db_sqlite(db),
+        "INSERT OR IGNORE INTO ip_address_ports"
+        "(id, ip_address_id, port, created_at) VALUES(?, ?, ?, ?);",
+        -1, &insert_port, NULL) != SQLITE_OK) {
+    sqlite3_finalize(select_ports);
+    sqlite3_finalize(insert_port);
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot prepare port migration");
+    return -1;
+  }
+  while ((rc = sqlite3_step(select_ports)) == SQLITE_ROW) {
+    char port_id[37];
+    const unsigned char *address_id = sqlite3_column_text(select_ports, 0);
+    int port = sqlite3_column_int(select_ports, 1);
+    if (cmdb_random_uuid(port_id) != 0) {
+      sqlite3_finalize(select_ports);
+      sqlite3_finalize(insert_port);
+      cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot generate port ID");
+      return -1;
+    }
+    sqlite3_reset(insert_port);
+    sqlite3_clear_bindings(insert_port);
+    sqlite3_bind_text(insert_port, 1, port_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(insert_port, 2, (const char *)address_id, -1,
+                      SQLITE_TRANSIENT);
+    sqlite3_bind_int(insert_port, 3, port);
+    sqlite3_bind_text(insert_port, 4, now, -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(insert_port) != SQLITE_DONE) {
+      sqlite3_finalize(select_ports);
+      sqlite3_finalize(insert_port);
+      cmdb_error_set(err, CMDB_ERR_DATABASE,
+                     "Cannot migrate IP ports");
+      return -1;
+    }
+  }
+  sqlite3_finalize(select_ports);
+  sqlite3_finalize(insert_port);
+  if (rc != SQLITE_DONE) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot migrate IP ports");
+    return -1;
+  }
+  return cmdb_db_exec(db,
+                      "UPDATE ip_addresses SET port = 0 WHERE port <> 0;",
+                      err);
 }
 
 int cmdb_schema_migrate(cmdb_db_t *db, cmdb_error_t *err) {
@@ -1157,6 +1266,12 @@ int cmdb_schema_migrate(cmdb_db_t *db, cmdb_error_t *err) {
   }
   if (version < 7) {
     if (cmdb_db_exec(db, ipam_schema_sql, err) != 0) {
+      (void)cmdb_db_rollback(db, NULL);
+      return -1;
+    }
+  }
+  if (version < 8) {
+    if (schema_migrate_v8(db, err) != 0) {
       (void)cmdb_db_rollback(db, NULL);
       return -1;
     }

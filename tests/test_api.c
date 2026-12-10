@@ -362,7 +362,8 @@ void test_api(void) {
                  "{\"id\":61,\"method\":\"ipam.address_create\",\"params\":{"
                  "\"subnet_id\":\"%s\",\"address\":\"10.44.0.10\","
                  "\"range_end\":\"10.44.0.20\",\"assignment\":\"static\","
-                 "\"ci_id\":\"%s\",\"port\":443,\"hostname\":\"api-app\","
+                 "\"ci_id\":\"%s\",\"ports\":[443,8443],"
+                 "\"hostname\":\"api-app\","
                  "\"description\":\"HTTPS\"}}",
                  ipam_subnet_id, ci_id);
   response = api_call(app, request);
@@ -420,10 +421,37 @@ void test_api(void) {
       if (cJSON_GetArraySize(items) == 1) {
         cJSON *item = cJSON_GetArrayItem(items, 0);
         cJSON *ci_name = cJSON_GetObjectItemCaseSensitive(item, "ci_name");
-        cJSON *port = cJSON_GetObjectItemCaseSensitive(item, "port");
+        cJSON *ports = cJSON_GetObjectItemCaseSensitive(item, "ports");
         TEST_ASSERT(ci_name != NULL &&
                     strcmp(ci_name->valuestring, "api-app") == 0);
-        TEST_ASSERT(port != NULL && port->valueint == 443);
+        TEST_ASSERT(cJSON_IsArray(ports));
+        TEST_ASSERT(cJSON_GetArraySize(ports) == 2);
+        if (cJSON_GetArraySize(ports) == 2) {
+          cJSON *first = cJSON_GetArrayItem(ports, 0);
+          cJSON *second = cJSON_GetArrayItem(ports, 1);
+          TEST_ASSERT(first != NULL && first->valueint == 443);
+          TEST_ASSERT(second != NULL && second->valueint == 8443);
+        }
+      }
+    }
+    cJSON_Delete(response);
+  }
+
+  (void)snprintf(request, sizeof(request),
+                 "{\"id\":67,\"method\":\"ipam.addresses_for_ci\",\"params\":{"
+                 "\"ci_id\":\"%s\"}}", ci_id);
+  response = api_call(app, request);
+  TEST_ASSERT(response != NULL);
+  if (response != NULL) {
+    result = cJSON_GetObjectItemCaseSensitive(response, "result");
+    if (cJSON_IsObject(result)) {
+      cJSON *items = cJSON_GetObjectItemCaseSensitive(result, "items");
+      TEST_ASSERT(cJSON_GetArraySize(items) == 1);
+      if (cJSON_GetArraySize(items) == 1) {
+        cJSON *subnet_name = cJSON_GetObjectItemCaseSensitive(
+          cJSON_GetArrayItem(items, 0), "subnet_name");
+        TEST_ASSERT(subnet_name != NULL &&
+                    strcmp(subnet_name->valuestring, "API LAN") == 0);
       }
     }
     cJSON_Delete(response);
@@ -434,7 +462,7 @@ void test_api(void) {
                  "\"id\":\"%s\",\"subnet_id\":\"%s\","
                  "\"address\":\"10.44.0.11\",\"range_end\":\"\","
                  "\"assignment\":\"reservation\",\"ci_id\":\"%s\","
-                 "\"port\":8443,\"hostname\":\"api-app\","
+                 "\"ports\":[8443],\"hostname\":\"api-app\","
                  "\"description\":\"Updated\"}}",
                  ipam_address_id, ipam_subnet_id, ci_id);
   response = api_call(app, request);

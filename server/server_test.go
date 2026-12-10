@@ -38,7 +38,8 @@ func TestServerRPCAllowlist(t *testing.T) {
 		"agents.token_create", "agents.token_clear", "agents.fill_ci",
 		"agents.delete", "ipam.subnets_list", "ipam.subnet_create",
 		"ipam.subnet_update", "ipam.subnet_delete", "ipam.addresses_list",
-		"ipam.address_create", "ipam.address_update", "ipam.address_delete"}
+		"ipam.addresses_for_ci", "ipam.address_create",
+		"ipam.address_update", "ipam.address_delete"}
 	for _, method := range allowed {
 		if !serverRPCAllowed[method] {
 			t.Fatalf("%s should be allowed", method)

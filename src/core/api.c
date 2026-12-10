@@ -1868,6 +1868,16 @@ static cJSON *handle_export_save(cmdb_app_t *app, cJSON *params,
     filter_name = "JSON files";
     pattern = "*.json";
     suggested = "inventory.json";
+  } else if (strcmp(kind_text, "ipam_csv") == 0) {
+    kind = CMDB_EXPORT_IPAM_CSV;
+    filter_name = "CSV files";
+    pattern = "*.csv";
+    suggested = "ip-plan.csv";
+  } else if (strcmp(kind_text, "ipam_json") == 0) {
+    kind = CMDB_EXPORT_IPAM_JSON;
+    filter_name = "JSON files";
+    pattern = "*.json";
+    suggested = "ip-plan.json";
   } else if (strcmp(kind_text, "hibp_csv") == 0) {
     is_hibp = 1;
     filter_name = "CSV files";
@@ -1887,7 +1897,7 @@ static cJSON *handle_export_save(cmdb_app_t *app, cJSON *params,
     }
   } else {
     cmdb_error_set(err, CMDB_ERR_VALIDATION,
-                   "kind must be ci_csv, rel_csv, json, or hibp_csv");
+                   "kind must be ci_csv, rel_csv, json, ipam_csv, ipam_json, or hibp_csv");
     return NULL;
   }
   if (app->host.choose_file == NULL) {
@@ -4036,6 +4046,8 @@ static cJSON *ip_subnet_to_json(const cmdb_ip_subnet_t *subnet) {
   cJSON_AddStringToObject(obj, "gateway", subnet->gateway);
   cJSON_AddStringToObject(obj, "vlan", subnet->vlan);
   cJSON_AddStringToObject(obj, "description", subnet->description);
+  cJSON_AddStringToObject(obj, "network_ci_id", subnet->network_ci_id);
+  cJSON_AddStringToObject(obj, "network_ci_name", subnet->network_ci_name);
   cJSON_AddNumberToObject(obj, "address_count", (double)subnet->address_count);
   cJSON_AddNumberToObject(obj, "dhcp_count", (double)subnet->dhcp_count);
   cJSON_AddNumberToObject(obj, "reservation_count",
@@ -4056,13 +4068,29 @@ static cJSON *ip_address_to_json(const cmdb_ip_address_t *address) {
   }
   cJSON_AddStringToObject(obj, "id", address->id);
   cJSON_AddStringToObject(obj, "subnet_id", address->subnet_id);
+  cJSON_AddStringToObject(obj, "subnet_name", address->subnet_name);
+  cJSON_AddStringToObject(obj, "subnet_cidr", address->subnet_cidr);
   cJSON_AddStringToObject(obj, "address", address->address);
   cJSON_AddStringToObject(obj, "range_end", address->range_end);
   cJSON_AddStringToObject(obj, "assignment", address->assignment);
   cJSON_AddStringToObject(obj, "ci_id", address->ci_id);
   cJSON_AddStringToObject(obj, "ci_name", address->ci_name);
   cJSON_AddStringToObject(obj, "ci_type_name", address->ci_type_name);
-  cJSON_AddNumberToObject(obj, "port", address->port);
+  {
+    cJSON *ports = cJSON_CreateArray();
+    size_t i;
+    if (ports != NULL) {
+      for (i = 0; i < address->port_count; i++) {
+        cJSON *number = cJSON_CreateNumber(address->ports[i]);
+        if (number != NULL) {
+          cJSON_AddItemToArray(ports, number);
+        }
+      }
+      cJSON_AddItemToObject(obj, "ports", ports);
+    }
+  }
+  cJSON_AddNumberToObject(obj, "port",
+                          address->port_count > 0 ? address->ports[0] : 0);
   cJSON_AddStringToObject(obj, "hostname", address->hostname);
   cJSON_AddStringToObject(obj, "description", address->description);
   cJSON_AddStringToObject(obj, "created_at", address->created_at);
@@ -4106,7 +4134,9 @@ static int read_subnet_params(cJSON *params, cmdb_ip_subnet_input_t *input,
          get_string(params, "cidr", &input->cidr, 1, err) != 0 ||
          get_string(params, "gateway", &input->gateway, 0, err) != 0 ||
          get_string(params, "vlan", &input->vlan, 0, err) != 0 ||
-         get_string(params, "description", &input->description, 0, err) != 0;
+         get_string(params, "description", &input->description, 0, err) != 0 ||
+         get_string(params, "network_ci_id", &input->network_ci_id, 0,
+                    err) != 0;
 }
 
 static cJSON *handle_ipam_subnet_create(cmdb_app_t *app, cJSON *params,
@@ -4208,33 +4238,133 @@ static cJSON *handle_ipam_addresses_list(cmdb_app_t *app, cJSON *params,
   return result;
 }
 
-static int read_address_params(cJSON *params, cmdb_ip_address_input_t *input,
-                               cmdb_error_t *err) {
-  int port = 0;
+static cJSON *handle_ipam_addresses_for_ci(cmdb_app_t *app, cJSON *params,
+                                           cmdb_error_t *err) {
+  const char *ci_id = NULL;
+  cmdb_ip_address_t *addresses = NULL;
+  size_t count = 0;
+  size_t i;
+  cJSON *result = cJSON_CreateObject();
+  cJSON *items = cJSON_CreateArray();
 
+  if (require_params(params, err) != 0 ||
+      get_string(params, "ci_id", &ci_id, 1, err) != 0) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    return NULL;
+  }
+  if (result == NULL || items == NULL) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot create address list");
+    return NULL;
+  }
+  if (cmdb_ipam_addresses_for_ci(app->db, ci_id, &addresses, &count,
+                                 err) != 0) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    return NULL;
+  }
+  for (i = 0; i < count; i++) {
+    cJSON *item = ip_address_to_json(&addresses[i]);
+    if (item != NULL) {
+      cJSON_AddItemToArray(items, item);
+    }
+  }
+  cmdb_ipam_addresses_free(addresses);
+  cJSON_AddItemToObject(result, "items", items);
+  return result;
+}
+
+static int read_ipam_ports(cJSON *params, int ports[CMDB_IPAM_MAX_PORTS],
+                           size_t *count, cmdb_error_t *err) {
+  cJSON *array = cJSON_GetObjectItemCaseSensitive(params, "ports");
+
+  *count = 0;
+  if (array != NULL) {
+    int size;
+    int i;
+    if (!cJSON_IsArray(array)) {
+      cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                     "ports must be an array of port numbers");
+      return -1;
+    }
+    size = cJSON_GetArraySize(array);
+    if (size > CMDB_IPAM_MAX_PORTS) {
+      cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                     "At most %u ports are allowed per IP address",
+                     (unsigned)CMDB_IPAM_MAX_PORTS);
+      return -1;
+    }
+    for (i = 0; i < size; i++) {
+      cJSON *item = cJSON_GetArrayItem(array, i);
+      double value;
+      int port;
+      size_t j;
+      if (!cJSON_IsNumber(item)) {
+        cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                       "ports must contain numbers only");
+        return -1;
+      }
+      value = item->valuedouble;
+      if (value < 1.0 || value > 65535.0 ||
+          value != (double)(long long)value) {
+        cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                       "Ports must be between 1 and 65535");
+        return -1;
+      }
+      port = (int)value;
+      for (j = 0; j < *count; j++) {
+        if (ports[j] == port) {
+          cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                         "Each port may be listed only once");
+          return -1;
+        }
+      }
+      ports[(*count)++] = port;
+    }
+    return 0;
+  }
+  {
+    int port = 0;
+    if (get_int(params, "port", 0, 0, 65535, &port, err) != 0) {
+      return -1;
+    }
+    if (port > 0) {
+      ports[0] = port;
+      *count = 1;
+    }
+  }
+  return 0;
+}
+
+static int read_address_params(cJSON *params, cmdb_ip_address_input_t *input,
+                               int ports[CMDB_IPAM_MAX_PORTS],
+                               cmdb_error_t *err) {
   if (require_params(params, err) != 0 ||
       get_string(params, "subnet_id", &input->subnet_id, 1, err) != 0 ||
       get_string(params, "address", &input->address, 1, err) != 0 ||
       get_string(params, "range_end", &input->range_end, 0, err) != 0 ||
       get_string(params, "assignment", &input->assignment, 1, err) != 0 ||
       get_string(params, "ci_id", &input->ci_id, 0, err) != 0 ||
-      get_int(params, "port", 0, 0, 65535, &port, err) != 0 ||
+      read_ipam_ports(params, ports, &input->port_count, err) != 0 ||
       get_string(params, "hostname", &input->hostname, 0, err) != 0 ||
       get_string(params, "description", &input->description, 0, err) != 0) {
     return -1;
   }
-  input->port = port;
+  input->ports = ports;
   return 0;
 }
 
 static cJSON *handle_ipam_address_create(cmdb_app_t *app, cJSON *params,
                                          cmdb_error_t *err) {
   cmdb_ip_address_input_t input;
+  int ports[CMDB_IPAM_MAX_PORTS];
   char id[37];
   cJSON *result;
 
   memset(&input, 0, sizeof(input));
-  if (read_address_params(params, &input, err) != 0) {
+  if (read_address_params(params, &input, ports, err) != 0) {
     return NULL;
   }
   if (cmdb_ipam_address_create(app->db, &input, id, err) != 0) {
@@ -4250,13 +4380,14 @@ static cJSON *handle_ipam_address_create(cmdb_app_t *app, cJSON *params,
 static cJSON *handle_ipam_address_update(cmdb_app_t *app, cJSON *params,
                                          cmdb_error_t *err) {
   cmdb_ip_address_input_t input;
+  int ports[CMDB_IPAM_MAX_PORTS];
   const char *id = NULL;
   cJSON *result;
 
   memset(&input, 0, sizeof(input));
   if (require_params(params, err) != 0 ||
       get_string(params, "id", &id, 1, err) != 0 ||
-      read_address_params(params, &input, err) != 0) {
+      read_address_params(params, &input, ports, err) != 0) {
     return NULL;
   }
   if (cmdb_ipam_address_update(app->db, id, &input, err) != 0) {
@@ -4445,6 +4576,10 @@ cJSON *cmdb_api_handle(cmdb_app_t *app, cJSON *request) {
   } else if (strcmp(method, "ipam.addresses_list") == 0) {
     if (require_db(app, &err) == 0) {
       result = handle_ipam_addresses_list(app, params, &err);
+    }
+  } else if (strcmp(method, "ipam.addresses_for_ci") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_ipam_addresses_for_ci(app, params, &err);
     }
   } else if (strcmp(method, "ipam.address_create") == 0) {
     if (require_db(app, &err) == 0) {

@@ -509,6 +509,7 @@ async function enterApplication() {
   if (state.serverMode) {
     hide($("backup-db"));
     hide($("export-data"));
+    hide($("ipam-export"));
     hide($("map-export"));
     show($("security-button"));
     $("users-button").classList.toggle("hidden", !(state.authUser && state.authUser.is_admin));
@@ -918,14 +919,21 @@ function renderInventory() {
 }
 
 function updateExportFormat() {
-  const hibp = $("export-format").value === "hibp_csv";
+  const kind = $("export-format").value;
+  const hibp = kind === "hibp_csv";
+  const ipam = kind === "ipam_csv" || kind === "ipam_json";
   $("hibp-export-options").classList.toggle("hidden", !hibp);
   $("export-hint").textContent = hibp
     ? "Linux CIs are selected by type name or os_family. The CSV contains no passwords or private keys."
-    : "Exports are plaintext files outside the encrypted database. CSV files are import-compatible.";
+    : (ipam
+      ? "Exports every subnet, address, range, port, and CI assignment as plaintext."
+      : "Exports are plaintext files outside the encrypted database. CSV files are import-compatible.");
 }
 
-function openExportModal() {
+function openExportModal(kind = "") {
+  if (kind) {
+    $("export-format").value = kind;
+  }
   $("export-error").textContent = "";
   updateExportFormat();
   show($("export-modal"));
@@ -1031,6 +1039,7 @@ async function openCiModal(ciId = null) {
       $("ci-external-id").value = ci.external_id || "";
       state.ciAttrs = ci.attributes || {};
       await loadCiTypeFields(ci.type_id);
+      await loadCiAssignedIps(ci.id);
     } catch (error) {
       setError($("ci-form-error"), formatError(error));
     }
@@ -1038,6 +1047,8 @@ async function openCiModal(ciId = null) {
     $("ci-id").value = "";
     $("ci-id-display").value = "";
     $("ci-id-wrap").classList.add("hidden");
+    hide($("ci-assigned-ips-wrap"));
+    clear($("ci-assigned-ips"));
     if (state.types.length > 0) {
       $("ci-type").value = state.types[0].id;
       await loadCiTypeFields(state.types[0].id);
@@ -1047,6 +1058,68 @@ async function openCiModal(ciId = null) {
   }
   show($("ci-modal"));
   $("ci-name").focus();
+}
+
+async function loadCiAssignedIps(ciId) {
+  const wrap = $("ci-assigned-ips-wrap");
+  const container = $("ci-assigned-ips");
+  const empty = $("ci-assigned-ips-empty");
+  clear(container);
+  empty.textContent = "No IP addresses are assigned to this CI.";
+  show(wrap);
+  try {
+    const result = await api("ipam.addresses_for_ci", { ci_id: ciId });
+    const items = result.items || [];
+    if (!items.length) {
+      show(empty);
+      return;
+    }
+    hide(empty);
+    const tbody = el("tbody");
+    for (const address of items) {
+      const assignment = ipamAssignmentInfo(address.assignment);
+      const ports = ipamAddressPorts(address);
+      tbody.append(el("tr", {}, [
+        el("td", {}, [
+          el("div", { text: address.subnet_name || "Subnet" }),
+          el("div", { class: "small-text muted mono", text: address.subnet_cidr || "" })
+        ]),
+        el("td", {}, el("span", { class: "mono", text: ipamAddressText(address) })),
+        el("td", {}, el("span", { class: `badge ${assignment.css}`, text: assignment.label })),
+        el("td", {}, el("span", {
+          class: ports.length ? "mono ports-cell" : "",
+          text: ports.length ? ports.join(", ") : "\u2014"
+        })),
+        el("td", { text: address.hostname || "\u2014" }),
+        el("td", {}, el("button", {
+          type: "button",
+          class: "secondary small",
+          text: "View",
+          onclick: () => {
+            closeModal("ci-modal");
+            state.ipamSelectedSubnetId = address.subnet_id;
+            activateTab("ipam");
+          }
+        }))
+      ]));
+    }
+    container.append(el("div", { class: "table-wrap compact" },
+      el("table", {}, [
+        el("thead", {}, el("tr", {}, [
+          el("th", { text: "Subnet" }),
+          el("th", { text: "Address / range" }),
+          el("th", { text: "Assignment" }),
+          el("th", { text: "Ports" }),
+          el("th", { text: "Hostname" }),
+          el("th", { class: "actions-col", text: "Actions" })
+        ])),
+        tbody
+      ])
+    ));
+  } catch (error) {
+    show(empty);
+    empty.textContent = formatError(error);
+  }
 }
 
 async function loadCiTypeFields(typeId) {
@@ -3833,6 +3906,7 @@ function renderIpamDetail() {
   const parts = [subnet.cidr];
   if (subnet.gateway) parts.push(`gateway ${subnet.gateway}`);
   if (subnet.vlan) parts.push(`VLAN ${subnet.vlan}`);
+  if (subnet.network_ci_name) parts.push(`network CI ${subnet.network_ci_name}`);
   if (subnet.description) parts.push(subnet.description);
   $("ipam-detail-meta").textContent = parts.join(" \u00b7 ");
   const cards = $("ipam-summary-cards");
@@ -3846,7 +3920,7 @@ function renderIpamDetail() {
       "fixed by DHCP"),
     summaryCard("Static", String(Number(subnet.static_count) || 0),
       "hard-set addresses"),
-    summaryCard("Assigned", String(Number(subnet.assigned_count) || 0),
+    summaryCard("Assigned IPs", String(Number(subnet.assigned_count) || 0),
       "linked to CIs")
   );
   renderIpamCiSelect();
@@ -3879,6 +3953,41 @@ function ipamAddressText(address) {
   return address.range_end
     ? `${address.address} \u2013 ${address.range_end}`
     : address.address;
+}
+
+function ipamAddressPorts(address) {
+  if (Array.isArray(address.ports)) {
+    return address.ports;
+  }
+  return address.port ? [address.port] : [];
+}
+
+function parseIpamPorts(text) {
+  const raw = String(text || "").trim();
+  if (!raw) {
+    return [];
+  }
+  const tokens = raw.split(/[,\s]+/).filter(Boolean);
+  if (tokens.length > 64) {
+    throw new Error("At most 64 ports are allowed per IP address.");
+  }
+  const ports = [];
+  const seen = new Set();
+  for (const token of tokens) {
+    if (!/^\d+$/.test(token)) {
+      throw new Error("Ports must be numbers separated by commas or spaces.");
+    }
+    const port = Number(token);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error("Ports must be between 1 and 65535.");
+    }
+    if (seen.has(port)) {
+      throw new Error("Each port may be listed only once.");
+    }
+    seen.add(port);
+    ports.push(port);
+  }
+  return ports;
 }
 
 function renderIpamAddresses() {
@@ -3916,6 +4025,13 @@ function renderIpamAddresses() {
       text: "Delete",
       onclick: () => deleteIpamAddress(address)
     });
+    const clone = el("button", {
+      type: "button",
+      class: "secondary small",
+      text: "Clone",
+      onclick: () => cloneIpamAddress(address)
+    });
+    const ports = ipamAddressPorts(address);
     const ciCell = address.ci_name
       ? el("div", { title: `${address.ci_name}${address.ci_type_name ? ` (${address.ci_type_name})` : ""}` }, [
         el("span", { text: address.ci_name }),
@@ -3928,10 +4044,13 @@ function renderIpamAddresses() {
       el("td", {}, el("span", { class: "mono", text: ipamAddressText(address) })),
       el("td", {}, el("span", { class: `badge ${assignment.css}`, text: assignment.label })),
       el("td", {}, ciCell),
-      el("td", { text: address.port ? String(address.port) : "\u2014" }),
+      el("td", {}, el("span", {
+        class: ports.length ? "mono ports-cell" : "",
+        text: ports.length ? ports.join(", ") : "\u2014"
+      })),
       el("td", { text: address.hostname || "\u2014" }),
       el("td", { text: address.description || "\u2014" }),
-      el("td", {}, el("div", { class: "table-actions" }, [edit, remove]))
+      el("td", {}, el("div", { class: "table-actions" }, [edit, clone, remove]))
     ]));
   }
   $("ipam-address-empty").classList.toggle("hidden", visible.length !== 0);
@@ -3946,7 +4065,7 @@ function resetIpamAddressForm() {
   $("ipam-address").value = "";
   $("ipam-range-end").value = "";
   $("ipam-assignment").value = "dhcp";
-  $("ipam-port").value = "";
+  $("ipam-ports").value = "";
   $("ipam-hostname").value = "";
   $("ipam-description").value = "";
   $("ipam-address-error").textContent = "";
@@ -3969,7 +4088,7 @@ function openIpamAddressModal(address = null) {
   $("ipam-address").value = address.address;
   $("ipam-range-end").value = address.range_end || "";
   $("ipam-assignment").value = address.assignment;
-  $("ipam-port").value = address.port ? String(address.port) : "";
+  $("ipam-ports").value = ipamAddressPorts(address).join(", ");
   $("ipam-hostname").value = address.hostname || "";
   $("ipam-description").value = address.description || "";
   $("ipam-address-error").textContent = "";
@@ -3987,6 +4106,22 @@ function editIpamAddress(address) {
   openIpamAddressModal(address);
 }
 
+function cloneIpamAddress(address) {
+  resetIpamAddressForm();
+  $("ipam-assignment").value = address.assignment;
+  $("ipam-ports").value = ipamAddressPorts(address).join(", ");
+  $("ipam-hostname").value = address.hostname || "";
+  $("ipam-description").value = address.description || "";
+  $("ipam-address-form-title").textContent = "Clone IP address or range";
+  $("ipam-address-save").textContent = "Create copy";
+  renderIpamCiSelect(address.ci_id || null, address.ci_name || null);
+  if (!address.ci_id) {
+    $("ipam-ci").value = "";
+  }
+  show($("ip-address-modal"));
+  $("ipam-address").focus();
+}
+
 async function saveIpamAddress(event) {
   event.preventDefault();
   const subnet = selectedIpamSubnet();
@@ -3995,15 +4130,12 @@ async function saveIpamAddress(event) {
   }
   const address = $("ipam-address").value.trim();
   const rangeEnd = $("ipam-range-end").value.trim();
-  const portText = $("ipam-port").value.trim();
-  let port = 0;
-  if (portText) {
-    port = Number(portText);
-    if (!Number.isInteger(port) || port < 0 || port > 65535) {
-      $("ipam-address-error").textContent =
-        "Port must be a whole number between 0 and 65535.";
-      return;
-    }
+  let ports;
+  try {
+    ports = parseIpamPorts($("ipam-ports").value);
+  } catch (error) {
+    $("ipam-address-error").textContent = error.message;
+    return;
   }
   if (!address) {
     $("ipam-address-error").textContent = "An IP address or range start is required.";
@@ -4015,7 +4147,7 @@ async function saveIpamAddress(event) {
     range_end: rangeEnd,
     assignment: $("ipam-assignment").value,
     ci_id: $("ipam-ci").value,
-    port,
+    ports,
     hostname: $("ipam-hostname").value.trim(),
     description: $("ipam-description").value.trim()
   };
@@ -4066,6 +4198,20 @@ function openSubnetModal(subnet = null) {
   $("subnet-gateway").value = subnet ? subnet.gateway : "";
   $("subnet-vlan").value = subnet ? subnet.vlan : "";
   $("subnet-description").value = subnet ? subnet.description : "";
+  populateSelect($("subnet-network-ci"), state.cis.map((ci) => ({
+    value: ci.id,
+    label: `${ci.name} — ${ci.type_name || "CI"}`
+  })), "No network CI");
+  if (subnet && subnet.network_ci_id &&
+      ![...$("subnet-network-ci").options].some(
+        (option) => option.value === subnet.network_ci_id
+      )) {
+    $("subnet-network-ci").append(el("option", {
+      value: subnet.network_ci_id,
+      text: subnet.network_ci_name || "Linked network CI"
+    }));
+  }
+  $("subnet-network-ci").value = subnet ? subnet.network_ci_id || "" : "";
   $("subnet-error").textContent = "";
   $("subnet-modal-title").textContent = subnet ? "Edit subnet" : "Add subnet";
   $("subnet-save").textContent = subnet ? "Save changes" : "Save subnet";
@@ -4080,6 +4226,7 @@ async function saveSubnet(event) {
     cidr: $("subnet-cidr").value.trim(),
     gateway: $("subnet-gateway").value.trim(),
     vlan: $("subnet-vlan").value.trim(),
+    network_ci_id: $("subnet-network-ci").value,
     description: $("subnet-description").value.trim()
   };
   $("subnet-error").textContent = "";
@@ -4808,6 +4955,7 @@ function bindEvents() {
 
   $("ipam-refresh").addEventListener("click", () =>
     loadIpamSubnets(state.ipamSelectedSubnetId));
+  $("ipam-export").addEventListener("click", () => openExportModal("ipam_csv"));
   $("ipam-add-subnet").addEventListener("click", () => openSubnetModal());
   $("ipam-add-address").addEventListener("click", () => openIpamAddressModal());
   $("ipam-edit-subnet").addEventListener("click", editSelectedSubnet);
@@ -4856,7 +5004,7 @@ function bindEvents() {
     }
   });
   $("inventory-columns-reset").addEventListener("click", resetInventoryColumns);
-  $("export-data").addEventListener("click", openExportModal);
+  $("export-data").addEventListener("click", () => openExportModal());
   $("export-format").addEventListener("change", updateExportFormat);
   $("export-form").addEventListener("submit", runExport);
   $("security-button").addEventListener("click", () => {

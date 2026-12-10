@@ -44,16 +44,21 @@ wrong.
 
 ## Database compatibility
 
-The current source tree uses schema version 7. A v6 database opens with a
-migration that adds the IP planner tables (`ip_subnets` and `ip_addresses`).
-Existing inventory, relationships, diagrams, scan, authentication, agent, and
-audit data is preserved. A pre-migration backup is created and its path is shown
-after opening.
+The current source tree uses schema version 8. A v7 database opens with a
+migration that adds multi-port IP service records (`ip_address_ports`) and an
+optional network CI link on subnets. Existing inventory, relationships,
+diagrams, scan, authentication, agent, IP plan, and audit data is preserved. A
+pre-migration backup is created and its path is shown after opening.
 
-A v5 database first receives the v6 agent host-fact migration, then the v7 IP
-planner tables. The v6 migration adds the agent IP address, serial number, CPU,
-memory, and kernel fields, and adds a `kernel_version` attribute to the seeded
-Linux Server, Windows Server, and Virtual Machine types.
+A v6 database first receives the v7 IP planner tables, then the v8 changes. A v5
+database also receives the v6 agent host-fact migration. The v6 migration adds
+the agent IP address, serial number, CPU, memory, and kernel fields, and adds a
+`kernel_version` attribute to the seeded Linux Server, Windows Server, and
+Virtual Machine types.
+
+The v8 migration copies each existing non-zero IP `port` value into the new
+`ip_address_ports` table and clears the legacy column. Existing IP assignments
+and CI links are preserved.
 
 v0.7.3 did not change the schema; a v0.7.0, v0.7.1, or v0.7.2 database opens
 without migration. v0.7.0 migrated the schema from version 4 to version 5. It added the application
@@ -71,7 +76,7 @@ Backups already include `auth.state` and the agent tables; no additional
 authentication file is needed. Opening a server-managed database in local
 desktop mode bypasses application logins.
 
-Existing databases open on schema v7. Do not open the upgraded database with an
+Existing databases open on schema v8. Do not open the upgraded database with an
 older application; restore the pre-upgrade backup pair to roll back.
 
 v0.6.0 migrates the schema from version 3 to version 4. It adds relationship

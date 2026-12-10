@@ -2,6 +2,7 @@
 
 #include "cmdb/audit.h"
 #include "cmdb/ci.h"
+#include "cmdb/relationships.h"
 #include "cmdb/util.h"
 
 #include "cJSON.h"
@@ -293,21 +294,21 @@ static int ipam_subnet_cidr(cmdb_db_t *db, const char *subnet_id,
 }
 
 static int ipam_validate_ci(cmdb_db_t *db, const char *ci_id,
-                            cmdb_error_t *err) {
+                            const char *label, cmdb_error_t *err) {
   int exists = 0;
 
   if (ci_id == NULL || ci_id[0] == '\0') {
     return 0;
   }
   if (!cmdb_uuid_valid(ci_id)) {
-    cmdb_error_set(err, CMDB_ERR_VALIDATION, "Invalid linked CI ID");
+    cmdb_error_set(err, CMDB_ERR_VALIDATION, "Invalid %s ID", label);
     return -1;
   }
   if (cmdb_ci_exists(db, ci_id, &exists, err) != 0) {
     return -1;
   }
   if (!exists) {
-    cmdb_error_set(err, CMDB_ERR_NOT_FOUND, "Linked CI not found");
+    cmdb_error_set(err, CMDB_ERR_NOT_FOUND, "%s not found", label);
     return -1;
   }
   return 0;
@@ -336,7 +337,19 @@ static int ipam_address_audit(cmdb_db_t *db, const char *action,
                             input->assignment != NULL ? input->assignment : "");
     cJSON_AddStringToObject(detail, "ci_id",
                             input->ci_id != NULL ? input->ci_id : "");
-    cJSON_AddNumberToObject(detail, "port", input->port);
+    {
+      cJSON *ports = cJSON_CreateArray();
+      size_t i;
+      if (ports != NULL) {
+        for (i = 0; i < input->port_count; i++) {
+          cJSON *number = cJSON_CreateNumber(input->ports[i]);
+          if (number != NULL) {
+            cJSON_AddItemToArray(ports, number);
+          }
+        }
+        cJSON_AddItemToObject(detail, "ports", ports);
+      }
+    }
   }
   json = cJSON_PrintUnformatted(detail);
   cJSON_Delete(detail);
@@ -447,12 +460,14 @@ static int ipam_address_duplicate(cmdb_db_t *db, const char *subnet_id,
   return 0;
 }
 
-static int ipam_validate_subnet_input(const cmdb_ip_subnet_input_t *input,
+static int ipam_validate_subnet_input(cmdb_db_t *db,
+                                      const cmdb_ip_subnet_input_t *input,
                                       char name[CMDB_IPAM_MAX_NAME],
                                       char cidr[CMDB_IPAM_MAX_CIDR],
                                       char gateway[CMDB_IPAM_MAX_ADDRESS],
                                       char vlan[CMDB_IPAM_MAX_VLAN],
                                       char description[CMDB_IPAM_MAX_DESCRIPTION],
+                                      char network_ci_id[37],
                                       int *family, unsigned char network[16],
                                       int *prefix, cmdb_error_t *err) {
   int gateway_family;
@@ -472,7 +487,12 @@ static int ipam_validate_subnet_input(const cmdb_ip_subnet_input_t *input,
                       CMDB_IPAM_MAX_VLAN, err) != 0 ||
       ipam_text_valid(input->description, CMDB_IPAM_MAX_DESCRIPTION - 1, 0,
                       "Description", description, CMDB_IPAM_MAX_DESCRIPTION,
-                      err) != 0) {
+                      err) != 0 ||
+      ipam_text_valid(input->network_ci_id, 36, 0, "Network CI",
+                      network_ci_id, 37, err) != 0) {
+    return -1;
+  }
+  if (ipam_validate_ci(db, network_ci_id, "Network CI", err) != 0) {
     return -1;
   }
   if (gateway[0] != '\0') {
@@ -515,10 +535,30 @@ static int ipam_validate_address_input(
     cmdb_error_set(err, CMDB_ERR_INVALID_ARGUMENT, "Invalid IP address input");
     return -1;
   }
-  if (input->port < 0 || input->port > 65535) {
+  if (input->port_count > CMDB_IPAM_MAX_PORTS ||
+      (input->port_count > 0 && input->ports == NULL)) {
     cmdb_error_set(err, CMDB_ERR_VALIDATION,
-                   "Port must be between 0 and 65535");
+                   "At most %u ports are allowed per IP address",
+                   (unsigned)CMDB_IPAM_MAX_PORTS);
     return -1;
+  }
+  {
+    size_t i;
+    size_t j;
+    for (i = 0; i < input->port_count; i++) {
+      if (input->ports[i] < 1 || input->ports[i] > 65535) {
+        cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                       "Ports must be between 1 and 65535");
+        return -1;
+      }
+      for (j = 0; j < i; j++) {
+        if (input->ports[j] == input->ports[i]) {
+          cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                         "Each port may be listed only once");
+          return -1;
+        }
+      }
+    }
   }
   if (ipam_text_valid(input->subnet_id, 36, 1, "Subnet", subnet_id,
                       sizeof(subnet_id), err) != 0) {
@@ -600,7 +640,7 @@ static int ipam_validate_address_input(
                       err) != 0) {
     return -1;
   }
-  if (ipam_validate_ci(db, ci_id, err) != 0) {
+  if (ipam_validate_ci(db, ci_id, "Linked CI", err) != 0) {
     return -1;
   }
   (void)cmdb_str_copy(subnet_id_out, 37, subnet_id);
@@ -616,6 +656,7 @@ int cmdb_ipam_subnet_create(cmdb_db_t *db,
   char gateway[CMDB_IPAM_MAX_ADDRESS];
   char vlan[CMDB_IPAM_MAX_VLAN];
   char description[CMDB_IPAM_MAX_DESCRIPTION];
+  char network_ci_id[37];
   unsigned char network[16];
   int family;
   int prefix;
@@ -625,9 +666,9 @@ int cmdb_ipam_subnet_create(cmdb_db_t *db,
   int rc;
 
   if (db == NULL || out_id == NULL ||
-      ipam_validate_subnet_input(input, name, cidr, gateway, vlan,
-                                 description, &family, network, &prefix,
-                                 err) != 0) {
+      ipam_validate_subnet_input(db, input, name, cidr, gateway, vlan,
+                                 description, network_ci_id, &family, network,
+                                 &prefix, err) != 0) {
     return -1;
   }
   out_id[0] = '\0';
@@ -646,7 +687,8 @@ int cmdb_ipam_subnet_create(cmdb_db_t *db,
   if (sqlite3_prepare_v2(
         cmdb_db_sqlite(db),
         "INSERT INTO ip_subnets(id, name, cidr, gateway, vlan, description, "
-        "created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?);",
+        "network_ci_id, created_at, updated_at) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?);",
         -1, &stmt, NULL) != SQLITE_OK) {
     cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot prepare subnet insert");
     goto fail;
@@ -657,8 +699,9 @@ int cmdb_ipam_subnet_create(cmdb_db_t *db,
   sqlite3_bind_text(stmt, 4, gateway, -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(stmt, 5, vlan, -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(stmt, 6, description, -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt, 7, now, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 7, network_ci_id, -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(stmt, 8, now, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 9, now, -1, SQLITE_TRANSIENT);
   rc = sqlite3_step(stmt);
   sqlite3_finalize(stmt);
   stmt = NULL;
@@ -678,6 +721,7 @@ int cmdb_ipam_subnet_create(cmdb_db_t *db,
     audit_input.gateway = gateway;
     audit_input.vlan = vlan;
     audit_input.description = description;
+    audit_input.network_ci_id = network_ci_id;
     if (ipam_subnet_audit(db, "create", id, &audit_input, err) != 0) {
       goto fail;
     }
@@ -769,6 +813,7 @@ int cmdb_ipam_subnet_update(cmdb_db_t *db, const char *id,
   char gateway[CMDB_IPAM_MAX_ADDRESS];
   char vlan[CMDB_IPAM_MAX_VLAN];
   char description[CMDB_IPAM_MAX_DESCRIPTION];
+  char network_ci_id[37];
   unsigned char network[16];
   int family;
   int prefix;
@@ -780,9 +825,9 @@ int cmdb_ipam_subnet_update(cmdb_db_t *db, const char *id,
     cmdb_error_set(err, CMDB_ERR_INVALID_ARGUMENT, "Invalid subnet ID");
     return -1;
   }
-  if (ipam_validate_subnet_input(input, name, cidr, gateway, vlan,
-                                 description, &family, network, &prefix,
-                                 err) != 0) {
+  if (ipam_validate_subnet_input(db, input, name, cidr, gateway, vlan,
+                                 description, network_ci_id, &family, network,
+                                 &prefix, err) != 0) {
     return -1;
   }
   duplicate = ipam_subnet_duplicate(db, cidr, id, err);
@@ -800,7 +845,7 @@ int cmdb_ipam_subnet_update(cmdb_db_t *db, const char *id,
   if (sqlite3_prepare_v2(
         cmdb_db_sqlite(db),
         "UPDATE ip_subnets SET name = ?, cidr = ?, gateway = ?, vlan = ?, "
-        "description = ?, updated_at = ? WHERE id = ?;",
+        "description = ?, network_ci_id = ?, updated_at = ? WHERE id = ?;",
         -1, &stmt, NULL) != SQLITE_OK) {
     cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot prepare subnet update");
     goto fail;
@@ -810,8 +855,9 @@ int cmdb_ipam_subnet_update(cmdb_db_t *db, const char *id,
   sqlite3_bind_text(stmt, 3, gateway, -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(stmt, 4, vlan, -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(stmt, 5, description, -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt, 6, now, -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt, 7, id, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 6, network_ci_id, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 7, now, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 8, id, -1, SQLITE_TRANSIENT);
   rc = sqlite3_step(stmt);
   sqlite3_finalize(stmt);
   stmt = NULL;
@@ -835,6 +881,7 @@ int cmdb_ipam_subnet_update(cmdb_db_t *db, const char *id,
     audit_input.gateway = gateway;
     audit_input.vlan = vlan;
     audit_input.description = description;
+    audit_input.network_ci_id = network_ci_id;
     if (ipam_subnet_audit(db, "update", id, &audit_input, err) != 0) {
       goto fail;
     }
@@ -935,13 +982,16 @@ int cmdb_ipam_subnets_list(cmdb_db_t *db, cmdb_ip_subnet_t **out,
   if (sqlite3_prepare_v2(
         cmdb_db_sqlite(db),
         "SELECT s.id, s.name, s.cidr, s.gateway, s.vlan, s.description, "
+        "       s.network_ci_id, COALESCE(nc.name, ''), "
         "       s.created_at, s.updated_at, "
         "       COUNT(a.id), "
         "       COALESCE(SUM(CASE WHEN a.assignment = 'dhcp' THEN 1 ELSE 0 END), 0), "
         "       COALESCE(SUM(CASE WHEN a.assignment = 'reservation' THEN 1 ELSE 0 END), 0), "
         "       COALESCE(SUM(CASE WHEN a.assignment = 'static' THEN 1 ELSE 0 END), 0), "
         "       COALESCE(SUM(CASE WHEN a.ci_id <> '' THEN 1 ELSE 0 END), 0) "
-        "FROM ip_subnets s LEFT JOIN ip_addresses a ON a.subnet_id = s.id "
+        "FROM ip_subnets s "
+        "LEFT JOIN ip_addresses a ON a.subnet_id = s.id "
+        "LEFT JOIN cis nc ON nc.id = s.network_ci_id "
         "GROUP BY s.id "
         "ORDER BY s.cidr COLLATE NOCASE, s.name COLLATE NOCASE;",
         -1, &stmt, NULL) != SQLITE_OK) {
@@ -963,15 +1013,19 @@ int cmdb_ipam_subnets_list(cmdb_db_t *db, cmdb_ip_subnet_t **out,
                         (const char *)sqlite3_column_text(stmt, 4));
     (void)cmdb_str_copy(item->description, sizeof(item->description),
                         (const char *)sqlite3_column_text(stmt, 5));
-    (void)cmdb_str_copy(item->created_at, sizeof(item->created_at),
+    (void)cmdb_str_copy(item->network_ci_id, sizeof(item->network_ci_id),
                         (const char *)sqlite3_column_text(stmt, 6));
-    (void)cmdb_str_copy(item->updated_at, sizeof(item->updated_at),
+    (void)cmdb_str_copy(item->network_ci_name, sizeof(item->network_ci_name),
                         (const char *)sqlite3_column_text(stmt, 7));
-    item->address_count = (size_t)sqlite3_column_int64(stmt, 8);
-    item->dhcp_count = (size_t)sqlite3_column_int64(stmt, 9);
-    item->reservation_count = (size_t)sqlite3_column_int64(stmt, 10);
-    item->static_count = (size_t)sqlite3_column_int64(stmt, 11);
-    item->assigned_count = (size_t)sqlite3_column_int64(stmt, 12);
+    (void)cmdb_str_copy(item->created_at, sizeof(item->created_at),
+                        (const char *)sqlite3_column_text(stmt, 8));
+    (void)cmdb_str_copy(item->updated_at, sizeof(item->updated_at),
+                        (const char *)sqlite3_column_text(stmt, 9));
+    item->address_count = (size_t)sqlite3_column_int64(stmt, 10);
+    item->dhcp_count = (size_t)sqlite3_column_int64(stmt, 11);
+    item->reservation_count = (size_t)sqlite3_column_int64(stmt, 12);
+    item->static_count = (size_t)sqlite3_column_int64(stmt, 13);
+    item->assigned_count = (size_t)sqlite3_column_int64(stmt, 14);
   }
   sqlite3_finalize(stmt);
   if (rc != SQLITE_DONE) {
@@ -991,40 +1045,44 @@ void cmdb_ipam_subnets_free(cmdb_ip_subnet_t *subnets) {
 static int ipam_sort_key_compare(const void *left, const void *right) {
   const ipam_sort_key_t *a = (const ipam_sort_key_t *)left;
   const ipam_sort_key_t *b = (const ipam_sort_key_t *)right;
-  int cmp = ipam_compare_address(a->family, a->start, b->start);
+  int cmp;
+
+  if (a->family != b->family) {
+    return a->family == AF_INET ? -1 : 1;
+  }
+  cmp = ipam_compare_address(a->family, a->start, b->start);
   if (cmp != 0) {
     return cmp;
   }
   return ipam_compare_address(a->family, a->end, b->end);
 }
 
-int cmdb_ipam_addresses_list(cmdb_db_t *db, const char *subnet_id,
-                             cmdb_ip_address_t **out, size_t *count,
-                             cmdb_error_t *err) {
+static int ipam_addresses_query(cmdb_db_t *db, const char *filter_column,
+                                const char *filter_id,
+                                cmdb_ip_address_t **out, size_t *count,
+                                cmdb_error_t *err) {
   sqlite3_stmt *counter = NULL;
   sqlite3_stmt *stmt = NULL;
+  sqlite3_stmt *ports_stmt = NULL;
   cmdb_ip_address_t *items;
   ipam_sort_key_t *keys;
+  char sql[1024];
   size_t total = 0;
   size_t index = 0;
   size_t i;
   int rc;
 
-  if (db == NULL || out == NULL || count == NULL || subnet_id == NULL ||
-      !cmdb_uuid_valid(subnet_id)) {
-    cmdb_error_set(err, CMDB_ERR_INVALID_ARGUMENT,
-                   "Invalid address list arguments");
-    return -1;
-  }
   *out = NULL;
   *count = 0;
-  if (sqlite3_prepare_v2(cmdb_db_sqlite(db),
-                         "SELECT count(*) FROM ip_addresses WHERE subnet_id = ?;",
-                         -1, &counter, NULL) != SQLITE_OK) {
+  (void)snprintf(sql, sizeof(sql),
+                 "SELECT count(*) FROM ip_addresses WHERE %s = ?;",
+                 filter_column);
+  if (sqlite3_prepare_v2(cmdb_db_sqlite(db), sql, -1, &counter, NULL) !=
+      SQLITE_OK) {
     cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot count IP addresses");
     return -1;
   }
-  sqlite3_bind_text(counter, 1, subnet_id, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(counter, 1, filter_id, -1, SQLITE_TRANSIENT);
   if (sqlite3_step(counter) == SQLITE_ROW) {
     total = (size_t)sqlite3_column_int64(counter, 0);
   }
@@ -1040,22 +1098,33 @@ int cmdb_ipam_addresses_list(cmdb_db_t *db, const char *subnet_id,
     cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot allocate IP address list");
     return -1;
   }
-  if (sqlite3_prepare_v2(
+  (void)snprintf(
+    sql, sizeof(sql),
+    "SELECT a.id, a.subnet_id, s.name, s.cidr, a.address, a.range_end, "
+    "       a.assignment, a.ci_id, COALESCE(c.name, ''), "
+    "       COALESCE(t.name, ''), a.hostname, a.description, "
+    "       a.created_at, a.updated_at "
+    "FROM ip_addresses a "
+    "JOIN ip_subnets s ON s.id = a.subnet_id "
+    "LEFT JOIN cis c ON c.id = a.ci_id "
+    "LEFT JOIN ci_types t ON t.id = c.type_id "
+    "WHERE a.%s = ?;",
+    filter_column);
+  if (sqlite3_prepare_v2(cmdb_db_sqlite(db), sql, -1, &stmt, NULL) !=
+          SQLITE_OK ||
+      sqlite3_prepare_v2(
         cmdb_db_sqlite(db),
-        "SELECT a.id, a.subnet_id, a.address, a.range_end, a.assignment, "
-        "       a.ci_id, COALESCE(c.name, ''), COALESCE(t.name, ''), "
-        "       a.port, a.hostname, a.description, a.created_at, a.updated_at "
-        "FROM ip_addresses a "
-        "LEFT JOIN cis c ON c.id = a.ci_id "
-        "LEFT JOIN ci_types t ON t.id = c.type_id "
-        "WHERE a.subnet_id = ?;",
-        -1, &stmt, NULL) != SQLITE_OK) {
+        "SELECT port FROM ip_address_ports WHERE ip_address_id = ? "
+        "ORDER BY port;",
+        -1, &ports_stmt, NULL) != SQLITE_OK) {
     cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot prepare IP address list");
+    sqlite3_finalize(stmt);
+    sqlite3_finalize(ports_stmt);
     free(items);
     free(keys);
     return -1;
   }
-  sqlite3_bind_text(stmt, 1, subnet_id, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 1, filter_id, -1, SQLITE_TRANSIENT);
   while ((rc = sqlite3_step(stmt)) == SQLITE_ROW && index < total) {
     cmdb_ip_address_t *item = &items[index];
     int family;
@@ -1066,30 +1135,41 @@ int cmdb_ipam_addresses_list(cmdb_db_t *db, const char *subnet_id,
                         (const char *)sqlite3_column_text(stmt, 0));
     (void)cmdb_str_copy(item->subnet_id, sizeof(item->subnet_id),
                         (const char *)sqlite3_column_text(stmt, 1));
-    (void)cmdb_str_copy(item->address, sizeof(item->address),
+    (void)cmdb_str_copy(item->subnet_name, sizeof(item->subnet_name),
                         (const char *)sqlite3_column_text(stmt, 2));
-    (void)cmdb_str_copy(item->range_end, sizeof(item->range_end),
+    (void)cmdb_str_copy(item->subnet_cidr, sizeof(item->subnet_cidr),
                         (const char *)sqlite3_column_text(stmt, 3));
-    (void)cmdb_str_copy(item->assignment, sizeof(item->assignment),
+    (void)cmdb_str_copy(item->address, sizeof(item->address),
                         (const char *)sqlite3_column_text(stmt, 4));
-    (void)cmdb_str_copy(item->ci_id, sizeof(item->ci_id),
+    (void)cmdb_str_copy(item->range_end, sizeof(item->range_end),
                         (const char *)sqlite3_column_text(stmt, 5));
-    (void)cmdb_str_copy(item->ci_name, sizeof(item->ci_name),
+    (void)cmdb_str_copy(item->assignment, sizeof(item->assignment),
                         (const char *)sqlite3_column_text(stmt, 6));
-    (void)cmdb_str_copy(item->ci_type_name, sizeof(item->ci_type_name),
+    (void)cmdb_str_copy(item->ci_id, sizeof(item->ci_id),
                         (const char *)sqlite3_column_text(stmt, 7));
-    item->port = sqlite3_column_int(stmt, 8);
-    (void)cmdb_str_copy(item->hostname, sizeof(item->hostname),
+    (void)cmdb_str_copy(item->ci_name, sizeof(item->ci_name),
+                        (const char *)sqlite3_column_text(stmt, 8));
+    (void)cmdb_str_copy(item->ci_type_name, sizeof(item->ci_type_name),
                         (const char *)sqlite3_column_text(stmt, 9));
-    (void)cmdb_str_copy(item->description, sizeof(item->description),
+    (void)cmdb_str_copy(item->hostname, sizeof(item->hostname),
                         (const char *)sqlite3_column_text(stmt, 10));
-    (void)cmdb_str_copy(item->created_at, sizeof(item->created_at),
+    (void)cmdb_str_copy(item->description, sizeof(item->description),
                         (const char *)sqlite3_column_text(stmt, 11));
-    (void)cmdb_str_copy(item->updated_at, sizeof(item->updated_at),
+    (void)cmdb_str_copy(item->created_at, sizeof(item->created_at),
                         (const char *)sqlite3_column_text(stmt, 12));
+    (void)cmdb_str_copy(item->updated_at, sizeof(item->updated_at),
+                        (const char *)sqlite3_column_text(stmt, 13));
+    sqlite3_reset(ports_stmt);
+    sqlite3_clear_bindings(ports_stmt);
+    sqlite3_bind_text(ports_stmt, 1, item->id, -1, SQLITE_TRANSIENT);
+    while (sqlite3_step(ports_stmt) == SQLITE_ROW &&
+           item->port_count < CMDB_IPAM_MAX_PORTS) {
+      item->ports[item->port_count++] = sqlite3_column_int(ports_stmt, 0);
+    }
     if (ipam_parse_address(item->address, &family, parsed, normalized,
                            err) != 0) {
       sqlite3_finalize(stmt);
+      sqlite3_finalize(ports_stmt);
       free(items);
       free(keys);
       return -1;
@@ -1106,6 +1186,7 @@ int cmdb_ipam_addresses_list(cmdb_db_t *db, const char *subnet_id,
     index++;
   }
   sqlite3_finalize(stmt);
+  sqlite3_finalize(ports_stmt);
   if (rc != SQLITE_DONE) {
     cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot read IP addresses");
     free(items);
@@ -1134,8 +1215,167 @@ int cmdb_ipam_addresses_list(cmdb_db_t *db, const char *subnet_id,
   return 0;
 }
 
+int cmdb_ipam_addresses_list(cmdb_db_t *db, const char *subnet_id,
+                             cmdb_ip_address_t **out, size_t *count,
+                             cmdb_error_t *err) {
+  if (db == NULL || out == NULL || count == NULL || subnet_id == NULL ||
+      !cmdb_uuid_valid(subnet_id)) {
+    cmdb_error_set(err, CMDB_ERR_INVALID_ARGUMENT,
+                   "Invalid address list arguments");
+    return -1;
+  }
+  return ipam_addresses_query(db, "subnet_id", subnet_id, out, count, err);
+}
+
+int cmdb_ipam_addresses_for_ci(cmdb_db_t *db, const char *ci_id,
+                               cmdb_ip_address_t **out, size_t *count,
+                               cmdb_error_t *err) {
+  if (db == NULL || out == NULL || count == NULL || ci_id == NULL ||
+      !cmdb_uuid_valid(ci_id)) {
+    cmdb_error_set(err, CMDB_ERR_INVALID_ARGUMENT,
+                   "Invalid CI address list arguments");
+    return -1;
+  }
+  return ipam_addresses_query(db, "ci_id", ci_id, out, count, err);
+}
+
 void cmdb_ipam_addresses_free(cmdb_ip_address_t *addresses) {
   free(addresses);
+}
+
+static int ipam_ports_replace(cmdb_db_t *db, const char *address_id,
+                              const int *ports, size_t port_count,
+                              const char *now, cmdb_error_t *err) {
+  sqlite3_stmt *stmt = NULL;
+  size_t i;
+
+  if (sqlite3_prepare_v2(
+        cmdb_db_sqlite(db),
+        "DELETE FROM ip_address_ports WHERE ip_address_id = ?;", -1, &stmt,
+        NULL) != SQLITE_OK) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot clear IP ports");
+    return -1;
+  }
+  sqlite3_bind_text(stmt, 1, address_id, -1, SQLITE_TRANSIENT);
+  if (sqlite3_step(stmt) != SQLITE_DONE) {
+    sqlite3_finalize(stmt);
+    cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot clear IP ports");
+    return -1;
+  }
+  sqlite3_finalize(stmt);
+  stmt = NULL;
+  if (port_count == 0) {
+    return 0;
+  }
+  if (sqlite3_prepare_v2(
+        cmdb_db_sqlite(db),
+        "INSERT INTO ip_address_ports(id, ip_address_id, port, created_at) "
+        "VALUES(?, ?, ?, ?);",
+        -1, &stmt, NULL) != SQLITE_OK) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot prepare IP port insert");
+    return -1;
+  }
+  for (i = 0; i < port_count; i++) {
+    char port_id[37];
+    if (cmdb_random_uuid(port_id) != 0) {
+      sqlite3_finalize(stmt);
+      cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot generate port ID");
+      return -1;
+    }
+    sqlite3_reset(stmt);
+    sqlite3_clear_bindings(stmt);
+    sqlite3_bind_text(stmt, 1, port_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, address_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 3, ports[i]);
+    sqlite3_bind_text(stmt, 4, now, -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(stmt) != SQLITE_DONE) {
+      sqlite3_finalize(stmt);
+      cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot save IP port");
+      return -1;
+    }
+  }
+  sqlite3_finalize(stmt);
+  return 0;
+}
+
+static int ipam_subnet_network_ci(cmdb_db_t *db, const char *subnet_id,
+                                  char out[37], cmdb_error_t *err) {
+  sqlite3_stmt *stmt = NULL;
+  int rc;
+
+  out[0] = '\0';
+  if (sqlite3_prepare_v2(cmdb_db_sqlite(db),
+                         "SELECT network_ci_id FROM ip_subnets WHERE id = ?;",
+                         -1, &stmt, NULL) != SQLITE_OK) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot read subnet network CI");
+    return -1;
+  }
+  sqlite3_bind_text(stmt, 1, subnet_id, -1, SQLITE_TRANSIENT);
+  rc = sqlite3_step(stmt);
+  if (rc == SQLITE_ROW) {
+    (void)cmdb_str_copy(out, 37,
+                        (const char *)sqlite3_column_text(stmt, 0));
+  }
+  sqlite3_finalize(stmt);
+  if (rc != SQLITE_ROW) {
+    cmdb_error_set(err, CMDB_ERR_NOT_FOUND, "Subnet not found");
+    return -1;
+  }
+  return 0;
+}
+
+/*
+ * Convenience link: when an IP is assigned to a CI and the subnet names a
+ * network CI, ensure a connects_to relationship between the two CIs. Failure
+ * is intentionally non-fatal; the IP assignment is the primary operation.
+ */
+static void ipam_auto_connect(cmdb_db_t *db, const char *subnet_id,
+                              const char *ci_id, const char *address,
+                              const char *range_end) {
+  cmdb_error_t rel_err;
+  cmdb_relationship_type_t type;
+  char network_ci_id[37];
+  char description[300];
+  char rel_id[37];
+  sqlite3_stmt *stmt = NULL;
+  int rc;
+
+  if (ci_id == NULL || ci_id[0] == '\0') {
+    return;
+  }
+  cmdb_error_clear(&rel_err);
+  if (ipam_subnet_network_ci(db, subnet_id, network_ci_id, &rel_err) != 0) {
+    return;
+  }
+  if (network_ci_id[0] == '\0' || strcmp(network_ci_id, ci_id) == 0) {
+    return;
+  }
+  if (cmdb_relationship_type_find(db, "connects_to", &type, &rel_err) != 0) {
+    return;
+  }
+  if (sqlite3_prepare_v2(
+        cmdb_db_sqlite(db),
+        "SELECT 1 FROM relationships WHERE source_id = ? AND target_id = ? "
+        "AND type_id = ?;",
+        -1, &stmt, NULL) != SQLITE_OK) {
+    return;
+  }
+  sqlite3_bind_text(stmt, 1, ci_id, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 2, network_ci_id, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 3, type.id, -1, SQLITE_TRANSIENT);
+  rc = sqlite3_step(stmt);
+  sqlite3_finalize(stmt);
+  if (rc == SQLITE_ROW) {
+    return;
+  }
+  if (range_end != NULL && range_end[0] != '\0') {
+    (void)snprintf(description, sizeof(description), "IP range %s - %s",
+                   address, range_end);
+  } else {
+    (void)snprintf(description, sizeof(description), "IP %s", address);
+  }
+  (void)cmdb_relationship_create(db, ci_id, network_ci_id, type.id,
+                                 description, rel_id, &rel_err);
 }
 
 int cmdb_ipam_address_create(cmdb_db_t *db,
@@ -1194,7 +1434,7 @@ int cmdb_ipam_address_create(cmdb_db_t *db,
   sqlite3_bind_text(stmt, 4, range_end, -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(stmt, 5, assignment, -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(stmt, 6, ci_id, -1, SQLITE_TRANSIENT);
-  sqlite3_bind_int(stmt, 7, input->port);
+  sqlite3_bind_int(stmt, 7, 0);
   sqlite3_bind_text(stmt, 8, hostname, -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(stmt, 9, description, -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(stmt, 10, now, -1, SQLITE_TRANSIENT);
@@ -1211,6 +1451,11 @@ int cmdb_ipam_address_create(cmdb_db_t *db,
     }
     goto fail;
   }
+  if (ipam_ports_replace(db, id, input->ports, input->port_count, now,
+                         err) != 0) {
+    goto fail;
+  }
+  ipam_auto_connect(db, subnet_id, ci_id, address, range_end);
   {
     cmdb_ip_address_input_t audit_input = *input;
     audit_input.address = address;
@@ -1287,7 +1532,7 @@ int cmdb_ipam_address_update(cmdb_db_t *db, const char *id,
   sqlite3_bind_text(stmt, 3, range_end, -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(stmt, 4, assignment, -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(stmt, 5, ci_id, -1, SQLITE_TRANSIENT);
-  sqlite3_bind_int(stmt, 6, input->port);
+  sqlite3_bind_int(stmt, 6, 0);
   sqlite3_bind_text(stmt, 7, hostname, -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(stmt, 8, description, -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(stmt, 9, now, -1, SQLITE_TRANSIENT);
@@ -1308,6 +1553,11 @@ int cmdb_ipam_address_update(cmdb_db_t *db, const char *id,
     cmdb_error_set(err, CMDB_ERR_NOT_FOUND, "IP address not found");
     goto fail;
   }
+  if (ipam_ports_replace(db, id, input->ports, input->port_count, now,
+                         err) != 0) {
+    goto fail;
+  }
+  ipam_auto_connect(db, subnet_id, ci_id, address, range_end);
   {
     cmdb_ip_address_input_t audit_input = *input;
     audit_input.address = address;

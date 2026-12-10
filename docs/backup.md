@@ -25,10 +25,11 @@ Server-mode accounts, TOTP secrets, and recovery-code hashes live in the same
 encrypted database under the `app_meta` key `auth.state`. Application inventory,
 agent credentials (as hashes), report history, and change events live in the
 schema v6 agent tables. Schema v7 adds the IP planner subnets and address
-assignments. A database backup therefore includes authentication state, agent
-identity, current software, history, and planned IP addresses. Restore tests
-must include login, TOTP, recovery-code validation, the Applications view, and
-the IP Planner. Sessions are
+assignments, and schema v8 adds multi-port IP records and the optional network
+CI link. A database backup therefore includes authentication state, agent
+identity, current software, history, planned IP addresses, ports, and network
+links. Restore tests must include login, TOTP, recovery-code validation, the
+Applications view, and the IP Planner. Sessions are
 memory-only and are not part of a backup; restarting the server logs everyone
 out.
 

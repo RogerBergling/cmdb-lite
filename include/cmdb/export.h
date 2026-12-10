@@ -13,7 +13,9 @@ extern "C" {
 typedef enum {
   CMDB_EXPORT_CI_CSV = 0,
   CMDB_EXPORT_REL_CSV,
-  CMDB_EXPORT_JSON
+  CMDB_EXPORT_JSON,
+  CMDB_EXPORT_IPAM_CSV,
+  CMDB_EXPORT_IPAM_JSON
 } cmdb_export_kind_t;
 
 typedef struct {

@@ -1497,6 +1497,8 @@ html[data-theme="light"] {
   font-size: 0.86em;
 }
 
+.ports-cell { white-space: nowrap; }
+
 .badge.dhcp {
   border-color: rgba(96, 165, 250, 0.35);
   background: rgba(96, 165, 250, 0.10);

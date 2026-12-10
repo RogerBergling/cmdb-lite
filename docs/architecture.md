@@ -120,7 +120,7 @@ requests to `cmdb_app_handle`. File dialogs are implemented in:
 | `ci.c` | CI records, attributes, validation, name/external-ID resolution. |
 | `relationships.c` | Typed directed relationships with impact classes. |
 | `import.c` | Bounded CSV/TSV parser, preview, transactional import. |
-| `ipam.c` | Subnet and planned-IP persistence, IPv4/IPv6 validation, ranges, DHCP/static modes, and CI assignments. |
+| `ipam.c` | Subnet and planned-IP persistence, IPv4/IPv6 validation, ranges, multi-port service records, DHCP/static modes, CI assignments, and automatic network-CI relationships. |
 | `graph.c` | Multi-seed, depth-limited BFS traversal with relationship and impact filters. |
 | `drawio.c` | Uncompressed `.drawio` XML generation and layout. |
 | `diagram.c` | Persisted `.drawio`-XML diagrams in encrypted storage. |

@@ -344,6 +344,7 @@
             <p class="muted" id="ipam-summary">Plan subnets and ranges, then assign addresses to applications or any other CI.</p>
           </div>
           <div class="button-row">
+            <button id="ipam-export" type="button" class="secondary">Export</button>
             <button id="ipam-refresh" type="button" class="secondary">Refresh</button>
             <button id="ipam-add-subnet" type="button" class="primary">Add subnet</button>
           </div>
@@ -390,7 +391,7 @@
                       <th>Address / range</th>
                       <th>Assignment</th>
                       <th>Assigned CI</th>
-                      <th>Port</th>
+                      <th>Ports</th>
                       <th>Hostname</th>
                       <th>Description</th>
                       <th class="actions-col">Actions</th>
@@ -996,6 +997,13 @@
           <button id="add-extra-attr" type="button" class="secondary small">Add attribute</button>
         </div>
 
+        <div id="ci-assigned-ips-wrap" class="hidden">
+          <h3>Assigned IP addresses</h3>
+          <p class="hint">Add or change addresses in the <strong>IP Planner</strong>. A CI can have any number of planned IPs and ports.</p>
+          <div id="ci-assigned-ips"></div>
+          <p id="ci-assigned-ips-empty" class="empty hidden">No IP addresses are assigned to this CI.</p>
+        </div>
+
         <p id="ci-form-error" class="error" role="alert"></p>
         <div class="modal-actions">
           <button type="button" class="secondary" data-close="ci-modal">Cancel</button>
@@ -1023,7 +1031,7 @@
   <div id="export-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
     <div class="modal small-modal">
       <div class="modal-heading">
-        <h2 id="export-modal-title">Export inventory</h2>
+        <h2 id="export-modal-title">Export data</h2>
         <button type="button" class="icon-button" data-close="export-modal" aria-label="Close">&times;</button>
       </div>
       <form id="export-form" autocomplete="off">
@@ -1032,6 +1040,8 @@
           <option value="ci_csv">CI inventory — CSV</option>
           <option value="rel_csv">Relationships — CSV</option>
           <option value="json">Full snapshot — JSON</option>
+          <option value="ipam_csv">IP plan — CSV</option>
+          <option value="ipam_json">IP plan — JSON</option>
           <option value="hibp_csv">HIBP Linux hosts — CSV</option>
         </select>
         <div id="hibp-export-options" class="hibp-export-options hidden">
@@ -1179,8 +1189,9 @@
             </select>
           </div>
           <div>
-            <label for="ipam-port">Port (optional)</label>
-            <input id="ipam-port" type="number" min="0" max="65535" placeholder="e.g. 443">
+            <label for="ipam-ports">Ports (optional)</label>
+            <input id="ipam-ports" type="text" placeholder="e.g. 22, 80, 443, 8080">
+            <p class="hint">Comma-separated. Multiple ports share one IP and count as one assignment.</p>
           </div>
           <div>
             <label for="ipam-ci">Assign to application or CI</label>
@@ -1228,6 +1239,11 @@
           <div>
             <label for="subnet-vlan">VLAN</label>
             <input id="subnet-vlan" type="text" maxlength="63" placeholder="30">
+          </div>
+          <div class="wide-field">
+            <label for="subnet-network-ci">Network CI (optional)</label>
+            <select id="subnet-network-ci"></select>
+            <p class="hint">When an IP is assigned to a CI, a <code>connects_to</code> relationship to this network CI is created automatically.</p>
           </div>
           <div class="wide-field">
             <label for="subnet-description">Description</label>

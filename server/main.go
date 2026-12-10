@@ -1751,6 +1751,7 @@ var serverRPCAllowed = map[string]bool{
 	"ipam.address_create":      true,
 	"ipam.address_delete":      true,
 	"ipam.address_update":      true,
+	"ipam.addresses_for_ci":    true,
 	"ipam.addresses_list":      true,
 	"ipam.subnet_create":       true,
 	"ipam.subnet_delete":       true,

@@ -526,18 +526,19 @@ Application upgrades replace the executable only. Your database and `.meta`
 sidecar stay where they are. The application remembers the last database and
 shows recent databases on the unlock screen.
 
-Schema version 7 is current. A v6 database opens with a one-time migration that
-adds the IP planner tables (`ip_subnets` and `ip_addresses`). A v5 database also
-receives the v6 host-fact migration: agent IP address, serial number, CPU,
-memory, and kernel fields, plus a `kernel_version` attribute on the seeded
-compute CI types. v0.7.3 did not change the schema; a v0.7.0, v0.7.1, or v0.7.2
-database opens with the v6/v7 migrations. v0.7.0 migrated the database from
-schema version 4 to version 5. It added the application inventory agent tables,
-the Linux server package, and authenticated server mode. Existing databases open
-normally and keep the same passphrase. A pre-migration backup is created and its
-path is shown after opening. Server accounts remain stored inside the same
-encrypted database under `app_meta`; a normal backup includes them. The desktop
-client remains local unless `CMDB_SERVER_URL` is set.
+Schema version 8 is current. A v7 database opens with a one-time migration that
+adds multi-port service records (`ip_address_ports`) and an optional network CI
+link on subnets. A v6 database also receives the v7 IP planner tables. A v5
+database also receives the v6 host-fact migration: agent IP address, serial
+number, CPU, memory, and kernel fields, plus a `kernel_version` attribute on the
+seeded compute CI types. v0.7.3 did not change the schema; a v0.7.0, v0.7.1, or
+v0.7.2 database opens with the v6/v7/v8 migrations. v0.7.0 migrated the database
+from schema version 4 to version 5. It added the application inventory agent
+tables, the Linux server package, and authenticated server mode. Existing
+databases open normally and keep the same passphrase. A pre-migration backup is
+created and its path is shown after opening. Server accounts remain stored
+inside the same encrypted database under `app_meta`; a normal backup includes
+them. The desktop client remains local unless `CMDB_SERVER_URL` is set.
 
 v0.6.0 migrated the database from schema version 3 to version 4. It added
 relationship impact classes, new management/monitoring/provider relationship
@@ -628,11 +629,17 @@ password vault instead.
   per-host token enrollment, revocable access, current software, a bounded
   added/removed/updated timeline, optional CI linking with a one-shot
   **Fill CI from agent** action, and a dedicated Applications view.
-- **IP planner** for IPv4 and IPv6: named subnets with CIDR, gateway, VLAN, and
-  description; single addresses and inclusive ranges; DHCP pool, DHCP
-  reservation, and static/hard-set assignment modes; optional hostname, port,
-  description, and link to an application or any other CI; client-side search
-  and assignment filters; and audit entries for changes.
+- **IP planner** for IPv4 and IPv6: named subnets with CIDR, gateway, VLAN,
+  description, and an optional network CI; single addresses and inclusive
+  ranges; DHCP pool, DHCP reservation, and static/hard-set assignment modes;
+  multiple optional ports per IP; optional hostname, description, and link to an
+  application or any other CI; clone, search, and assignment filters; automatic
+  `connects_to` relationships to the subnet's network CI; and audit entries for
+  changes.
+- **IP plan export** as CSV or JSON, including subnets, ranges, ports, and CI
+  assignments. The same IP plan is included in the full JSON snapshot.
+- **Assigned IP view on CIs**: the CI editor lists every planned IP and port
+  assigned to that CI, so one CI can hold multiple addresses.
 - **Offline IP calculator** for IPv4 and IPv6: network, broadcast/last address,
   usable range, netmask/wildcard, binary or expanded forms, scope, reverse-DNS
   zone, and optional subnet splitting. IPv4 input accepts a CIDR prefix or a
@@ -645,8 +652,8 @@ password vault instead.
   path shown after opening.
 - **Last database and recent database list**, stored in a per-user config file
   without the passphrase.
-- **CSV/JSON export** for CI inventory, relationships, a full snapshot, and a
-  **HIBP Linux host feed** with `cmdb_ci_id` links and no secrets.
+- **CSV/JSON export** for CI inventory, relationships, a full snapshot, the IP
+  plan, and a **HIBP Linux host feed** with `cmdb_ci_id` links and no secrets.
 - **Audit log viewer** with hash-chain verification.
 - Append-only audit log with a hash chain.
 - **Desktop executables embed the UI**: a Linux ELF and a Windows EXE contain the
@@ -774,15 +781,30 @@ single IP or an inclusive range and carry one assignment mode:
 - **Static / hard-set** — configured directly on the device.
 
 An entry can optionally link to any CI (an application, server, network device,
-and so on), record a service port, hostname, and description. The planner
-validates address syntax, family, subnet containment, range ordering, duplicate
-start addresses, and CI links. It is a planning record, not a live lease
-database: it does not scan, ping, or modify DHCP servers. The **IP Calculator**
-tab performs IPv4 and IPv6 calculations locally in the browser, including
-network/broadcast or last address, usable ranges, masks, scope, reverse-DNS
-zones, and optional subnet splits. For IPv4, enter a prefix (`10.0.0.0/24`), a
-dotted mask after the slash (`10.0.0.0/255.255.255.0`), or an address followed
-by a dotted mask (`10.0.0.0 255.255.255.0`). Masks must use contiguous one bits.
+and so on), record multiple service ports, a hostname, and a description. The
+planner validates address syntax, family, subnet containment, range ordering,
+duplicate start addresses, ports, and CI links. It is a planning record, not a
+live lease database: it does not scan, ping, or modify DHCP servers.
+
+- Multiple ports on one IP are stored as one IP assignment, so the **Assigned
+  IPs** count and CI links are not inflated by the number of ports.
+- **Clone** copies assignment mode, CI, ports, hostname, and description into a
+  new-address form; it does not create a duplicate address.
+- If a subnet has an optional **Network CI**, assigning an IP to a CI ensures a
+  `connects_to` relationship between the assigned CI and that network CI. The
+  relationship is created once per CI pair and is not removed automatically.
+- A CI can own any number of IP entries. The CI editor shows its assigned IPs
+  and ports with a shortcut back to the relevant subnet.
+- The **Export** button produces an IP plan CSV or JSON report. The regular
+  Export dialog also exposes both formats, and the full JSON snapshot includes
+  the IP plan.
+
+The **IP Calculator** tab performs IPv4 and IPv6 calculations locally in the
+browser, including network/broadcast or last address, usable ranges, masks,
+scope, reverse-DNS zones, and optional subnet splits. For IPv4, enter a prefix
+(`10.0.0.0/24`), a dotted mask after the slash
+(`10.0.0.0/255.255.255.0`), or an address followed by a dotted mask
+(`10.0.0.0 255.255.255.0`). Masks must use contiguous one bits.
 
 ## Relationship model
 
@@ -873,8 +895,9 @@ The Linux package provides a Go `cmdb-server` and the C `cmdb-rpc` bridge:
   user sessions; enrollment tokens are administrator-issued and single-use.
 
 Authentication state is JSON in `app_meta`; schema v5 added the agent inventory
-tables, schema v6 adds reported host facts, and schema v7 adds the IP planner
-tables, but user authentication state stays in that JSON document. Sessions are
+tables, schema v6 adds reported host facts, schema v7 adds the IP planner
+tables, and schema v8 adds multi-port IP records and the subnet-to-network-CI
+link, but user authentication state stays in that JSON document. Sessions are
 memory-only. The desktop client does not start the server automatically, and
 Windows server support is future work. See
 [`docs/authentication.md`](docs/authentication.md) for architecture, flags,
@@ -1991,10 +2014,11 @@ API, reopen it, and verify data and `.meta` handling.
 The agent tests cover dpkg and RPM parsing (including held packages), config
 permissions, URL/token validation, the HTTP enroll/report contract, and the C
 core token lifecycle, report diff, partial-report retention behavior, CI link,
-revocation, re-enrollment, and schema v4→v7 and v5→v7 migrations. The IP planner
+revocation, re-enrollment, and schema v4→v8 and v5→v8 migrations. The IP planner
 tests cover IPv4 and IPv6 validation, ranges, duplicate prevention, assignment
-modes, CI links and cleanup, subnet shrink protection, cascade delete, and the
-v6→v7 migration. The agent DEB/TGZ package
+modes, multiple ports, CI links and cleanup, automatic network relationships,
+subnet shrink protection, cascade delete, CSV/JSON export, and the v7→v8
+migration. The agent DEB/TGZ package
 was built and inspected: it contains `/usr/bin/cmdb-agent`, the hardened
 `cmdb-agent.service`, docs, and the DEB control scripts, and does not contain
 the desktop or server binaries. The full desktop+server DEB/TGZ and server-only

@@ -1,14 +1,15 @@
 # Data model
 
 The database is a single SQLCipher file. All tables live in the same encrypted
-file. Schema version 7 is created and migrated by `src/core/schema.c`.
+file. Schema version 8 is created and migrated by `src/core/schema.c`.
 
-Schema v7 adds the IP planner tables (`ip_subnets` and `ip_addresses`). Schema v6
-added host facts to the agent record and a `kernel_version` field to the seeded
-compute CI types. Schema v5 added the application-inventory agent tables. Schema
-v4 added the relationship impact fields, the Service CI type, and the managed
-category tables. Authentication state is still a JSON document in `app_meta`,
-not a typed table set.
+Schema v8 adds multi-port IP service records and an optional network CI link on
+subnets. Schema v7 added the IP planner tables (`ip_subnets` and
+`ip_addresses`). Schema v6 added host facts to the agent record and a
+`kernel_version` field to the seeded compute CI types. Schema v5 added the
+application-inventory agent tables. Schema v4 added the relationship impact
+fields, the Service CI type, and the managed category tables. Authentication
+state is still a JSON document in `app_meta`, not a typed table set.
 
 ## `app_meta`
 
@@ -16,7 +17,7 @@ Key/value application metadata stored inside the encrypted database.
 
 | Key | Meaning |
 |---|---|
-| `schema_version` | Integer schema version; currently `7`. |
+| `schema_version` | Integer schema version; currently `8`. |
 | `created_at` | Database creation timestamp (UTC). |
 | `app_version` | Application version that created/updated the schema. |
 | `ui.theme` | Optional `system`, `light`, or `dark` preference. |
@@ -167,7 +168,7 @@ UUID and may carry a relationship type; connecting nodes creates a real row in
 
 ## Authentication state
 
-Server-mode accounts do **not** add a schema version. Schema v7 keeps the same
+Server-mode accounts do **not** add a schema version. Schema v8 keeps the same
 `auth.state` JSON document in the existing `app_meta` table:
 
 | Key | Contents |
@@ -313,8 +314,10 @@ the bounds.
 
 ## IP planner
 
-Schema v7 adds subnets and planned addresses. The planner stores intent, not
-live network state: it does not scan, ping, or lease addresses.
+Schema v7 added subnets and planned addresses. Schema v8 added multi-port
+service records and an optional network CI link on each subnet. The planner
+stores intent, not live network state: it does not scan, ping, or lease
+addresses.
 
 ### `ip_subnets`
 
@@ -326,16 +329,21 @@ live network state: it does not scan, ping, or lease addresses.
 | `gateway` | TEXT | Optional gateway; it must belong to the subnet. |
 | `vlan` | TEXT | Optional VLAN or segment label. |
 | `description` | TEXT | Free text. |
+| `network_ci_id` | TEXT | Optional CI representing this network. Cleared by a trigger when the CI is deleted. |
 | `created_at`, `updated_at` | TEXT | ISO 8601 UTC. |
 
 Deleting a subnet cascades to its `ip_addresses` rows. A subnet's CIDR cannot be
 changed if the new network would exclude an existing planned address or range.
+When an IP is assigned to a CI, the subnet's `network_ci_id` causes a
+`connects_to` relationship to be created between the assigned CI and the network
+CI if it does not already exist.
 
 ### `ip_addresses`
 
 One row for a single address or an inclusive range. A range is represented by
 `address` plus a non-empty `range_end`; a single address leaves `range_end`
-empty.
+empty. Multiple service ports are stored in `ip_address_ports`, so one IP
+assignment remains one row and one assigned-IP count.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -345,10 +353,19 @@ empty.
 | `range_end` | TEXT | Inclusive end address, or empty for one address. |
 | `assignment` | TEXT | `dhcp` (dynamic pool), `reservation` (DHCP reservation), or `static` (hard-set). |
 | `ci_id` | TEXT | Optional linked CI; cleared by a trigger when the CI is deleted. |
-| `port` | INTEGER | Optional service port, `0` when unset, otherwise 1–65535. |
+| `port` | INTEGER | Legacy single-port column migrated into `ip_address_ports`; new writes use `0`. |
 | `hostname` | TEXT | Optional host or service name. |
 | `description` | TEXT | Free text. |
 | `created_at`, `updated_at` | TEXT | ISO 8601 UTC. |
+
+### `ip_address_ports`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | TEXT | UUID primary key. |
+| `ip_address_id` | TEXT | FK to `ip_addresses.id`, cascade delete. |
+| `port` | INTEGER | 1–65535, unique per IP address. |
+| `created_at` | TEXT | ISO 8601 UTC. |
 
 The core validates IPv4/IPv6 syntax, address family, subnet containment, range
 ordering, assignment values, ports, and CI links. Addresses and ranges are
@@ -394,7 +411,9 @@ agents  1 ─── n agent_app_events
 agent_reports 1 ─── n agent_app_events
 agents  n ─── 1 cis             (optional link)
 ip_subnets 1 ─── n ip_addresses
-ip_addresses n ─── 1 cis        (optional assignment)
+ip_subnets n ─── 1 cis         (optional network CI)
+ip_addresses 1 ─── n ip_address_ports
+ip_addresses n ─── 1 cis       (optional assignment)
 ```
 
 ## Multi-user architecture

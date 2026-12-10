@@ -1,5 +1,6 @@
 #include "cmdb/ci.h"
 #include "cmdb/export.h"
+#include "cmdb/ipam.h"
 #include "cmdb/types.h"
 
 #include "test.h"
@@ -47,6 +48,8 @@ void test_export(void) {
   char db_path[4096];
   char csv_path[4096];
   char ci_csv_path[4096];
+  char ipam_csv_path[4096];
+  char ipam_json_path[4096];
   cmdb_db_t *db;
   cmdb_hibp_export_options_t options;
   cmdb_hibp_export_stats_t stats;
@@ -143,6 +146,52 @@ void test_export(void) {
   TEST_ASSERT(!test_file_contains(csv_path, "win01"));
   TEST_ASSERT(!test_file_contains(csv_path, "Database Server"));
   TEST_ASSERT(!test_file_contains(csv_path, "keyless"));
+
+  {
+    cmdb_ip_subnet_input_t subnet_input;
+    cmdb_ip_address_input_t address_input;
+    int ports[] = {443, 80};
+    char subnet_id[37];
+    char address_id[37];
+    memset(&subnet_input, 0, sizeof(subnet_input));
+    subnet_input.name = "Export LAN";
+    subnet_input.cidr = "10.70.0.0/24";
+    subnet_input.gateway = "10.70.0.1";
+    subnet_input.vlan = "70";
+    TEST_ASSERT(cmdb_ipam_subnet_create(db, &subnet_input, subnet_id,
+                                         &err) == 0);
+    memset(&address_input, 0, sizeof(address_input));
+    address_input.subnet_id = subnet_id;
+    address_input.address = "10.70.0.10";
+    address_input.assignment = CMDB_IPAM_ASSIGNMENT_STATIC;
+    address_input.ci_id = web_id;
+    address_input.ports = ports;
+    address_input.port_count = 2;
+    address_input.hostname = "web01";
+    address_input.description = "HTTPS";
+    TEST_ASSERT(cmdb_ipam_address_create(db, &address_input, address_id,
+                                         &err) == 0);
+    test_path(ipam_csv_path, sizeof(ipam_csv_path), dir, "ip-plan.csv");
+    test_path(ipam_json_path, sizeof(ipam_json_path), dir, "ip-plan.json");
+    TEST_ASSERT(cmdb_export_save(db, CMDB_EXPORT_IPAM_CSV, ipam_csv_path,
+                                 &err) == 0);
+    TEST_ASSERT(test_file_contains(
+      ipam_csv_path,
+      "subnet_name,subnet_cidr,gateway,vlan,network_ci,address,range_end,"
+      "assignment,ci_name,ci_type,ports,hostname,description"));
+    TEST_ASSERT(test_file_contains(
+      ipam_csv_path,
+      "Export LAN,10.70.0.0/24,10.70.0.1,70,,10.70.0.10,,static,"
+      "web01,Linux Server,\"80, 443\",web01,HTTPS"));
+    TEST_ASSERT(cmdb_export_save(db, CMDB_EXPORT_IPAM_JSON, ipam_json_path,
+                                 &err) == 0);
+    TEST_ASSERT(test_file_contains(ipam_json_path, "\"ipam\""));
+    TEST_ASSERT(test_file_contains(ipam_json_path,
+                                   "\"address\":\"10.70.0.10\""));
+    TEST_ASSERT(test_file_contains(ipam_json_path, "\"ports\":[80,443]"));
+    (void)remove(ipam_csv_path);
+    (void)remove(ipam_json_path);
+  }
 
   {
     char formula_id[37];

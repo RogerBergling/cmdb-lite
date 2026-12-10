@@ -1,7 +1,7 @@
 # Exporting data
 
-The **Export** button on the Inventory screen writes a plaintext file outside the
-encrypted database.
+The **Export** button on the Inventory screen and the **Export** button on the
+IP Planner screen write a plaintext file outside the encrypted database.
 
 ## Formats
 
@@ -9,13 +9,16 @@ encrypted database.
 |---|---|
 | CI inventory — CSV | All CIs, standard fields, and a `custom.<key>` column for every attribute key in the database. |
 | Relationships — CSV | `source_ci,relationship_type,target_ci,description,impact`. |
-| Full snapshot — JSON | CIs with attributes, plus relationships and timestamps. |
+| Full snapshot — JSON | CIs with attributes, relationships, timestamps, and the full IP plan. |
+| IP plan — CSV | One row per subnet/address or range with gateway, VLAN, network CI, assignment mode, CI, ports, hostname, and description. |
+| IP plan — JSON | Nested subnets with addresses, port arrays, and CI links. |
 | HIBP Linux hosts — CSV | Linux CIs in the column layout used by HIBP host import. See [`hibp.md`](hibp.md). |
 
-CSV exports are import-compatible. The CI export includes `ci_id` and
-`ci_type`; re-importing with the `update` duplicate policy can update existing
-records. The relationship export uses CI names, matching the relationship import
-format.
+CI and relationship CSV exports are import-compatible. The CI export includes
+`ci_id` and `ci_type`; re-importing with the `update` duplicate policy can update
+existing records. The relationship export uses CI names, matching the
+relationship import format. IP plan CSV/JSON files are reports, not import
+formats.
 
 ## Security
 
