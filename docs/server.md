@@ -282,9 +282,11 @@ uses a full `CVE-all.json.xz` baseline on first sync, mapping changes, recovery
 from errors, or after six days, and `CVE-modified.json.xz` in between when the
 mapping fingerprint is unchanged; see
 [`vulnerabilities.md`](vulnerabilities.md#nvd-product-matching-and-sync-strategy).
-After feed matching, the server runs bounded per-CVE enrichment for active
-matches from CVE List V5/CISA-ADP, OSV.dev, GitHub Advisory Database, and ENISA
-EUVD, caching outcomes in `cve_enrichment` for seven days. Only CVE IDs and
+The NVD pass also matches Windows agent OS builds and curated uninstall
+registry applications against the same CPE feed. After feed matching, the
+server runs bounded per-CVE enrichment for active matches from CVE List V5/CISA-ADP,
+OSV.dev, GitHub Advisory Database, and ENISA EUVD, caching outcomes in
+`cve_enrichment` for seven days. Only CVE IDs and
 public lookups leave the server; no inventory or CMDB data is sent. GitHub's
 unauthenticated API rate limit can defer pending lookups to a later sync.
 
@@ -472,14 +474,14 @@ procedure or a filesystem snapshot that is consistent with SQLite WAL.
 5. Log in, verify inventory and relationships, and run **Audit verify**.
 6. Keep the previous package and backup until validation is complete.
 
-The schema is currently version 11. Schema migrations are performed by the C core
+The schema is currently version 12. Schema migrations are performed by the C core
 on open and create a pre-migration backup next to the database before migrating;
 the server logs the `db.open` result. Schema v9 added the vulnerability tables
 and agent source-package metadata, schema v10 added CI product match tables,
-and schema v11 adds advisory enrichment fields, the `cve_enrichment` cache, and
-seeded CPE fields. When upgrading from schema v8 or earlier, upgrade agents as
-well as the server so Debian and Kali hosts report dpkg source-package
-metadata. Restarting the
+schema v11 added advisory enrichment fields, the `cve_enrichment` cache, and
+seeded CPE fields, and schema v12 adds product-match `fixed_version` values.
+When upgrading from schema v8 or earlier, upgrade agents as well as the server
+so Debian and Kali hosts report dpkg source-package metadata. Restarting the
 server invalidates all sessions. Rollback means restoring the database pair and
 the previous package; never open a migrated database with an older binary.
 

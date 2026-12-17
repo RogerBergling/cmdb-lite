@@ -1197,6 +1197,7 @@ static int cve_product_match_upsert(cmdb_db_t *db, cJSON *root,
   const char *product_name = cve_json_str(root, "product_name");
   const char *product_version = cve_json_str(root, "product_version");
   const char *cpe_criteria = cve_json_str(root, "cpe_criteria");
+  const char *fixed_version = cve_json_str(root, "fixed_version");
   const char *confidence = cve_json_str(root, "confidence");
   const char *evidence = cve_json_str(root, "evidence");
   sqlite3_stmt *stmt = NULL;
@@ -1215,6 +1216,7 @@ static int cve_product_match_upsert(cmdb_db_t *db, cJSON *root,
       !cve_valid_text(product_name, 255) ||
       !cve_valid_text(product_version, 255) ||
       !cve_valid_text(cpe_criteria, 511) ||
+      !cve_valid_text(fixed_version, 255) ||
       !cve_valid_text(confidence, 15) ||
       !cve_valid_text(evidence, 1023)) {
     cmdb_error_set(err, CMDB_ERR_VALIDATION,
@@ -1270,8 +1272,8 @@ static int cve_product_match_upsert(cmdb_db_t *db, cJSON *root,
           cmdb_db_sqlite(db),
           "UPDATE cve_product_matches SET product_vendor = ?, "
           "product_name = ?, product_version = ?, cpe_criteria = ?, "
-          "confidence = ?, evidence = ?, active = 1, last_seen_at = ?, "
-          "updated_at = ? WHERE id = ?;",
+          "fixed_version = ?, confidence = ?, evidence = ?, active = 1, "
+          "last_seen_at = ?, updated_at = ? WHERE id = ?;",
           -1, &stmt, NULL) != SQLITE_OK) {
       cmdb_error_set(err, CMDB_ERR_DATABASE,
                      "Cannot prepare CVE product match update");
@@ -1281,11 +1283,12 @@ static int cve_product_match_upsert(cmdb_db_t *db, cJSON *root,
     sqlite3_bind_text(stmt, 2, product_name, -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 3, product_version, -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 4, cpe_criteria, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 5, confidence, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 6, evidence, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 7, now, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 5, fixed_version, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 6, confidence, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 7, evidence, -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 8, now, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 9, match_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 9, now, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 10, match_id, -1, SQLITE_TRANSIENT);
     rc = sqlite3_step(stmt);
     sqlite3_finalize(stmt);
     if (rc != SQLITE_DONE) {
@@ -1346,10 +1349,10 @@ static int cve_product_match_upsert(cmdb_db_t *db, cJSON *root,
           cmdb_db_sqlite(db),
           "INSERT INTO cve_product_matches"
           "(id, cve_id, source_id, ci_id, product_key, product_vendor, "
-          " product_name, product_version, cpe_criteria, confidence, "
-          " evidence, status, active, note, first_seen_at, last_seen_at, "
-          " updated_at) "
-          "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, '', ?, ?, ?);",
+          " product_name, product_version, cpe_criteria, fixed_version, "
+          " confidence, evidence, status, active, note, first_seen_at, "
+          " last_seen_at, updated_at) "
+          "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, '', ?, ?, ?);",
           -1, &stmt, NULL) != SQLITE_OK) {
       cmdb_error_set(err, CMDB_ERR_DATABASE,
                      "Cannot prepare CVE product match insert");
@@ -1364,11 +1367,12 @@ static int cve_product_match_upsert(cmdb_db_t *db, cJSON *root,
     sqlite3_bind_text(stmt, 7, product_name, -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 8, product_version, -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 9, cpe_criteria, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 10, confidence, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 11, evidence, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 12, now, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 10, fixed_version, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 11, confidence, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 12, evidence, -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 13, now, -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 14, now, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 15, now, -1, SQLITE_TRANSIENT);
     rc = sqlite3_step(stmt);
     sqlite3_finalize(stmt);
     if (rc != SQLITE_DONE) {
@@ -1842,8 +1846,9 @@ int cmdb_cve_matches_list(cmdb_db_t *db, int include_inactive,
     "       '' AS agent_id, '' AS agent_display_name, '' AS hostname, "
     "       pm.ci_id, COALESCE(c.name, '') AS ci_name, "
     "       COALESCE(t.name, '') AS ci_type_name, pm.product_key, "
-    "       pm.product_name, pm.product_version, 'cpe', '', '', "
-    "       pm.confidence, pm.evidence, pm.status, pm.active, pm.note, "
+    "       pm.product_name, pm.product_version, 'cpe', '', "
+    "       pm.fixed_version, pm.confidence, pm.evidence, pm.status, "
+    "       pm.active, pm.note, "
     "       pm.first_seen_at, pm.last_seen_at, pm.updated_at, "
     "       pm.product_vendor AS vendor, pm.cpe_criteria AS cpe, "
     "       a.cwe_json, a.aliases_json, a.ssvc_json, a.euvd_id, "
@@ -2445,6 +2450,13 @@ static int cve_platform_for_agent(const char *os_name, const char *os_version,
                    "redhat:%s", major);
     (void)cmdb_str_copy(platform->package_source,
                         sizeof(platform->package_source), "rpm");
+    return 1;
+  }
+  if (strstr(lower, "windows") != NULL) {
+    (void)cmdb_str_copy(platform->source_id, sizeof(platform->source_id),
+                        "nvd-cpe");
+    (void)cmdb_str_copy(platform->package_source,
+                        sizeof(platform->package_source), "windows");
     return 1;
   }
   return 0;

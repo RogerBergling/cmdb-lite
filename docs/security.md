@@ -113,9 +113,11 @@ sidecar without its database is useless.
   approximation; Fedora matching relies on updateinfo references; OSV archive
   coverage/lag depends on OSV.dev; NVD CPE matching ignores CPE `part`/other
   attributes and Boolean configuration logic; CPE aliases are curated and may
-  not cover every vendor/model spelling; enrichment from CVE List V5, CISA-ADP,
-  GitHub Advisory Database, and ENISA EUVD depends on those public services and
-  may be rate-limited or incomplete. The assessment is a version-matching aid,
+  not cover every vendor/model spelling; Windows OS matching depends on NVD
+  build ranges and the curated Windows application catalog, does not enumerate
+  installed hotfix/KB records, and ignores uninstall entries outside the catalog;
+  enrichment from CVE List V5, CISA-ADP, GitHub Advisory Database, and ENISA
+  EUVD depends on those public services and may be rate-limited or incomplete. The assessment is a version-matching aid,
   not a penetration test or guarantee that a host is unaffected. Feed
   signatures are not verified, and NVD CPE data comes from the community
   fkie-cad release mirror of NVD JSON.

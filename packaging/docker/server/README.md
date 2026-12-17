@@ -97,6 +97,10 @@ starts. Set the interval in `.env`:
 CMDB_CVE_SYNC_INTERVAL=6h
 ```
 
+The vulnerability worker also matches Windows agent OS builds and curated
+uninstall-registry applications through the NVD CPE feed, and stores derived
+fixed versions for NVD product/Windows matches.
+
 The worker makes outbound HTTPS `GET` requests only to the public feed hosts
 listed in [`docs/vulnerabilities.md`](../../../docs/vulnerabilities.md) and
 uploads no inventory or CMDB data. Allow egress to those hosts (including

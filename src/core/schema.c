@@ -425,6 +425,7 @@ static const char cve_product_schema_sql[] =
   "  product_name TEXT NOT NULL DEFAULT '',\n"
   "  product_version TEXT NOT NULL DEFAULT '',\n"
   "  cpe_criteria TEXT NOT NULL DEFAULT '',\n"
+  "  fixed_version TEXT NOT NULL DEFAULT '',\n"
   "  confidence TEXT NOT NULL DEFAULT 'medium',\n"
   "  evidence TEXT NOT NULL DEFAULT '',\n"
   "  status TEXT NOT NULL DEFAULT 'open'\n"
@@ -807,6 +808,23 @@ static int schema_migrate_v11(cmdb_db_t *db, cmdb_error_t *err) {
     return -1;
   }
   return schema_migrate_v11_seed_cpe_fields(db, err);
+}
+
+static int schema_migrate_v12(cmdb_db_t *db, cmdb_error_t *err) {
+  int exists = 0;
+
+  if (schema_table_column_exists(db, "cve_product_matches", "fixed_version",
+                                 &exists, err) != 0) {
+    return -1;
+  }
+  if (exists) {
+    return 0;
+  }
+  return cmdb_db_exec(
+    db,
+    "ALTER TABLE cve_product_matches ADD COLUMN "
+    "fixed_version TEXT NOT NULL DEFAULT '';",
+    err);
 }
 
 int cmdb_schema_meta_set(cmdb_db_t *db, const char *key, const char *value,
@@ -1598,6 +1616,12 @@ int cmdb_schema_migrate(cmdb_db_t *db, cmdb_error_t *err) {
   }
   if (version < 11) {
     if (schema_migrate_v11(db, err) != 0) {
+      (void)cmdb_db_rollback(db, NULL);
+      return -1;
+    }
+  }
+  if (version < 12) {
+    if (schema_migrate_v12(db, err) != 0) {
       (void)cmdb_db_rollback(db, NULL);
       return -1;
     }

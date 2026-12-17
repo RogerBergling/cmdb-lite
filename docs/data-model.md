@@ -1,9 +1,10 @@
 # Data model
 
 The database is a single SQLCipher file. All tables live in the same encrypted
-file. Schema version 11 is created and migrated by `src/core/schema.c`.
+file. Schema version 12 is created and migrated by `src/core/schema.c`.
 
-Schema v11 adds advisory enrichment columns (`cwe_json`, `ssvc_json`,
+Schema v12 adds `fixed_version` to `cve_product_matches` for NVD-derived fixed
+versions. Schema v11 added advisory enrichment columns (`cwe_json`, `ssvc_json`,
 `aliases_json`, `euvd_id`, `enrichment_json`), the `cve_enrichment` lookup cache
 table, and seeded `cpe`, `cpe_vendor`, `cpe_product`, and `cpe_version` fields on
 Router, Switch, and Firewall CI types. Schema v10 added CI product matching
@@ -26,7 +27,7 @@ Key/value application metadata stored inside the encrypted database.
 
 | Key | Meaning |
 |---|---|
-| `schema_version` | Integer schema version; currently `11`. |
+| `schema_version` | Integer schema version; currently `12`. |
 | `created_at` | Database creation timestamp (UTC). |
 | `app_version` | Application version that created/updated the schema. |
 | `ui.theme` | Optional `system`, `light`, or `dark` preference. |
@@ -177,10 +178,11 @@ UUID and may carry a relationship type; connecting nodes creates a real row in
 
 ## Authentication state
 
-Server-mode accounts do **not** add a schema version. Schema v11 keeps the same
+Server-mode accounts do **not** add a schema version. Schema v12 keeps the same
 `auth.state` JSON document in the existing `app_meta` table (schema v9 added
 vulnerability tables and source-package columns, schema v10 added product match
-tables, and schema v11 adds advisory enrichment and lookup caching):
+tables, schema v11 added advisory enrichment and lookup caching, and schema v12
+adds product fixed versions):
 
 | Key | Contents |
 |---|---|
@@ -392,10 +394,12 @@ masks must have contiguous one bits.
 
 ## Vulnerability assessment
 
-Schema v11 stores normalized vulnerability feeds, advisories, package and
-product matches, match history, and advisory enrichment in the same encrypted
-database. See [`vulnerabilities.md`](vulnerabilities.md) for sources, matching,
-coverage, enrichment, and status workflow.
+Schema v12 stores normalized vulnerability feeds, advisories, package and
+product matches, match history, advisory enrichment, and NVD product fixed
+versions in the same encrypted database. Windows OS/application matches are
+stored in `cve_matches` with `package_source='windows'` and source `nvd-cpe`.
+See [`vulnerabilities.md`](vulnerabilities.md) for sources, matching, coverage,
+enrichment, and status workflow.
 
 ### `cve_sources`
 
@@ -408,7 +412,7 @@ Latest status for each normalized feed source.
 | `status` | TEXT | `ok`, `error`, or an initial value until synced. |
 | `last_error` | TEXT | Bounded failure detail from the latest sync. |
 | `last_sync_at`, `last_modified` | TEXT | Sync timestamp and upstream `Last-Modified` when supplied. |
-| `checksum` | TEXT | SHA-256 of downloaded archive data where computed. For `nvd-cpe`, this stores the SHA-256 fingerprint of the complete CI product mapping set used to decide full versus incremental sync. For enrichment sources, `advisory_count` is the number of advisory enrichments applied in the latest pass. |
+| `checksum` | TEXT | SHA-256 of downloaded archive data where computed. For `nvd-cpe`, this stores the matcher-versioned SHA-256 fingerprint of the complete CI product mapping and Windows OS/application mapping sets used to decide full versus incremental sync. For enrichment sources, `advisory_count` is the number of advisory enrichments applied in the latest pass. |
 | `advisory_count`, `match_count`, `duration_ms` | INTEGER | Latest sync counts and runtime. |
 | `updated_at` | TEXT | ISO 8601 UTC. |
 
@@ -448,9 +452,9 @@ inactive matches preserve history.
 | `agent_id` | TEXT | FK to `agents.id`, cascade delete. |
 | `app_key` | TEXT | Application key from the agent report. |
 | `package_name`, `package_version` | TEXT | Installed package matched. |
-| `package_source` | TEXT | `deb` or `rpm`. |
+| `package_source` | TEXT | `deb`, `rpm`, `windows` (Windows OS/application NVD CPE matches), or `cpe` for product-match rows from `cve_product_matches`. |
 | `source_package` | TEXT | Debian/Kali source package where applicable. |
-| `fixed_version` | TEXT | Minimum fixed version, empty when none is listed. |
+| `fixed_version` | TEXT | Derived fixed version; for NVD CPE matches this uses `versionEndExcluding` (or `> versionEndIncluding`), empty when NVD/other sources do not list one. |
 | `confidence` | TEXT | `high` or `medium`. |
 | `evidence` | TEXT | Human-readable version comparison or range evidence. |
 | `status` | TEXT | `open`, `acknowledged`, `false_positive`, `ignored`, or `resolved`. |
@@ -489,6 +493,7 @@ linked to an agent.
 | `product_key` | TEXT | Normalized `vendor:product:version` mapping key. |
 | `product_vendor`, `product_name`, `product_version` | TEXT | Normalized mapped product fields. |
 | `cpe_criteria` | TEXT | Bounded NVD CPE criteria string that matched. |
+| `fixed_version` | TEXT | NVD-derived fixed version (schema v12): `versionEndExcluding`, `> versionEndIncluding`, or empty when the criteria provide no boundary. |
 | `confidence` | TEXT | `high` for exact/range criteria, `medium` for unbounded wildcard matches. |
 | `evidence` | TEXT | CPE criteria, range detail, and mapped version evidence. |
 | `status` | TEXT | `open`, `acknowledged`, `false_positive`, `ignored`, or `resolved`. |

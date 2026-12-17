@@ -89,7 +89,8 @@ product attributes:
 | Kali Linux Rolling | DEB source packages | Uses the Debian Security Tracker `forky` suite approximation with the dpkg `Source` package and source version. |
 | Fedora Linux with a numeric major release | RPM binary packages | Uses stable Fedora security `updateinfo` package NVRs. |
 | Any CI with complete product mapping attributes | NVD CPE product matching | Uses `nvd-cpe` plus the CPE aliases below; no agent is required. |
-| Windows and all other platforms without a product mapping | Not supported | Appear as **Unassessed** until a supported feed/mapping or matching rule is available. |
+| Windows 10/11 and Windows Server 2016–2025 agents | Windows OS build + curated uninstall-registry application catalog | Uses the same `nvd-cpe` feed for OS build thresholds and mapped installed applications. |
+| Other platforms without a product mapping | Not supported | Appear as **Unassessed** until a supported feed/mapping or matching rule is available. |
 
 A CI with no active linked agent, no reported package inventory, an
 unsupported platform, no synchronized feed for its platform, or a failed latest
@@ -158,6 +159,57 @@ vendor/product. Similarly, `vendor=Deciso`, `model=OPNsense`, and
 Switch, and Firewall CI types include optional `cpe`, `cpe_vendor`,
 `cpe_product`, and `cpe_version` fields for explicit CPE entry.
 
+### Windows host matching
+
+Windows agents are matched in the same NVD CPE pass as CI product mappings; no
+additional OS-specific feed or agent schema change is required. Existing
+Windows agent reports already include the OS family/name/version, kernel/build
+version, architecture, and uninstall-registry applications.
+
+- **Operating system:** the server maps the reported build and UBR to an NVD
+  Windows CPE product and version `10.0.<build>.<UBR>`. Recognized products are
+  Windows Server 2025, Server 2022, Server 2022 23H2, Server 2019, and Server
+  2016; Windows 11 25H2, 24H2, 23H2, 22H2, and 21H2; and Windows 10 22H2, 21H2,
+  21H1, 20H2, 2004, 1909, 1903, 1809, 1803, 1709, 1703, 1607, 1511, and 1507.
+  NVD build ranges such as `versionEndExcluding: 10.0.20348.3148` determine
+  vulnerability and produce that build as the fixed version.
+- **Installed applications:** uninstall-registry entries with source `windows`
+  are mapped only when they match the curated catalog below. This avoids
+  guessing from arbitrary display names. Each app is compared against NVD CPE
+  version ranges; Windows-only CPE `target_sw` filters (for example `windows`
+  versus `android`) and matching `target_hw` architecture filters are applied
+  to avoid cross-platform false positives.
+- **Windows matches:** OS and application matches are stored in `cve_matches`
+  with `package_source='windows'` and `source_id='nvd-cpe'`. OS matches use
+  `app_key='winos:<product>'`; application matches retain the agent's
+  `win:<arch>:<subkey>` key. The canonical CPE `vendor/product` is stored in
+  `source_package` and the full NVD criteria/range evidence is stored in
+  `evidence`. Matches from Windows agents that are linked to CIs appear in the
+  normal By CI view; unlinked Windows agents appear under **Unlinked agent
+  matches**.
+- **Curated application catalog:** Google Chrome (`google/chrome`), Mozilla
+  Firefox (`mozilla/firefox`), Thunderbird (`mozilla/thunderbird`), Microsoft
+  Edge (`microsoft/edge_chromium`), 7-Zip (`7-zip/7-zip` and legacy
+  `igor_pavlov/7-zip`), WinRAR (`rarlab/winrar`), Notepad++
+  (`notepad++/notepad++`), PuTTY (`putty/putty`), VLC media player
+  (`videolan/vlc_media_player`), Wireshark (`wireshark/wireshark`), WinSCP
+  (`winscp/winscp`), Python (`python/python`), Node.js (`nodejs/node.js`), Git
+  (`git-scm/git` and legacy `git/git`), LibreOffice
+  (`libreoffice/libreoffice`), Adobe Acrobat Reader DC/Reader
+  (`adobe/acrobat_reader_dc`, `adobe/acrobat_reader`), TeamViewer
+  (`teamviewer/teamviewer`), AnyDesk (`anydesk/anydesk`), Microsoft SQL Server
+  2016/2017/2019/2022 (`microsoft/sql_server_<year>`), Microsoft Visual Studio
+  Code (`microsoft/visual_studio_code`), Apache HTTP Server
+  (`apache/http_server`), PostgreSQL (`postgresql/postgresql`), MySQL Server
+  (`oracle/mysql_server`), and Zoom (`zoom/zoom`).
+- **Scope limits:** only machine-wide uninstall-registry entries are collected;
+  Store/Appx apps, per-user installations, and system components are out of
+  scope. Windows hotfix/KB installation is not enumerated; OS assessment uses
+  the reported build/UBR against NVD build ranges instead. Applications outside
+  the curated catalog remain visible in **Applications** but do not create
+  synthetic NVD matches, and product-like NVD matches remain an aid rather than
+  a guarantee.
+
 ### NVD product matching and sync strategy
 
 - Only NVD `cpeMatch` entries with `vulnerable: true` are considered. The
@@ -169,14 +221,19 @@ Switch, and Firewall CI types include optional `cpe`, `cpe_vendor`,
   Version ranges use `high` confidence with the range recorded in evidence. A
   wildcard criteria version with no range matches any mapped version at
   `medium` confidence. A criteria version of `-` (not applicable) does not
-  match. Product matches leave `fixed_version` empty because NVD CPE data does
-  not name a fixed release.
+  match. When criteria provide `versionEndExcluding`, that boundary is stored
+  as `fixed_version` (the first non-vulnerable version). If only
+  `versionEndIncluding` is provided, `> <version>` is stored; exact-version-only
+  entries have no derived NVD fixed version and the UI labels them `Not
+  specified by NVD`. The same fixed-version derivation applies to product
+  matches and Windows OS/application matches.
 - Matching is intentionally a conservative approximation of NVD
   configurations: it uses vendor, product, and version only, ignores the CPE
   `part` and other attributes, and treats all vulnerable `cpeMatch` nodes as a
   union rather than evaluating Boolean `AND`/`OR`/`negate` configuration logic.
   Review the stored CPE criteria and evidence before acting on a product match.
-- The server records a fingerprint of all complete CI mappings in
+- The server records a matcher-versioned fingerprint of all complete CI
+  product mappings and Windows OS/application candidate mappings in
   `cve_sources.checksum` for `nvd-cpe` (instead of a downloaded archive hash).
   It downloads the full `CVE-all.json.xz` baseline when there is no previous
   `ok` state, the mapping fingerprint changed, the prior `nvd-cpe` status was
@@ -186,15 +243,17 @@ Switch, and Firewall CI types include optional `cpe`, `cpe_vendor`,
   modified feed (the import carries a CVE scope list). Matches for CVEs not in
   that feed remain active. A full sync resolves every active `nvd-cpe` match
   that is not produced by the new full result.
-- When no CI has a complete product mapping, the NVD download is skipped. If a
-  prior `nvd-cpe` source exists, an empty successful result clears its active
-  product matches (recording normal resolved history).
+- When there are no complete CI product mappings and no Windows agent mappings,
+  the NVD download is skipped. If a prior `nvd-cpe` source exists, an empty
+  successful result clears its active product and Windows agent matches
+  (recording normal resolved history).
 - A failed NVD fetch or parse records an error on `nvd-cpe` and keeps the
   previous matches. The next sync performs a full download.
 - Product matches are stored in separate `cve_product_matches` and
-  `cve_product_match_events` tables (schema v10), not as synthetic agents.
-  They are merged into the same By CI/By CVE views, status workflow, audit
-  history, and reports as agent package matches.
+  `cve_product_match_events` tables (schema v10; schema v12 adds
+  `fixed_version`), not as synthetic agents. Windows OS/application matches use
+  the normal `cve_matches` table. Both are merged into the same By CI/By CVE
+  views, status workflow, audit history, and reports as other agent matches.
 
 The full NVD baseline is about 121 MB compressed and roughly 3.5 GB
 decompressed. The server fetches the compressed download into memory and
@@ -271,13 +330,16 @@ inventory size while still converging to full coverage.
   ecosystem, and evaluates RPM ranges. When a SUSE/openSUSE affected entry has
   `ecosystem_specific.binaries`, binary package versions and fixed versions
   take precedence over the source package range.
-- **NVD product mapping:** see the rules above; it compares mapped product
-  vendor/product/version against vulnerable CPE criteria and ranges, including
-  the curated CPE aliases for Ubiquiti UniFi UDM/Dream Machine devices and
-  OPNsense.
-- **No fixed version:** a matching vulnerability without a fixed version
-  produces a match with an empty fixed version and medium confidence instead of
-  a fabricated fixed package version.
+- **NVD product mapping:** see the rules above; it compares mapped CI product
+  or Windows agent OS/application vendor/product/version against vulnerable CPE
+  criteria and ranges, including the curated CPE aliases for Ubiquiti UniFi
+  UDM/Dream Machine devices and OPNsense. Windows matching also honors
+  Windows/non-Windows `target_sw` and architecture `target_hw` criteria.
+- **Fixed versions:** a matching vulnerability without a fixed version is
+  stored with an empty `fixed_version` and is never given a fabricated version.
+  The UI shows `Not specified by NVD` for NVD/CPE matches without a derivable
+  boundary and `No fixed release listed` for other sources; the raw field stays
+  empty in CSV/JSON when no fixed release exists.
 - **Confidence:** version-backed matches use `high`; ranges or open entries
   without a fixed version use `medium`.
 - **Severity and scores:** CVSS v3 vectors are scored when a numeric score is
@@ -308,7 +370,11 @@ Open the **Vulnerabilities** tab:
   agent metadata or product mapping, and matching CVEs. Product-only CIs show
   the normalized `vendor/product version` mapping. Unassessed CIs show the
   reason. Each CI match table includes a **CI / server** column with the CI
-  name, CI type, agent/host metadata, and hostname when available.
+  name, CI type, agent/host metadata, and hostname when available. CI cards are
+  collapsible and default collapsed so the server list stays compact; click a
+  CI header or use **Expand all**/**Collapse all** to show or hide its findings.
+  The Fixed column shows the derived fix or `Not specified by NVD` /
+  `No fixed release listed` when the source has no fixed release.
 - **By CVE** groups active matches by CVE with severity, CVSS, KEV, EPSS,
   affected hosts/CI, and status counts.
 - Filters cover free-text search (CI, host, vendor, CVE, product/package, CPE,
@@ -316,7 +382,9 @@ Open the **Vulnerabilities** tab:
 - Open a CVE from either view to see the advisory description, CVSS vector,
   CWE badges, SSVC decision points, aliases (for example GHSA), EUVD ID,
   enrichment provenance, references, package or product matches, vendor/CPE
-  evidence, and status controls.
+  evidence, and status controls. Each affected-host/finding card in the dialog
+  is collapsible (with **Expand all**/**Collapse all**) so large host lists stay
+  scannable.
 - **Sources** shows each feed's status, last sync time, advisory and match
   counts, duration, and last error.
 - Administrators can click **Sync now** in server mode. The button is hidden
@@ -357,10 +425,11 @@ container entrypoints expose this as `CMDB_CVE_SYNC_INTERVAL` in their
 environment files. The server fetches feeds sequentially with HTTPS and bounded
 request sizes, writes a temporary mode-0600 NDJSON file, imports it into the
 encrypted database in one savepoint, and deletes the temporary file. The NVD
-product sync runs at the end of each sync pass, after supported distribution
-feeds, and also runs when there are no supported agent targets but complete
-product mappings exist. The enrichment pass then runs for active matched CVEs
-from CVE List V5/CISA-ADP, OSV.dev/GitHub Advisory, and EUVD.
+product/Windows sync runs at the end of each sync pass, after supported
+distribution feeds, and also runs when there are no supported distribution
+agent targets but Windows agents or complete CI product mappings exist. The
+enrichment pass then runs for active matched CVEs from CVE List V5/CISA-ADP,
+OSV.dev/GitHub Advisory, and EUVD.
 
 Feed sync and enrichment failures are logged and shown in the Sources table.
 The next scheduled run or an administrator **Sync now** retries the feed and
@@ -422,7 +491,9 @@ The Vulnerabilities tab exports the current assessment as PDF, CSV, or JSON:
   characters are neutralized.
 - **JSON:** summary counts, feed source status, all CIs with assessment,
   reason, product mapping, and agent metadata, and all active matches with
-  advisory/package/vendor/CPE/CWE/alias/SSVC/EUVD/enrichment fields.
+  advisory/package/vendor/CPE/CWE/alias/SSVC/EUVD/fixed-version/enrichment
+  fields. Product and Windows matches now carry `fixed_version` when NVD
+  provides a `versionEndExcluding`/`versionEndIncluding` boundary.
 
 In desktop-local mode the report is saved through the normal file dialog. In
 server mode authenticated users download it from
@@ -432,14 +503,17 @@ format used.
 
 ## Relevant database tables
 
-Schema v11 is current. Schema v9 added the vulnerability tables and agent
-source-package columns; v10 added CI product match tables; v11 adds advisory
+Schema v12 is current. Schema v9 added the vulnerability tables and agent
+source-package columns; v10 added CI product match tables; v11 added advisory
 enrichment columns (`cwe_json`, `ssvc_json`, `aliases_json`, `euvd_id`,
 `enrichment_json`), the `cve_enrichment` cache table, and seeded CPE fields on
-Router, Switch, and Firewall CI types:
+Router, Switch, and Firewall CI types; v12 adds
+`cve_product_matches.fixed_version` for NVD-derived fixed versions. Windows
+OS/application matching uses `cve_matches` with `package_source='windows'` and
+`source_id='nvd-cpe'`.
 
 - `cve_sources`, `cve_advisories`, `cve_matches`, `cve_match_events`
-- `cve_product_matches`, `cve_product_match_events`
+- `cve_product_matches` (including `fixed_version`), `cve_product_match_events`
 - `cve_enrichment` (per-CVE/source cache with `ok` or `not_found` status)
 - `agent_apps.source_package` / `agent_apps.source_version`
 
@@ -451,11 +525,12 @@ See [`data-model.md`](data-model.md) for the full schema.
 pending/staleness, status/audit/history transitions, coverage assessment,
 product mapping attributes and CPE aliases (including UniFi UDM/Dream Machine
 and OPNsense), product match import and incremental/full stale resolution,
-CSV/JSON/PDF exports, PDF pagination, schema v11 migration, and error handling.
-`tests/test_api.c` covers the CVE API, enrichment pending method, and export
-methods. Server Go tests cover Debian/RPM/CPE version ordering, CVSS scoring,
-OVAL/OSV/Fedora/Kali/NVD/CVE List/EUVD/GitHub parser and matching fixtures,
-new OSV ecosystem targets (AlmaLinux, Rocky Linux, SUSE, openSUSE), target
+CSV/JSON/PDF exports, PDF pagination, schema v11/v12 migration, and error
+handling. `tests/test_api.c` covers the CVE API, enrichment pending method, and
+export methods. Server Go tests cover Debian/RPM/CPE version ordering, CVSS
+scoring, OVAL/OSV/Fedora/Kali/NVD/CVE List/EUVD/GitHub parser and matching
+fixtures, new OSV ecosystem targets (AlmaLinux, Rocky Linux, SUSE, openSUSE),
+Windows OS/application NVD CPE mapping and fixed-version tests, target
 detection, product mapping normalization/aliases/fingerprinting, and report
 route validation.
 
@@ -471,6 +546,8 @@ CMDB_TEST_FEDORA_UPDATEINFO=/path/to/updateinfo.xml.zst \
   CMDB_TEST_KALI_TRACKER=/path/to/debian-tracker.json \
   CMDB_TEST_NVD_FEED=/path/to/CVE-modified.json.xz \
   go test -run TestOptionalLiveNewFeeds -v ./server
+CMDB_TEST_NVD_FEED=/path/to/CVE-all.json.xz \
+  go test -run TestLiveWindowsNVD -v ./server
 ```
 
 The live tests fetch or consume public feed files; they are not part of the

@@ -52,6 +52,7 @@ type cveProductMatch struct {
 	ProductName    string
 	ProductVersion string
 	CPECriteria    string
+	FixedVersion   string
 	Confidence     string
 	Evidence       string
 }
@@ -65,6 +66,7 @@ type cveFeedProductMatch struct {
 	ProductName    string `json:"product_name"`
 	ProductVersion string `json:"product_version"`
 	CPECriteria    string `json:"cpe_criteria"`
+	FixedVersion   string `json:"fixed_version"`
 	Confidence     string `json:"confidence"`
 	Evidence       string `json:"evidence"`
 	SourceID       string `json:"source_id"`
@@ -529,6 +531,37 @@ func nvdVersionRangeMatches(subjectVersion string, match *nvdCPEMatch,
 	return true, "high", detail
 }
 
+func nvdFixedVersion(match *nvdCPEMatch) string {
+	if value := strings.TrimSpace(cpeField(match.VersionEndExcluding)); value != "" {
+		return cveLimit(value, 255)
+	}
+	if value := strings.TrimSpace(cpeField(match.VersionEndIncluding)); value != "" {
+		return cveLimit("> "+value, 255)
+	}
+	return ""
+}
+
+func nvdWindowsCriteriaCompatible(fields []string, mapping *cveWindowsMapping) bool {
+	targetSW := ""
+	if len(fields) > 10 {
+		targetSW = strings.ToLower(strings.TrimSpace(cpeField(fields[10])))
+	}
+	if targetSW != "" && targetSW != "*" && targetSW != "-" &&
+		targetSW != "windows" && !strings.HasPrefix(targetSW, "windows_") {
+		return false
+	}
+	targetHW := ""
+	if len(fields) > 11 {
+		targetHW = strings.ToLower(strings.TrimSpace(cpeField(fields[11])))
+	}
+	if targetHW != "" && targetHW != "*" && targetHW != "-" {
+		if mapping.TargetHW == "" || targetHW != mapping.TargetHW {
+			return false
+		}
+	}
+	return true
+}
+
 func walkNVDNodes(nodes []nvdNode, callback func(nvdCPEMatch)) {
 	for i := range nodes {
 		node := &nodes[i]
@@ -545,11 +578,27 @@ func parseNVDFeed(data []byte, mappings []cveProductMapping, incremental bool,
 	sourceID string, advisories map[string]*cveAdvisory,
 	matches map[string]*cveProductMatch, order *[]string,
 	scope *[]string) error {
+	return parseNVDFeedExtended(data, mappings, nil, incremental, sourceID,
+		advisories, matches, order, nil, nil, scope)
+}
+
+func parseNVDFeedExtended(data []byte, mappings []cveProductMapping,
+	windowsMappings []cveWindowsMapping, incremental bool, sourceID string,
+	advisories map[string]*cveAdvisory, matches map[string]*cveProductMatch,
+	order *[]string, agentMatches map[string]*cveMatch,
+	agentOrder *[]string, scope *[]string) error {
 	index := make(map[string][]*cveProductMapping)
 	for i := range mappings {
 		mapping := &mappings[i]
 		key := mapping.Vendor + "\x00" + mapping.Product
 		index[key] = append(index[key], mapping)
+	}
+	windowsIndex := make(map[string][]*cveWindowsMapping)
+	for i := range windowsMappings {
+		mapping := &windowsMappings[i]
+		key := strings.ToLower(mapping.Vendor) + "\x00" +
+			strings.ToLower(mapping.Product)
+		windowsIndex[key] = append(windowsIndex[key], mapping)
 	}
 	reader, err := xz.NewReader(bytes.NewReader(data))
 	if err != nil {
@@ -617,9 +666,11 @@ func parseNVDFeed(data []byte, mappings []cveProductMapping, incremental bool,
 							return
 						}
 						subjects := index[vendor+"\x00"+product]
-						if len(subjects) == 0 {
+						windowsSubjects := windowsIndex[vendor+"\x00"+product]
+						if len(subjects) == 0 && len(windowsSubjects) == 0 {
 							return
 						}
+						fixed := nvdFixedVersion(&cpeMatch)
 						for _, mapping := range subjects {
 							matched, confidence, detail :=
 								nvdVersionRangeMatches(mapping.Version, &cpeMatch, fields[5])
@@ -640,7 +691,10 @@ func parseNVDFeed(data []byte, mappings []cveProductMapping, incremental bool,
 									confidence == "high" {
 									existing.Confidence = confidence
 									existing.CPECriteria = cveLimit(cpeMatch.Criteria, 511)
+									existing.FixedVersion = fixed
 									existing.Evidence = evidence
+								} else if existing.FixedVersion == "" && fixed != "" {
+									existing.FixedVersion = fixed
 								}
 								continue
 							}
@@ -652,11 +706,67 @@ func parseNVDFeed(data []byte, mappings []cveProductMapping, incremental bool,
 								ProductName:    mapping.Product,
 								ProductVersion: mapping.Version,
 								CPECriteria:    cveLimit(cpeMatch.Criteria, 511),
+								FixedVersion:   fixed,
 								Confidence:     confidence,
 								Evidence:       evidence,
 							}
 							matches[matchKey] = match
 							*order = append(*order, matchKey)
+						}
+						if len(windowsSubjects) > 0 && agentMatches != nil &&
+							agentOrder != nil {
+							for _, mapping := range windowsSubjects {
+								if !nvdWindowsCriteriaCompatible(fields, mapping) {
+									continue
+								}
+								matched, confidence, detail :=
+									nvdVersionRangeMatches(mapping.Version, &cpeMatch, fields[5])
+								if !matched {
+									continue
+								}
+								if advisory == nil {
+									advisory = nvdAdvisoryFor(&item)
+								}
+								evidence := fmt.Sprintf(
+									"NVD CPE match %s (%s; mapped %s/%s %s; Windows %s version %s)",
+									cpeMatch.Criteria, detail, mapping.Vendor,
+									mapping.Product, mapping.Version,
+									map[bool]string{true: "OS", false: "application"}[mapping.IsOS],
+									mapping.PackageVersion)
+								evidence = cveLimit(evidence, 1023)
+								matchKey := item.ID + "\x00" + mapping.AgentID +
+									"\x00" + mapping.AppKey
+								if existing, ok := agentMatches[matchKey]; ok {
+									if existing.FixedVersion == "" && fixed != "" {
+										existing.FixedVersion = fixed
+									}
+									if existing.Confidence != "high" &&
+										confidence == "high" {
+										existing.Confidence = confidence
+										if existing.FixedVersion == "" {
+											existing.FixedVersion = fixed
+										}
+										existing.Evidence = evidence
+										existing.SourcePackage = mapping.SourcePackage
+									}
+									continue
+								}
+								match := &cveMatch{
+									CVEID:          item.ID,
+									AgentID:        mapping.AgentID,
+									AppKey:         mapping.AppKey,
+									PackageName:    mapping.PackageName,
+									PackageVersion: mapping.PackageVersion,
+									PackageSource:  cveWindowsPackageSource,
+									SourcePackage:  mapping.SourcePackage,
+									FixedVersion:   fixed,
+									Confidence:     confidence,
+									Evidence:       evidence,
+									SourceID:       sourceID,
+								}
+								agentMatches[matchKey] = match
+								*agentOrder = append(*agentOrder, matchKey)
+							}
 						}
 					})
 			}
@@ -676,6 +786,7 @@ func parseNVDFeed(data []byte, mappings []cveProductMapping, incremental bool,
 func (c *cveSync) writeProductAndImport(meta cveFeedMeta,
 	advisories map[string]*cveAdvisory,
 	matches map[string]*cveProductMatch, order []string,
+	agentMatches map[string]*cveMatch, agentOrder []string,
 	scope []string) error {
 	file, err := os.CreateTemp("", "cmdb-cve-*.ndjson")
 	if err != nil {
@@ -755,6 +866,30 @@ func (c *cveSync) writeProductAndImport(meta cveFeedMeta,
 				ProductName:    cveLimit(match.ProductName, 255),
 				ProductVersion: cveLimit(match.ProductVersion, 255),
 				CPECriteria:    cveLimit(match.CPECriteria, 511),
+				FixedVersion:   cveLimit(match.FixedVersion, 255),
+				Confidence:     cveLimit(match.Confidence, 15),
+				Evidence:       cveLimit(match.Evidence, 1023),
+				SourceID:       meta.SourceID,
+			}); err != nil {
+				file.Close()
+				return err
+			}
+		}
+		for _, key := range agentOrder {
+			match, ok := agentMatches[key]
+			if !ok {
+				continue
+			}
+			if err := encode(cveFeedMatch{
+				Type:           "match",
+				CVEID:          match.CVEID,
+				AgentID:        match.AgentID,
+				AppKey:         cveLimit(match.AppKey, 255),
+				PackageName:    cveLimit(match.PackageName, 255),
+				PackageVersion: cveLimit(match.PackageVersion, 255),
+				PackageSource:  cveLimit(match.PackageSource, 31),
+				SourcePackage:  cveLimit(match.SourcePackage, 255),
+				FixedVersion:   cveLimit(match.FixedVersion, 255),
 				Confidence:     cveLimit(match.Confidence, 15),
 				Evidence:       cveLimit(match.Evidence, 1023),
 				SourceID:       meta.SourceID,
@@ -779,8 +914,8 @@ func (c *cveSync) writeProductAndImport(meta cveFeedMeta,
 	return nil
 }
 
-func (c *cveSync) syncNVDProducts(ctx context.Context, kev map[string]bool,
-	epss map[string]float64) {
+func (c *cveSync) syncNVDProducts(ctx context.Context, agents []cveAgent,
+	kev map[string]bool, epss map[string]float64) {
 	started := time.Now()
 	cis, err := c.loadCIs()
 	if err != nil {
@@ -794,14 +929,15 @@ func (c *cveSync) syncNVDProducts(ctx context.Context, kev map[string]bool,
 			mappings = append(mappings, mapping)
 		}
 	}
+	windowsMappings := buildWindowsMappings(agents)
 	states, err := c.loadCVESourceState()
 	if err != nil {
 		log.Printf("cve-sync: cannot read CVE source state: %v", err)
 		return
 	}
 	previous, hasPrevious := states[cveNVDSourceID]
-	fingerprint := productMappingFingerprint(mappings)
-	if len(mappings) == 0 {
+	fingerprint := nvdMappingFingerprint(mappings, windowsMappings)
+	if len(mappings) == 0 && len(windowsMappings) == 0 {
 		if !hasPrevious {
 			return
 		}
@@ -816,7 +952,7 @@ func (c *cveSync) syncNVDProducts(ctx context.Context, kev map[string]bool,
 			Checksum:       fingerprint,
 			DurationMillis: time.Since(started).Milliseconds(),
 		}
-		if err := c.writeProductAndImport(meta, nil, nil, nil, nil); err != nil {
+		if err := c.writeProductAndImport(meta, nil, nil, nil, nil, nil, nil); err != nil {
 			log.Printf("cve-sync: import %s failed: %v", cveNVDSourceID, err)
 		}
 		return
@@ -842,10 +978,13 @@ func (c *cveSync) syncNVDProducts(ctx context.Context, kev map[string]bool,
 	}
 	advisories := make(map[string]*cveAdvisory)
 	matches := make(map[string]*cveProductMatch)
+	agentMatches := make(map[string]*cveMatch)
 	var order []string
+	var agentOrder []string
 	var scope []string
-	if err := parseNVDFeed(data, mappings, !full, cveNVDSourceID,
-		advisories, matches, &order, &scope); err != nil {
+	if err := parseNVDFeedExtended(data, mappings, windowsMappings, !full,
+		cveNVDSourceID, advisories, matches, &order, agentMatches,
+		&agentOrder, &scope); err != nil {
 		_ = c.importMetaOnly(cveNVDSourceID, cveNVDSourceName, "nvd-cpe",
 			cveNVDAllURL, "error", err.Error(), "", time.Since(started))
 		log.Printf("cve-sync: NVD feed parse failed: %v", err)
@@ -858,6 +997,7 @@ func (c *cveSync) syncNVDProducts(ctx context.Context, kev map[string]bool,
 			advisory.EPSS = epss[strings.ToUpper(id)]
 		}
 	}
+	matchCount := len(order) + len(agentOrder)
 	meta := cveFeedMeta{
 		Type:           "meta",
 		SourceID:       cveNVDSourceID,
@@ -869,11 +1009,12 @@ func (c *cveSync) syncNVDProducts(ctx context.Context, kev map[string]bool,
 		LastModified:   cveLimit(lastModified, 31),
 		Checksum:       fingerprint,
 		AdvisoryCount:  len(advisories),
-		MatchCount:     len(order),
+		MatchCount:     matchCount,
 		DurationMillis: time.Since(started).Milliseconds(),
 		Incremental:    !full,
 	}
-	if err := c.writeProductAndImport(meta, advisories, matches, order, scope); err != nil {
+	if err := c.writeProductAndImport(meta, advisories, matches, order,
+		agentMatches, agentOrder, scope); err != nil {
 		log.Printf("cve-sync: import %s failed: %v", cveNVDSourceID, err)
 		return
 	}
@@ -882,6 +1023,6 @@ func (c *cveSync) syncNVDProducts(ctx context.Context, kev map[string]bool,
 		mode = "incremental"
 	}
 	log.Printf("cve-sync: %s status=ok mode=%s advisories=%d matches=%d duration=%s",
-		cveNVDSourceID, mode, len(advisories), len(order),
+		cveNVDSourceID, mode, len(advisories), matchCount,
 		time.Since(started).Round(time.Millisecond))
 }

@@ -420,6 +420,13 @@
         </div>
 
         <div id="cve-ci-view">
+          <div class="cve-ci-toolbar">
+            <p class="hint">Click a CI/server header to expand or collapse its findings.</p>
+            <div class="button-row">
+              <button id="cve-ci-expand-all" type="button" class="secondary small">Expand all</button>
+              <button id="cve-ci-collapse-all" type="button" class="secondary small">Collapse all</button>
+            </div>
+          </div>
           <div id="cve-ci-list" class="cve-ci-list"></div>
           <p id="cve-ci-empty" class="empty hidden">No configuration items match the current view and filters.</p>
         </div>
@@ -1386,9 +1393,13 @@
       <div class="detail-heading cve-match-heading">
         <div>
           <h3>Affected hosts and matches</h3>
-          <p class="muted small-text">Change match status or record analyst notes here. Every change is audited and keeps a timeline.</p>
+          <p class="muted small-text">Click a host to expand its finding details. Change match status or record analyst notes here; every change is audited and keeps a timeline.</p>
         </div>
-        <span id="cve-modal-match-count" class="muted"></span>
+        <div class="button-row cve-match-heading-actions">
+          <button id="cve-modal-expand-all" type="button" class="secondary small">Expand all</button>
+          <button id="cve-modal-collapse-all" type="button" class="secondary small">Collapse all</button>
+          <span id="cve-modal-match-count" class="muted"></span>
+        </div>
       </div>
       <div id="cve-modal-matches" class="cve-match-list"></div>
       <p id="cve-modal-empty" class="empty hidden">No active matches.</p>

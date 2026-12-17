@@ -27,12 +27,12 @@ agent credentials (as hashes), report history, and change events live in the
 agent tables. Schema v7 added the IP planner subnets and address assignments,
 schema v8 added multi-port IP records and the optional network CI link,
 schema v9 added vulnerability assessment tables and agent source package
-fields, schema v10 added CI product match tables, and schema v11 adds advisory
-enrichment fields, the `cve_enrichment` lookup cache, and seeded CPE fields. A
-database backup therefore includes authentication state, agent identity,
-current software, history, planned IP addresses, ports, network links,
-vulnerability matches/status history, product matches, and advisory enrichment
-data. Restore tests must include login, TOTP, recovery-code validation, the
+fields, schema v10 added CI product match tables, schema v11 added advisory
+enrichment fields, the `cve_enrichment` lookup cache, and seeded CPE fields, and
+schema v12 adds product-match `fixed_version` values. A database backup
+therefore includes authentication state, agent identity, current software,
+history, planned IP addresses, ports, network links, vulnerability
+matches/status history, product matches, and advisory enrichment data. Restore tests must include login, TOTP, recovery-code validation, the
 Applications view, the IP Planner, and the Vulnerabilities view. Sessions are memory-only and are not part of a backup;
 restarting the server logs everyone out.
 

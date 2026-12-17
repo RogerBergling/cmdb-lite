@@ -266,6 +266,7 @@ static int cve_write_product_feed(const char *path, const char *ci_id,
           "\"product_name\":\"edge_1000\",\"product_version\":\"1.2.3\","
           "\"cpe_criteria\":\"cpe:2.3:o:acme_networks:edge_1000:*:*:*:*:*:"
           "*:*:*\",\"confidence\":\"high\","
+          "\"fixed_version\":\"1.3.0\","
           "\"evidence\":\"NVD CPE match: mapped version 1.2.3 < 1.3.0\","
           "\"source_id\":\"nvd-cpe\"}\n",
           ci_id) < 0) {
@@ -517,7 +518,7 @@ static void test_cve_products(const char *dir) {
     TEST_ASSERT(strcmp(matches[0].vendor, "acme_networks") == 0);
     TEST_ASSERT(strstr(matches[0].cpe, "cpe:2.3:o:acme_networks:edge_1000") !=
                 NULL);
-    TEST_ASSERT(matches[0].fixed_version[0] == '\0');
+    TEST_ASSERT(strcmp(matches[0].fixed_version, "1.3.0") == 0);
     TEST_ASSERT(strcmp(matches[0].confidence, "high") == 0);
     TEST_ASSERT(strstr(matches[0].evidence, "NVD CPE match") != NULL);
     TEST_ASSERT(strcmp(matches[0].status, "open") == 0);
@@ -657,6 +658,7 @@ static void test_cve_products(const char *dir) {
                                  "cpe,,acme_networks,"
                                  "cpe:2.3:o:acme_networks:edge_1000"));
   TEST_ASSERT(test_file_contains(csv_path, "edge_1000,1.2.3,cpe,,"));
+  TEST_ASSERT(test_file_contains(csv_path, ",1.3.0,CVE-2024-8888,"));
   TEST_ASSERT(cmdb_export_save(db, CMDB_EXPORT_CVE_JSON, json_path, &err) ==
               0);
   TEST_ASSERT(test_file_contains(json_path, "\"vendor\":\"acme_networks\""));
@@ -681,7 +683,7 @@ static void test_cve_products(const char *dir) {
     char schema[32];
     TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                      sizeof(schema), &err) == 0);
-    TEST_ASSERT(strcmp(schema, "11") == 0);
+    TEST_ASSERT(strcmp(schema, "12") == 0);
     TEST_ASSERT(cve_write_product_feed(feed_path, firewall_id, 1, 0, "ok",
                                        NULL) == 0);
     TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
@@ -1039,6 +1041,7 @@ static void test_cve_v11_migration(const char *dir) {
   TEST_ASSERT_MSG(cmdb_db_exec(
                     db,
                     "DROP TABLE cve_enrichment;"
+                    "ALTER TABLE cve_product_matches DROP COLUMN fixed_version;"
                     "ALTER TABLE cve_advisories DROP COLUMN cwe_json;"
                     "ALTER TABLE cve_advisories DROP COLUMN ssvc_json;"
                     "ALTER TABLE cve_advisories DROP COLUMN aliases_json;"
@@ -1059,7 +1062,7 @@ static void test_cve_v11_migration(const char *dir) {
   }
   TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                    sizeof(schema), &err) == 0);
-  TEST_ASSERT(strcmp(schema, "11") == 0);
+  TEST_ASSERT(strcmp(schema, "12") == 0);
   TEST_ASSERT(cmdb_types_find_by_name(db, "Firewall", &firewall_type,
                                       &err) == 0);
   TEST_ASSERT(cmdb_type_fields_list(db, firewall_type.id, &fields,
@@ -1134,7 +1137,7 @@ void test_cve(void) {
   cmdb_error_clear(&err);
   TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                    sizeof(schema), &err) == 0);
-  TEST_ASSERT(strcmp(schema, "11") == 0);
+  TEST_ASSERT(strcmp(schema, "12") == 0);
 
   TEST_ASSERT(cve_create_ci(db, "Linux Server", "Affected Server",
                             apps[0]) == 0);

@@ -77,14 +77,18 @@ type cveApp struct {
 }
 
 type cveAgent struct {
-	ID          string   `json:"id"`
-	DisplayName string   `json:"display_name"`
-	Hostname    string   `json:"hostname"`
-	Status      string   `json:"status"`
-	OSFamily    string   `json:"os_family"`
-	OSName      string   `json:"os_name"`
-	OSVersion   string   `json:"os_version"`
-	Apps        []cveApp `json:"apps"`
+	ID            string   `json:"id"`
+	DisplayName   string   `json:"display_name"`
+	Hostname      string   `json:"hostname"`
+	Status        string   `json:"status"`
+	OSFamily      string   `json:"os_family"`
+	OSName        string   `json:"os_name"`
+	OSVersion     string   `json:"os_version"`
+	Architecture  string   `json:"architecture"`
+	KernelVersion string   `json:"kernel_version"`
+	CIID          string   `json:"ci_id"`
+	CIName        string   `json:"ci_name"`
+	Apps          []cveApp `json:"apps"`
 }
 
 type cveTarget struct {
@@ -433,6 +437,14 @@ func detectCVETarget(agent cveAgent) *cveTarget {
 			URL:      cveRedHatOSVURL,
 			Major:    major,
 		}
+	case strings.Contains(name, "windows") ||
+		strings.EqualFold(strings.TrimSpace(agent.OSFamily), cveWindowsPackageSource):
+		return &cveTarget{
+			SourceID: cveNVDSourceID,
+			Name:     "Microsoft Windows (NVD CPE product matching)",
+			Kind:     "windows",
+			URL:      cveNVDAllURL,
+		}
 	default:
 		return detectOSVExtraTarget(name, version, &agent)
 	}
@@ -753,6 +765,11 @@ func (c *cveSync) syncOnce(ctx context.Context) {
 	osvCache := make(map[string][]byte)
 	sourceIDs := make([]string, 0, len(targets))
 	for id := range targets {
+		// Windows agents are matched in one pass by syncNVDProducts using the
+		// shared NVD CPE feed and their mapped OS/application products.
+		if targets[id].Kind == "windows" {
+			continue
+		}
 		sourceIDs = append(sourceIDs, id)
 	}
 	sort.Strings(sourceIDs)
@@ -837,7 +854,7 @@ func (c *cveSync) syncOnce(ctx context.Context) {
 				sourceID, status, len(advisories), len(order), time.Since(started).Round(time.Millisecond))
 		}
 	}
-	c.syncNVDProducts(ctx, kev, epss)
+	c.syncNVDProducts(ctx, agents, kev, epss)
 	c.syncCVEList(ctx)
 	c.syncOSVEnrichment(ctx)
 	c.syncEUVD(ctx)

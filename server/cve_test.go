@@ -382,7 +382,7 @@ func TestDetectCVETarget(t *testing.T) {
 	if got := detectCVETarget(cveAgent{OSName: "Kali GNU/Linux Rolling", OSVersion: "2026.3", Apps: []cveApp{{Source: "deb"}}}); got == nil || got.SourceID != "kali:rolling" || got.Kind != "kali" {
 		t.Errorf("Kali target = %+v, want kali:rolling", got)
 	}
-	if got := detectCVETarget(cveAgent{OSName: "Windows Server 2022", OSVersion: "2022", Apps: []cveApp{{Source: "windows"}}}); got != nil {
-		t.Errorf("Windows should remain unsupported, got %+v", got)
+	if got := detectCVETarget(cveAgent{OSName: "Windows Server 2022", OSVersion: "2022", Apps: []cveApp{{Source: "windows"}}}); got == nil || got.Kind != "windows" || got.SourceID != "nvd-cpe" {
+		t.Errorf("Windows target = %+v, want windows/nvd-cpe", got)
 	}
 }

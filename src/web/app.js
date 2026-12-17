@@ -127,6 +127,8 @@ const state = {
   cveSyncState: null,
   cveSyncPoll: null,
   cveSourcesOpen: false,
+  cveCiExpanded: new Set(),
+  cveMatchExpanded: new Set(),
   ipamSubnets: [],
   ipamSelectedSubnetId: null,
   ipamAddresses: [],
@@ -630,6 +632,8 @@ async function lockApplication() {
   state.cveSyncState = null;
   state.cveView = "ci";
   state.cveSourcesOpen = false;
+  state.cveCiExpanded.clear();
+  state.cveMatchExpanded.clear();
   hide($("cve-modal"));
   state.auditEntries = [];
   state.auditTotal = 0;
@@ -4992,6 +4996,49 @@ function formatEpss(score) {
     : "\u2014";
 }
 
+function cveFixedVersionText(match) {
+  if (match && match.fixed_version) {
+    return match.fixed_version;
+  }
+  if (match && (match.source_id === "nvd-cpe" ||
+      match.package_source === "cpe" || match.cpe)) {
+    return "Not specified by NVD";
+  }
+  return "No fixed release listed";
+}
+
+function cveCollapseCaret(expanded) {
+  return el("span", {
+    class: "cve-collapse-caret",
+    "aria-hidden": "true",
+    text: expanded ? "\u25be" : "\u25b8"
+  });
+}
+
+function wireCveCollapse(key, expandedSet, heading, caret, body) {
+  const setExpanded = (expanded) => {
+    if (expanded) {
+      expandedSet.add(key);
+    } else {
+      expandedSet.delete(key);
+    }
+    body.classList.toggle("hidden", !expanded);
+    caret.textContent = expanded ? "\u25be" : "\u25b8";
+    heading.setAttribute("aria-expanded", expanded ? "true" : "false");
+  };
+  const toggle = () => setExpanded(!expandedSet.has(key));
+  heading.setAttribute("role", "button");
+  heading.setAttribute("tabindex", "0");
+  heading.setAttribute("aria-expanded", expandedSet.has(key) ? "true" : "false");
+  heading.addEventListener("click", toggle);
+  heading.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      toggle();
+    }
+  });
+}
+
 function sourceStatusBadge(status) {
   const key = status === "ok" || status === "error" ? status : "never";
   const label = key === "ok" ? "OK" : (key === "error" ? "Error" : (status || "Never"));
@@ -5253,9 +5300,10 @@ function buildCveMatchTable(matches, options = {}) {
       ]));
     }
     const productMatch = match.package_source === "cpe" || Boolean(match.cpe);
+    const windowsNvd = match.package_source === "windows" && match.source_id === "nvd-cpe";
     const packageNote = [
       productMatch && match.vendor ? match.vendor : "",
-      productMatch ? "CPE product mapping" : match.package_source,
+      productMatch ? "CPE product mapping" : (windowsNvd ? "Windows NVD CPE" : match.package_source),
       !productMatch && match.source_package && match.source_package !== match.package_name
         ? `source ${match.source_package}`
         : ""
@@ -5273,7 +5321,7 @@ function buildCveMatchTable(matches, options = {}) {
           : null
       ]),
       el("td", { class: "mono", text: match.package_version || "\u2014" }),
-      el("td", { class: "mono", text: match.fixed_version || "No fixed version" }),
+      el("td", { class: "mono", text: cveFixedVersionText(match) }),
       el("td", { text: match.confidence || "\u2014", title: match.evidence || "" }),
       el("td", {}, matchStatusBadge(match.status))
     );
@@ -5288,6 +5336,8 @@ function buildCveMatchTable(matches, options = {}) {
 
 function buildCveCiCard(ci, matches) {
   const assessment = assessmentKey(ci.assessment);
+  const cardKey = ci.id || "unknown-ci";
+  const expanded = state.cveCiExpanded.has(cardKey);
   const subBits = [ci.type_name, ci.environment, ci.status].filter(Boolean);
   if (ci.product_mapping) {
     subBits.push(`Product mapping: ${ci.product_mapping}`);
@@ -5306,15 +5356,38 @@ function buildCveCiCard(ci, matches) {
   if (ci.last_report_at) {
     agentBits.push(`last report ${formatAgentTime(ci.last_report_at)}`);
   }
+  const caret = cveCollapseCaret(expanded);
+  const heading = el("div", { class: "cve-ci-heading" }, [
+    caret,
+    el("div", {}, [
+      el("h3", { text: ci.name || ci.id }),
+      el("p", {
+        class: "muted small-text",
+        text: subBits.join(" \u00b7 ") || "Configuration item"
+      })
+    ])
+  ]);
+  const body = el("div", { class: `cve-ci-body${expanded ? "" : " hidden"}` });
+  if (assessment === "affected") {
+    if (matches.length > 0) {
+      body.append(buildCveMatchTable(matches, { showCi: true }));
+    } else {
+      body.append(el("p", {
+        class: "cve-ci-note",
+        text: "No active matches are visible for the current filters."
+      }));
+    }
+  } else {
+    body.append(el("p", {
+      class: "cve-ci-note",
+      text: ci.reason || (assessment === "no_matches"
+        ? "No matching CVEs in synced sources."
+        : "No agent software inventory.")
+    }));
+  }
   const card = el("article", { class: `cve-ci-card assess-${assessment}` }, [
     el("div", { class: "cve-ci-head" }, [
-      el("div", {}, [
-        el("h3", { text: ci.name || ci.id }),
-        el("p", {
-          class: "muted small-text",
-          text: subBits.join(" \u00b7 ") || "Configuration item"
-        })
-      ]),
+      heading,
       el("div", { class: "cve-ci-meta" }, [
         assessmentBadge(assessment),
         el("span", {
@@ -5322,25 +5395,10 @@ function buildCveCiCard(ci, matches) {
           text: agentBits.join(" \u00b7 ") || ci.reason || "No agent software inventory"
         })
       ])
-    ])
+    ]),
+    body
   ]);
-  if (assessment === "affected") {
-    if (matches.length > 0) {
-      card.append(buildCveMatchTable(matches, { showCi: true }));
-    } else {
-      card.append(el("p", {
-        class: "cve-ci-note",
-        text: "No active matches are visible for the current filters."
-      }));
-    }
-  } else {
-    card.append(el("p", {
-      class: "cve-ci-note",
-      text: ci.reason || (assessment === "no_matches"
-        ? "No matching CVEs in synced sources."
-        : "No agent software inventory.")
-    }));
-  }
+  wireCveCollapse(cardKey, state.cveCiExpanded, heading, caret, body);
   return card;
 }
 
@@ -5403,15 +5461,24 @@ function renderCveByCi() {
     return true;
   });
   if (orphanMatches.length > 0 && (!filters.assessment || filters.assessment === "affected")) {
+    const cardKey = "__unlinked__";
+    const expanded = state.cveCiExpanded.has(cardKey);
+    const caret = cveCollapseCaret(expanded);
+    const heading = el("div", { class: "cve-ci-heading" }, [
+      caret,
+      el("div", {}, [
+        el("h3", { text: "Unlinked agent matches" }),
+        el("p", {
+          class: "muted small-text",
+          text: "Matches from agents that are not linked to a configuration item."
+        })
+      ])
+    ]);
+    const body = el("div", { class: `cve-ci-body${expanded ? "" : " hidden"}` });
+    body.append(buildCveMatchTable(orphanMatches, { showAgent: true }));
     const card = el("article", { class: "cve-ci-card assess-affected" }, [
       el("div", { class: "cve-ci-head" }, [
-        el("div", {}, [
-          el("h3", { text: "Unlinked agent matches" }),
-          el("p", {
-            class: "muted small-text",
-            text: "Matches from agents that are not linked to a configuration item."
-          })
-        ]),
+        heading,
         el("div", { class: "cve-ci-meta" }, [
           assessmentBadge("affected"),
           el("span", {
@@ -5419,9 +5486,10 @@ function renderCveByCi() {
             text: `${orphanMatches.length} active match${orphanMatches.length === 1 ? "" : "es"}`
           })
         ])
-      ])
+      ]),
+      body
     ]);
-    card.append(buildCveMatchTable(orphanMatches, { showAgent: true }));
+    wireCveCollapse(cardKey, state.cveCiExpanded, heading, caret, body);
     list.append(card);
     visibleCount++;
   }
@@ -5560,22 +5628,33 @@ function buildCveMatchCard(match) {
   const subjectBits = isProduct
     ? [match.vendor, match.package_name].filter(Boolean).join("/")
     : (match.package_name || "\u2014");
+  const cardKey = match.id || `${match.cve_id}:${match.agent_id}:${match.app_key}`;
+  const expanded = state.cveMatchExpanded.has(cardKey);
+  const caret = cveCollapseCaret(expanded);
   const head = el("div", { class: "cve-match-head" }, [
-    el("div", {}, [
-      el("strong", { text: match.ci_name || match.agent_display_name || match.hostname || "Unlinked agent" }),
-      el("div", {
-        class: "muted small-text",
-        text: [
-          match.ci_type_name,
-          match.hostname,
-          match.agent_display_name && match.agent_display_name !== match.ci_name
-            ? match.agent_display_name
-            : ""
-        ].filter(Boolean).join(" \u00b7 ") || "Unlinked agent"
-      })
+    el("div", { class: "cve-match-heading" }, [
+      caret,
+      el("div", {}, [
+        el("strong", { text: match.ci_name || match.agent_display_name || match.hostname || "Unlinked agent" }),
+        el("div", {
+          class: "muted small-text",
+          text: [
+            match.ci_type_name,
+            match.hostname,
+            match.agent_display_name && match.agent_display_name !== match.ci_name
+              ? match.agent_display_name
+              : ""
+          ].filter(Boolean).join(" \u00b7 ") || "Unlinked agent"
+        }),
+        el("div", {
+          class: "muted small-text",
+          text: `${isProduct ? "Product" : "Package"}: ${subjectBits || "\u2014"} ${match.package_version || ""} \u00b7 Fixed: ${cveFixedVersionText(match)}`
+        })
+      ])
     ]),
     statusBadgeHost
   ]);
+  const body = el("div", { class: `cve-match-body${expanded ? "" : " hidden"}` });
   const gridItems = [
     el("span", {}, [
       `${isProduct ? "Product" : "Package"}: `,
@@ -5587,16 +5666,16 @@ function buildCveMatchCard(match) {
     gridItems.push(el("span", { class: "mono", text: `CPE: ${match.cpe}` }));
   }
   gridItems.push(
-    el("span", { text: `Fixed version: ${match.fixed_version || "not listed"}` }),
+    el("span", { text: `Fixed version: ${cveFixedVersionText(match)}` }),
     el("span", { text: `Confidence: ${match.confidence || "\u2014"}` }),
     el("span", { text: `Source: ${match.source_name || match.source_id || "\u2014"}` }),
     el("span", { text: `Detected: ${formatAgentTime(match.first_seen_at)}` }),
     el("span", { text: `Last seen: ${formatAgentTime(match.last_seen_at)}` })
   );
   const grid = el("div", { class: "cve-match-grid" }, gridItems);
-  const card = el("div", { class: "cve-match-card" }, [head, grid]);
+  body.append(grid);
   if (match.evidence) {
-    card.append(el("p", { class: "cve-match-evidence", text: match.evidence }));
+    body.append(el("p", { class: "cve-match-evidence", text: match.evidence }));
   }
   const statusSelect = el("select", { "aria-label": `Status for ${subjectBits || "match"}` });
   for (const value of ["open", "acknowledged", "false_positive", "ignored", "resolved"]) {
@@ -5649,12 +5728,14 @@ function buildCveMatchCard(match) {
       historyButton.disabled = false;
     }
   });
-  card.append(el("div", { class: "cve-match-controls" }, [
+  body.append(el("div", { class: "cve-match-controls" }, [
     el("label", {}, ["Status", statusSelect]),
     el("label", {}, ["Note", noteInput]),
     saveButton,
     historyButton
   ]), historyBox);
+  const card = el("div", { class: "cve-match-card" }, [head, body]);
+  wireCveCollapse(cardKey, state.cveMatchExpanded, head, caret, body);
   return card;
 }
 
@@ -6031,6 +6112,38 @@ function bindEvents() {
   $("cve-sync-now").addEventListener("click", syncCveNow);
   $("cve-view-ci").addEventListener("click", () => setCveView("ci"));
   $("cve-view-cve").addEventListener("click", () => setCveView("cve"));
+  $("cve-ci-expand-all").addEventListener("click", () => {
+    for (const ci of state.cveAssessments || []) {
+      if (ci.id) {
+        state.cveCiExpanded.add(ci.id);
+      }
+    }
+    const hasOrphanMatch = (state.cveMatches || []).some((match) => !match.ci_id);
+    if (hasOrphanMatch) {
+      state.cveCiExpanded.add("__unlinked__");
+    }
+    renderCveByCi();
+  });
+  $("cve-ci-collapse-all").addEventListener("click", () => {
+    state.cveCiExpanded.clear();
+    renderCveByCi();
+  });
+  $("cve-modal-expand-all").addEventListener("click", () => {
+    for (const match of state.cveMatches || []) {
+      if (match.cve_id === state.cveSelectedCve && match.id) {
+        state.cveMatchExpanded.add(match.id);
+      }
+    }
+    renderCveModal();
+  });
+  $("cve-modal-collapse-all").addEventListener("click", () => {
+    for (const match of state.cveMatches || []) {
+      if (match.cve_id === state.cveSelectedCve && match.id) {
+        state.cveMatchExpanded.delete(match.id);
+      }
+    }
+    renderCveModal();
+  });
   $("cve-sources-toggle").addEventListener("click", () => {
     state.cveSourcesOpen = !state.cveSourcesOpen;
     renderCveSources();
