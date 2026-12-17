@@ -1717,7 +1717,7 @@ html[data-theme="light"] {
 }
 
 .cve-ci-card .table-wrap { margin-top: 0.55rem; }
-.cve-ci-card table { min-width: 44rem; }
+.cve-ci-card table { min-width: 52rem; }
 .cve-ci-card th,
 .cve-ci-card td { padding: 0.45rem 0.55rem; font-size: 0.82rem; }
 

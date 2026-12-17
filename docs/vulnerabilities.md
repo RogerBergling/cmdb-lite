@@ -307,7 +307,8 @@ Open the **Vulnerabilities** tab:
 - **By CI** is the default. Every CI appears with its assessment badge, linked
   agent metadata or product mapping, and matching CVEs. Product-only CIs show
   the normalized `vendor/product version` mapping. Unassessed CIs show the
-  reason.
+  reason. Each CI match table includes a **CI / server** column with the CI
+  name, CI type, agent/host metadata, and hostname when available.
 - **By CVE** groups active matches by CVE with severity, CVSS, KEV, EPSS,
   affected hosts/CI, and status counts.
 - Filters cover free-text search (CI, host, vendor, CVE, product/package, CPE,

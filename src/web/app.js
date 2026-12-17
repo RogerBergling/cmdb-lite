@@ -5185,13 +5185,18 @@ function setCveView(view) {
 
 function buildCveMatchTable(matches, options = {}) {
   const showAgent = Boolean(options.showAgent);
-  const headCells = [
+  const showCi = Boolean(options.showCi);
+  const headCells = [];
+  if (showCi) {
+    headCells.push(el("th", { text: "CI / server" }));
+  }
+  headCells.push(
     el("th", { text: "CVE" }),
     el("th", { text: "Severity" }),
     el("th", { text: "CVSS" }),
     el("th", { text: "KEV" }),
     el("th", { text: "EPSS" })
-  ];
+  );
   if (showAgent) {
     headCells.push(el("th", { text: "Agent / host" }));
   }
@@ -5211,7 +5216,26 @@ function buildCveMatchTable(matches, options = {}) {
       title: match.title || match.cve_id,
       onclick: () => openCveModal(match.cve_id)
     });
-    const cells = [
+    const cells = [];
+    if (showCi) {
+      const hostBits = [];
+      if (match.agent_display_name) {
+        hostBits.push(match.agent_display_name);
+      }
+      if (match.hostname && match.hostname !== match.agent_display_name) {
+        hostBits.push(match.hostname);
+      }
+      cells.push(el("td", {}, [
+        el("strong", { text: match.ci_name || "Unlinked agent" }),
+        match.ci_type_name
+          ? el("div", { class: "muted small-text", text: match.ci_type_name })
+          : null,
+        hostBits.length > 0
+          ? el("div", { class: "muted small-text", text: hostBits.join(" \u00b7 ") })
+          : null
+      ]));
+    }
+    cells.push(
       el("td", {}, cveButton),
       el("td", {}, severityBadge(match.severity)),
       el("td", { text: formatCvss(match.cvss_score) }),
@@ -5219,7 +5243,7 @@ function buildCveMatchTable(matches, options = {}) {
         ? el("span", { class: "badge cve-kev", text: "KEV" })
         : document.createTextNode("\u2014")),
       el("td", { text: formatEpss(match.epss) })
-    ];
+    );
     if (showAgent) {
       cells.push(el("td", {}, [
         el("strong", { text: match.agent_display_name || match.hostname || "Unlinked agent" }),
@@ -5302,7 +5326,7 @@ function buildCveCiCard(ci, matches) {
   ]);
   if (assessment === "affected") {
     if (matches.length > 0) {
-      card.append(buildCveMatchTable(matches));
+      card.append(buildCveMatchTable(matches, { showCi: true }));
     } else {
       card.append(el("p", {
         class: "cve-ci-note",
