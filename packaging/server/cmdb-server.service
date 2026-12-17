@@ -13,6 +13,7 @@ StateDirectory=cmdb-lite
 StateDirectoryMode=0700
 UMask=0077
 EnvironmentFile=/etc/cmdb-lite/server.env
+Environment=CMDB_CVE_SYNC_INTERVAL=6h
 Environment=CMDB_WEBAUTHN_RP_ID=
 Environment=CMDB_WEBAUTHN_ORIGIN=
 ExecStart=/usr/bin/cmdb-server \
@@ -21,6 +22,7 @@ ExecStart=/usr/bin/cmdb-server \
   --proxy 127.0.0.1/32 \
   --session-idle 30m \
   --session-absolute 12h \
+  --cve-sync-interval "${CMDB_CVE_SYNC_INTERVAL}" \
   --webauthn-rp-id "${CMDB_WEBAUTHN_RP_ID}" \
   --webauthn-origin "${CMDB_WEBAUTHN_ORIGIN}"
 Restart=on-failure

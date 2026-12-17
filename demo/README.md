@@ -114,6 +114,11 @@ The named volume is re-used across restarts, but the entrypoint deletes and
 recreates the database on every start. `docker compose down -v` removes the
 volume entirely.
 
+The demo enables public CVE feed sync by default (`CMDB_CVE_SYNC_INTERVAL=6h`,
+matching the server default). Set `CMDB_CVE_SYNC_INTERVAL=0` in `demo/.env` to
+keep the demo completely offline; this disables automatic sync and manual Sync
+now.
+
 ## Image publishing
 
 CI publishes `ghcr.io/rogerbergling/cmdb-lite-demo` from the same commit:

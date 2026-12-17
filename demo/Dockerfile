@@ -83,6 +83,7 @@ RUN chmod 0755 \
 ENV CMDB_DB_PASSPHRASE=demo-only-public-passphrase \
     CMDB_DEMO_CREDENTIALS=/data/demo-credentials.json \
     CMDB_DEMO_RESET_HOURS=24 \
+    CMDB_CVE_SYNC_INTERVAL=6h \
     CMDB_CONFIG_DIR=/tmp/cmdb-demo-config \
     CMDB_LISTEN=0.0.0.0:8080 \
     CMDB_NMAP=/opt/demo/fake-nmap \

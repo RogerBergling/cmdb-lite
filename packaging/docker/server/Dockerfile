@@ -80,7 +80,8 @@ ENV CMDB_DB_PATH=/data/inventory.cmdb \
     CMDB_SESSION_ABSOLUTE=12h \
     CMDB_AGENT_INTERVAL=24h \
     CMDB_AGENT_RETENTION_DAYS=365 \
-    CMDB_AGENT_REPORTS_PER_HOST=90
+    CMDB_AGENT_REPORTS_PER_HOST=90 \
+    CMDB_CVE_SYNC_INTERVAL=6h
 
 LABEL org.opencontainers.image.title="cmdb-lite server" \
       org.opencontainers.image.description="Single-node cmdb-lite server with external TLS proxy" \

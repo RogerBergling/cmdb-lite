@@ -112,6 +112,11 @@ CMDB_DB_PASSPHRASE='replace-with-a-long-random-phrase'
 # First-visit theme: dark, light or system. A saved preference wins.
 APP_THEME=dark
 
+# Public CVE feed sync interval. Default 6h; 0 disables automatic sync and the
+# manual Sync now action; enabled range 1h-168h. HTTPS GETs only; no inventory
+# upload. See docs/vulnerabilities.md for the feed host allowlist.
+CMDB_CVE_SYNC_INTERVAL=6h
+
 # Passkeys. Update both values if your public HTTPS hostname differs. The RP ID
 # is the hostname only, without a scheme or port. Comment both out to disable
 # passkeys.
@@ -119,8 +124,10 @@ CMDB_WEBAUTHN_RP_ID=cmdb.bergling.net
 CMDB_WEBAUTHN_ORIGIN=https://cmdb.bergling.net
 ```
 
-The packaged service passes `CMDB_WEBAUTHN_RP_ID` and `CMDB_WEBAUTHN_ORIGIN`
-through to `cmdb-server`. Passkeys are disabled while both are empty.
+The packaged service passes `CMDB_CVE_SYNC_INTERVAL`, `CMDB_WEBAUTHN_RP_ID`,
+and `CMDB_WEBAUTHN_ORIGIN` through to `cmdb-server`. Set
+`CMDB_CVE_SYNC_INTERVAL=0` when outbound feed egress is not allowed. Passkeys
+are disabled while the WebAuthn values are empty.
 
 Keep the file root-owned and mode `0600`; systemd reads it as root and passes
 the variable to the service. Never put the passphrase in a shell profile,
@@ -149,12 +156,14 @@ StateDirectory=cmdb-lite
 StateDirectoryMode=0700
 UMask=0077
 EnvironmentFile=/etc/cmdb-lite/server.env
+Environment=CMDB_CVE_SYNC_INTERVAL=6h
 ExecStart=/usr/bin/cmdb-server \
   --db /var/lib/cmdb-lite/inventory.cmdb \
   --listen 127.0.0.1:8080 \
   --proxy 127.0.0.1/32 \
   --session-idle 30m \
-  --session-absolute 12h
+  --session-absolute 12h \
+  --cve-sync-interval "${CMDB_CVE_SYNC_INTERVAL}"
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=30s

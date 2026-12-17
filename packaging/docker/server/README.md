@@ -86,6 +86,26 @@ value makes previously registered passkeys unusable. Comment both out to
 disable passkeys. TOTP and recovery codes remain mandatory and available as
 fallbacks.
 
+## Vulnerability feed sync
+
+CVE feed sync is enabled by default every `6h` and starts once when the server
+starts. Set the interval in `.env`:
+
+```dotenv
+# 6h default; set 0 to disable automatic sync and the manual Sync now action.
+# Enabled range: 1h-168h.
+CMDB_CVE_SYNC_INTERVAL=6h
+```
+
+The worker makes outbound HTTPS `GET` requests only to the public feed hosts
+listed in [`docs/vulnerabilities.md`](../../../docs/vulnerabilities.md) and
+uploads no inventory or CMDB data. Allow egress to those hosts, or set
+`CMDB_CVE_SYNC_INTERVAL=0` in a network-restricted deployment. Ubuntu OVAL
+sync can transiently use several hundred MiB of memory; the Compose `mem_limit:
+1g` provides headroom. See
+[`docs/vulnerabilities.md`](../../../docs/vulnerabilities.md) for sources,
+matching scope, and reports.
+
 ## Health and shutdown
 
 - `GET /healthz` and `GET /readyz` return `{"ok":true}` without authentication

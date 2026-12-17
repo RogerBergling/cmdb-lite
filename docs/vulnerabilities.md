@@ -128,9 +128,11 @@ matches. Stale-match resolution only runs after a successful sync.
 
 `cmdb-server` syncs feeds on startup and then every `--cve-sync-interval`
 (default `6h`). The interval accepts `1h` through `168h`; `0` disables automatic
-sync and the manual action. The server fetches feeds sequentially with HTTPS
-and bounded request sizes, writes a temporary mode-0600 NDJSON file, imports it
-into the encrypted database in one savepoint, and deletes the temporary file.
+sync and the manual action. The packaged systemd service and the server/demo
+container entrypoints expose this as `CMDB_CVE_SYNC_INTERVAL` in their
+environment files. The server fetches feeds sequentially with HTTPS and bounded
+request sizes, writes a temporary mode-0600 NDJSON file, imports it into the
+encrypted database in one savepoint, and deletes the temporary file.
 
 Feed sync failures are logged and shown in the Sources table. The next scheduled
 run or an administrator **Sync now** retries the feed; there is no exponential

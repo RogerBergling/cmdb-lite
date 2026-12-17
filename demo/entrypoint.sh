@@ -16,6 +16,8 @@ PROXY="${CMDB_PROXY:-127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/1
 SESSION_IDLE="${CMDB_SESSION_IDLE:-30m}"
 SESSION_ABSOLUTE="${CMDB_SESSION_ABSOLUTE:-12h}"
 
+CVE_SYNC_INTERVAL="${CMDB_CVE_SYNC_INTERVAL:-6h}"
+
 export CMDB_DB_PASSPHRASE="$PASSPHRASE"
 export CMDB_DEMO_CREDENTIALS="$CREDENTIALS"
 export CMDB_CONFIG_DIR="${CMDB_CONFIG_DIR:-/tmp/cmdb-demo-config}"
@@ -68,7 +70,8 @@ run_server() {
     --web-dir /opt/cmdb/web \
     --proxy "$PROXY" \
     --session-idle "$SESSION_IDLE" \
-    --session-absolute "$SESSION_ABSOLUTE"
+    --session-absolute "$SESSION_ABSOLUTE" \
+    --cve-sync-interval "$CVE_SYNC_INTERVAL"
 }
 
 case "$RESET_HOURS" in
@@ -105,7 +108,8 @@ while :; do
     --web-dir /opt/cmdb/web \
     --proxy "$PROXY" \
     --session-idle "$SESSION_IDLE" \
-    --session-absolute "$SESSION_ABSOLUTE" &
+    --session-absolute "$SESSION_ABSOLUTE" \
+    --cve-sync-interval "$CVE_SYNC_INTERVAL" &
   child=$!
   wait "$child" || true
   child=""

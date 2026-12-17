@@ -477,6 +477,7 @@ Windows, use a per-user folder; the POSIX `0600` protection does not apply.
 | Variable | Applies to | Purpose |
 |---|---|---|
 | `CMDB_DB_PASSPHRASE` | `cmdb-server` | Database passphrase for non-interactive start. The server unsets it after reading. Prefer a root-only environment file/systemd `EnvironmentFile`, never a command line or shell history. |
+| `CMDB_CVE_SYNC_INTERVAL` | server container/systemd wrapper | Public CVE feed sync interval passed to `--cve-sync-interval`; default `6h`, `0` disables, enabled range `1h–168h`. Outbound HTTPS GETs only; no inventory upload. |
 | `APP_THEME` | server, desktop | First-visit theme: `dark`, `light` or `system`. A saved preference in the database or browser overrides it. |
 | `CMDB_SERVER_URL` | desktop `cmdb` | Non-interactive alternative to **Connect to server**. Use HTTPS for anything except loopback. |
 | `CMDB_NMAP` | scanner | Full path to `nmap`/`nmap.exe` when it is not on `PATH`. |
