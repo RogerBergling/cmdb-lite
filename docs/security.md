@@ -12,6 +12,8 @@ reviewers of the codebase.
 - The derived encryption key.
 - Per-host agent tokens and one-time enrollment tokens.
 - Import files and network scan results before and during ingestion.
+- Public vulnerability feeds, normalized advisory/match data, and vulnerability
+  reports exported by the operator.
 - The integrity of exported `.drawio` files and backups.
 
 The CMDB should not contain passwords, API keys, private keys, tokens, or other
@@ -81,6 +83,11 @@ sidecar without its database is useless.
 - Cross-host agent reporting: a per-host token is bound to one agent record.
 - Duplicate agent records after re-enrollment, because the machine ID is matched
   and the existing record is reused.
+- Malformed public vulnerability feeds causing unbounded storage or script
+  execution: downloads are HTTPS GETs to fixed URLs with response size limits,
+  parsed values are bounded, persisted through prepared statements, and rendered
+  with DOM text nodes. External advisory links are only rendered for HTTP(S)
+  URLs.
 
 ### Not protected against
 
@@ -101,6 +108,11 @@ sidecar without its database is useless.
   false application inventory for that host. Reports are self-asserted.
 - Theft of an agent token from a host by root/Administrator or malware. Revoke
   and re-enroll the host.
+- Incorrect or incomplete upstream vulnerability feeds. The assessment is a
+  package-version matching aid, not a penetration test or guarantee that a host
+  is unaffected, and Phase 1 does not verify feed signatures.
+- Exposure of plaintext vulnerability reports exported by an operator. Store
+  reports like any other plaintext inventory snapshot.
 
 ## Audit log
 
@@ -189,8 +201,14 @@ Server-specific requirements and limitations:
 - Server accounts and MFA material are inside the database backup. Protect the
   backup and passphrase separately. The server has no online backup API; stop
   the service before copying the database pair.
-- The server mode UI hides the desktop Backup action and blocks export/save
-  methods. There is no browser download of inventory or `.drawio` files.
+- The server mode UI hides the desktop Backup action and blocks generic
+  export/save methods. The only server download is the authenticated
+  vulnerability report endpoint (`pdf`, `csv`, or `json`); there is no browser
+  download of inventory or `.drawio` files.
+- The optional vulnerability feed sync worker makes outbound HTTPS GET requests
+  to fixed public feed URLs for supported OS releases and enrichment. It does
+  not upload inventory or CMDB data. Disable it with `--cve-sync-interval=0` when
+  outbound egress is not permitted.
 
 Desktop-local mode still has no application-level login. Anyone who can open the
 database file and knows the passphrase has full access. Opening a server-managed

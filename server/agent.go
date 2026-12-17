@@ -41,6 +41,8 @@ type agentApp struct {
 	Version         string `json:"version"`
 	Publisher       string `json:"publisher"`
 	Source          string `json:"source"`
+	SourcePackage   string `json:"source_package"`
+	SourceVersion   string `json:"source_version"`
 	Architecture    string `json:"architecture"`
 	InstallDate     string `json:"install_date"`
 	InstallLocation string `json:"install_location"`
@@ -133,6 +135,8 @@ func (r *agentReportRequest) validate() error {
 			!agentTextOK(app.Version, 255) ||
 			!agentTextOK(app.Publisher, 255) ||
 			!agentTextOK(app.Source, 31) ||
+			!agentTextOK(app.SourcePackage, 255) ||
+			!agentTextOK(app.SourceVersion, 255) ||
 			!agentTextOK(app.Architecture, 31) ||
 			!agentTextOK(app.InstallDate, 31) ||
 			!agentTextOK(app.InstallLocation, 1023) {

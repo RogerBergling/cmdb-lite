@@ -88,6 +88,12 @@ subnets.
   installed applications to `cmdb-server`; administrators see current software
   and a change timeline in the **Applications** tab. Agents use per-host bearer
   tokens obtained through short-lived one-time enrollment tokens.
+- **Vulnerability assessment:** `cmdb-server` pulls public Ubuntu OVAL, Debian
+  OVAL, Red Hat OSV, CISA KEV, and FIRST EPSS feeds over HTTPS and matches
+  package versions on agent-managed hosts. The **Vulnerabilities** tab shows all
+  CIs (unassessed ones included), matches by CI and by CVE, advisory detail,
+  triage statuses with audit/history, feed status, administrator **Sync now**,
+  and PDF/CSV/JSON reports.
 - **IP planning:** subnets and address ranges with DHCP pool, DHCP reservation,
   and static/hard-set assignments; optional CI and port links; and a local
   IPv4/IPv6 calculator with subnet splitting and reverse-DNS details.
@@ -106,8 +112,10 @@ subnets.
   keys, tokens, or private keys in it; store references instead.
 - **Network:** desktop-local mode is offline-first; its only network activity is
   an explicitly authorised nmap scan. Server mode listens on the configured
-  loopback/private address and should be reached through HAProxy/VPN. There is
-  no telemetry, cloud sync, or update check.
+  loopback/private address and should be reached through HAProxy/VPN; its
+  optional vulnerability feed worker makes outbound HTTPS GETs to fixed public
+  feed hosts (disable with `--cve-sync-interval=0`) and never uploads inventory
+  or CMDB data. There is no telemetry, cloud sync, or update check.
 - **License:** MIT; third-party notices are in
   [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
@@ -446,6 +454,7 @@ in the same encrypted database and is included in backups. Retention defaults to
 | Data | Location | Contains secrets? |
 |---|---|---|
 | Inventory database | The `.cmdb` path you choose | Encrypted inventory, diagrams, audit log, and agent inventory/history. The passphrase is never stored. |
+| Vulnerability data | Inside the encrypted `.cmdb` database (`cve_sources`, `cve_advisories`, `cve_matches`, `cve_match_events`) | Feed status, public advisory metadata, matched package versions, statuses, notes, and match history. No passwords or tokens. |
 | KDF sidecar | `<database>.cmdb.meta` next to the database | Salt and KDF parameters only; required to open the database. |
 | Recent-database settings (desktop-local) | Linux: `$XDG_CONFIG_HOME/cmdb-lite/config.json` (normally `~/.config/cmdb-lite/config.json`). Windows: `%APPDATA%\cmdb-lite\config.json` | Database paths only; no passphrase or key. |
 | Server database | Operator path, typically `/var/lib/cmdb-lite/inventory.cmdb` | Encrypted inventory, audit log, `auth.state` (accounts, Argon2id hashes, TOTP secrets, recovery-code hashes), and agent inventory/history. |
@@ -456,7 +465,7 @@ in the same encrypted database and is included in backups. Retention defaults to
 | Agent inventory and history | Inside the encrypted `.cmdb` database (`agents`, `agent_reports`, `agent_apps`, `agent_app_events`) | Host facts, current installed software, report summaries, and change events. Token hashes, not plaintext tokens. |
 | Server logs | systemd journal or process stdout/stderr | Startup, first-run setup token, database-open result, audit write failures. Restrict journal access. |
 | Backups | Desktop: the path you choose in **Backup**. Server: operator copy while stopped. | An encrypted `.cmdb` plus matching `.meta` sidecar. Server backups include `auth.state` and the agent inventory/history tables. |
-| Exports, `.drawio`, HIBP CSV | The path you choose | Plaintext. Store and delete according to your data-handling policy. |
+| Exports, `.drawio`, HIBP CSV | The path you choose; server vulnerability reports stream through the authenticated endpoint | Plaintext. Store and delete according to your data-handling policy. |
 | Scan XML | Private temporary file (`0600` on POSIX), deleted after parsing | Discovery results before they enter encrypted staging. |
 | Application logs | Desktop: none by default. Server: systemd journal. | Server logs include startup, setup-token, and database-open lines; authentication and inventory events are in the encrypted audit table. |
 
@@ -526,19 +535,26 @@ Application upgrades replace the executable only. Your database and `.meta`
 sidecar stay where they are. The application remembers the last database and
 shows recent databases on the unlock screen.
 
-Schema version 8 is current. A v7 database opens with a one-time migration that
-adds multi-port service records (`ip_address_ports`) and an optional network CI
-link on subnets. A v6 database also receives the v7 IP planner tables. A v5
-database also receives the v6 host-fact migration: agent IP address, serial
-number, CPU, memory, and kernel fields, plus a `kernel_version` attribute on the
-seeded compute CI types. v0.7.3 did not change the schema; a v0.7.0, v0.7.1, or
-v0.7.2 database opens with the v6/v7/v8 migrations. v0.7.0 migrated the database
-from schema version 4 to version 5. It added the application inventory agent
-tables, the Linux server package, and authenticated server mode. Existing
-databases open normally and keep the same passphrase. A pre-migration backup is
-created and its path is shown after opening. Server accounts remain stored
-inside the same encrypted database under `app_meta`; a normal backup includes
-them. The desktop client remains local unless `CMDB_SERVER_URL` is set.
+Schema version 9 is current. A v8 database opens with a one-time migration that
+adds the vulnerability assessment tables (`cve_sources`, `cve_advisories`,
+`cve_matches`, and `cve_match_events`) and the agent `source_package` and
+`source_version` columns. Existing inventory, relationships, diagrams, scans,
+authentication, agents, IP plan, and audit data are preserved. Update agents as
+well so Debian hosts report dpkg source-package metadata; existing agent rows
+fall back to binary package names until their next report. A v7 database also
+receives the v8 migration that adds multi-port service records
+(`ip_address_ports`) and an optional network CI link on subnets. A v6 database
+also receives the v7 IP planner tables. A v5 database also receives the v6
+host-fact migration: agent IP address, serial number, CPU, memory, and kernel
+fields, plus a `kernel_version` attribute on the seeded compute CI types. v0.7.3
+released schema v8; a v0.7.0, v0.7.1, or v0.7.2 database opens with the
+v6/v7/v8/v9 migrations. v0.7.0 migrated the database from schema version 4 to
+version 5. It added the application inventory agent tables, the Linux server
+package, and authenticated server mode. Existing databases open normally and
+keep the same passphrase. A pre-migration backup is created and its path is
+shown after opening. Server accounts remain stored inside the same encrypted
+database under `app_meta`; a normal backup includes them. The desktop client
+remains local unless `CMDB_SERVER_URL` is set.
 
 v0.6.0 migrated the database from schema version 3 to version 4. It added
 relationship impact classes, new management/monitoring/provider relationship
@@ -629,6 +645,12 @@ password vault instead.
   per-host token enrollment, revocable access, current software, a bounded
   added/removed/updated timeline, optional CI linking with a one-shot
   **Fill CI from agent** action, and a dedicated Applications view.
+- **Vulnerability assessment** for Ubuntu, Debian, and Red Hat Enterprise Linux
+  agents: scheduled HTTPS sync of public distro OVAL/OSV feeds plus CISA KEV and
+  FIRST EPSS enrichment, package version matching with fixed/installed versions
+  and evidence, a dedicated **Vulnerabilities** tab (By CI and By CVE),
+  unassessed coverage for other CIs, triage statuses audited with per-match
+  history, source status, administrator **Sync now**, and PDF/CSV/JSON reports.
 - **IP planner** for IPv4 and IPv6: named subnets with CIDR, gateway, VLAN,
   description, and an optional network CI; single addresses and inclusive
   ranges; DHCP pool, DHCP reservation, and static/hard-set assignment modes;
@@ -653,7 +675,8 @@ password vault instead.
 - **Last database and recent database list**, stored in a per-user config file
   without the passphrase.
 - **CSV/JSON export** for CI inventory, relationships, a full snapshot, the IP
-  plan, and a **HIBP Linux host feed** with `cmdb_ci_id` links and no secrets.
+  plan, vulnerability PDF/CSV/JSON reports, and a **HIBP Linux host feed** with
+  `cmdb_ci_id` links and no secrets.
 - **Audit log viewer** with hash-chain verification.
 - Append-only audit log with a hash chain.
 - **Desktop executables embed the UI**: a Linux ELF and a Windows EXE contain the
@@ -895,11 +918,12 @@ The Linux package provides a Go `cmdb-server` and the C `cmdb-rpc` bridge:
   user sessions; enrollment tokens are administrator-issued and single-use.
 
 Authentication state is JSON in `app_meta`; schema v5 added the agent inventory
-tables, schema v6 adds reported host facts, schema v7 adds the IP planner
-tables, and schema v8 adds multi-port IP records and the subnet-to-network-CI
-link, but user authentication state stays in that JSON document. Sessions are
-memory-only. The desktop client does not start the server automatically, and
-Windows server support is future work. See
+tables, schema v6 added reported host facts, schema v7 added the IP planner
+tables, schema v8 added multi-port IP records and the subnet-to-network-CI
+link, and schema v9 adds vulnerability assessment tables and agent source
+package fields, but user authentication state stays in that JSON document.
+Sessions are memory-only. The desktop client does not start the server
+automatically, and Windows server support is future work. See
 [`docs/authentication.md`](docs/authentication.md) for architecture, flags,
 storage, and API, and [`docs/server.md`](docs/server.md) for the deployment runbook.
 
@@ -935,7 +959,8 @@ Before go-live:
 | Availability | One process, one database, no clustering/HA | Plan a maintenance window for restarts and backups. |
 | Concurrency | All API requests are serialized | A long import, scan operation, or audit verification blocks other users. |
 | Backup | Offline copy only; no online API | Stop the service, copy `.cmdb` + `.meta`, restart. Test restore. |
-| Export | Export/save operations are blocked in server mode | There is currently no browser download of inventory or `.drawio` files. |
+| Export | Generic export/save operations are blocked in server mode | Vulnerability reports download through the authenticated `/api/v1/cve/report` endpoint; there is no browser download of inventory or `.drawio` files. |
+| Vulnerabilities | Server pulls public feeds over HTTPS on a schedule (default 6h; `0` disables); matches are in the encrypted database; administrators can trigger **Sync now** | Allow egress to the documented feed hosts or disable sync; review Phase 1 platform/source limits and update agents for Debian source-package metadata. |
 | Accounts | First admin + admin-created users, including additional admins; delete and credential reset | Self-delete and deleting the last enabled administrator are blocked; there is no admin demotion after creation. |
 | MFA | TOTP and at least one unused recovery code are required before inventory access | Enroll during first login; the server blocks inventory until both are present. |
 | Passwords | Admin-created/reset passwords are temporary and force a change | The administrator knows the temporary password; the user must replace it before inventory access. |
@@ -1157,6 +1182,37 @@ msiexec /i .\cmdb-lite-agent-0.7.3-windows-x64.msi /qn `
 MSI properties can appear in installation logs. Use a short-lived one-time token
 and revoke it if the log is retained; for high-security deployments, run the
 installed `cmdb-agent.exe enroll` after installation instead.
+
+## Vulnerability assessment
+
+The **Vulnerabilities** tab is available in desktop-local and server mode. The
+database always lists every CI: **By CI** is the default view, and CIs without
+an active linked agent, supported package inventory, or synchronized feed show
+**Unassessed** with the reason. **By CVE** groups active matches by advisory and
+shows severity, CVSS, KEV/EPSS enrichment, affected hosts, and status counts.
+Open any CVE for its advisory description, references, package evidence, and
+per-match status/history controls.
+
+Statuses are `open`, `acknowledged`, `false_positive`, `ignored`, and `resolved`.
+Every manual change is written to the audit log and match history. Automatic
+sync transitions record `imported`, `resolved`, `reopened`, and `reappeared`
+events; a failed sync keeps previous matches and records the source error.
+
+`cmdb-server` pulls and parses public feeds for supported Ubuntu, Debian, and
+Red Hat Enterprise Linux releases, enriches matching CVEs with CISA KEV and
+FIRST EPSS, and imports normalized results in a transaction. Only public feed
+GETs leave the server; no inventory or CMDB data is uploaded. Phase 1 matches
+DEB/RPM package versions; Fedora, Kali, Windows, and generic CI
+product/version attributes remain unassessed. The default schedule is every 6
+hours (`--cve-sync-interval`, 1h–168h; `0` disables) with an immediate attempt
+on startup and administrator **Sync now** in server mode. Debian source-package
+matching needs the updated agent's dpkg `Source` fields.
+
+PDF, CSV, and JSON reports include all CIs and active matches. Desktop-local
+mode saves through the native file dialog; server mode downloads through the
+authenticated `/api/v1/cve/report` endpoint. Reports are plaintext and audited.
+See [`docs/vulnerabilities.md`](docs/vulnerabilities.md) for exact feed URLs,
+matching rules, limitations, schema tables, and report columns.
 
 ## Import file formats
 
@@ -1871,7 +1927,10 @@ GitHub Actions Windows runner.
   model, service/OS detection, persisted staging, matching/merge review, and
   troubleshooting.
 - [`docs/backup.md`](docs/backup.md) — in-app encrypted backup and restore.
-- [`docs/export.md`](docs/export.md) — CSV and JSON export formats.
+- [`docs/export.md`](docs/export.md) — CSV/JSON export formats and vulnerability
+  report downloads.
+- [`docs/vulnerabilities.md`](docs/vulnerabilities.md) — CVE feed sources,
+  package-version matching, coverage, status workflow, reports, and schedule.
 - [`docs/hibp.md`](docs/hibp.md) — HIBP Linux host export and current importer
   limitations.
 - [`docs/audit.md`](docs/audit.md) — audit viewer and chain verification.
@@ -1969,17 +2028,25 @@ cmdb_tests                       ok
 ```
 
 `cmdb_server_tests` runs the Go unit tests (`auth_test.go`, `server_test.go`,
-`agent_test.go`). `cmdb_agent_tests` runs the agent Go tests, including the
-dpkg/RPM parsers, config permissions, HTTP enrollment/report contract, and
-token/validation logic. The development validation also exercised a
-fresh-database end-to-end flow (first-run setup, mandatory TOTP enrollment,
-mandatory recovery codes, forced password change, login/MFA/recovery, one-admin
-guard, restart/session invalidation, and `--reset-auth`) plus a >1 MiB
-server-mode import through `/api/v1/rpc`. An end-to-end agent flow was also
-validated: enrollment-token creation, agent enrollment, 1,188-package report,
-current-software retrieval, a diff report with add/remove/update events, and
-history retrieval. Those HTTP integration flows are **not yet committed as
-automated tests**, so this remains a regression risk.
+`agent_test.go`, `cve_test.go`, `cve_report_test.go`). The CVE tests cover
+Debian/RPM version ordering, CVSS v3 scoring, OVAL and OSV parser/matching
+fixtures, target detection, and report format validation. The C suite
+`test_cve` covers feed import, status/history/audit behavior, coverage
+assessment, CSV/JSON/PDF exports, PDF pagination, and the CVE API handlers.
+`cmdb_agent_tests` runs the agent Go tests, including the dpkg/RPM parsers,
+config permissions, HTTP enrollment/report contract, and token/validation logic.
+The development validation also exercised a fresh-database end-to-end flow
+(first-run setup, mandatory TOTP enrollment, mandatory recovery codes, forced
+password change, login/MFA/recovery, one-admin guard, restart/session
+invalidation, and `--reset-auth`) plus a >1 MiB server-mode import through
+`/api/v1/rpc`. An end-to-end agent flow was also validated: enrollment-token
+creation, agent enrollment, 1,188-package report, current-software retrieval, a
+diff report with add/remove/update events, and history retrieval. A live CVE
+flow was validated against the public Ubuntu OVAL, CISA KEV, and FIRST EPSS
+feeds: agent report, administrator **Sync now**, 55 matched OpenSSL advisories,
+status change/history, and PDF/CSV/JSON server report downloads. Those HTTP
+integration flows are **not yet committed as automated tests**, so this remains
+a regression risk.
 
 The Go server and agent build with Go 1.22+ (the modules declare 1.22; CI
 installs Ubuntu 24.04's `golang-go`) and are linked with `CGO_ENABLED=0`. The

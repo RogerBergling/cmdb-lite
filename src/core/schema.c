@@ -236,6 +236,8 @@ static const char agents_schema_sql[] =
   "  version TEXT NOT NULL DEFAULT '',\n"
   "  publisher TEXT NOT NULL DEFAULT '',\n"
   "  source TEXT NOT NULL DEFAULT '',\n"
+  "  source_package TEXT NOT NULL DEFAULT '',\n"
+  "  source_version TEXT NOT NULL DEFAULT '',\n"
   "  architecture TEXT NOT NULL DEFAULT '',\n"
   "  install_date TEXT NOT NULL DEFAULT '',\n"
   "  install_location TEXT NOT NULL DEFAULT '',\n"
@@ -322,6 +324,78 @@ static const char ipam_schema_sql[] =
   "BEGIN\n"
   "  UPDATE ip_subnets SET network_ci_id = '' WHERE network_ci_id = OLD.id;\n"
   "END;\n";
+
+static const char cve_schema_sql[] =
+  "CREATE TABLE IF NOT EXISTS cve_sources (\n"
+  "  id TEXT PRIMARY KEY NOT NULL,\n"
+  "  name TEXT NOT NULL DEFAULT '',\n"
+  "  kind TEXT NOT NULL DEFAULT '',\n"
+  "  url TEXT NOT NULL DEFAULT '',\n"
+  "  status TEXT NOT NULL DEFAULT 'never',\n"
+  "  last_error TEXT NOT NULL DEFAULT '',\n"
+  "  last_sync_at TEXT NOT NULL DEFAULT '',\n"
+  "  last_modified TEXT NOT NULL DEFAULT '',\n"
+  "  checksum TEXT NOT NULL DEFAULT '',\n"
+  "  advisory_count INTEGER NOT NULL DEFAULT 0,\n"
+  "  match_count INTEGER NOT NULL DEFAULT 0,\n"
+  "  duration_ms INTEGER NOT NULL DEFAULT 0,\n"
+  "  updated_at TEXT NOT NULL\n"
+  ");\n"
+  "CREATE TABLE IF NOT EXISTS cve_advisories (\n"
+  "  cve_id TEXT PRIMARY KEY NOT NULL,\n"
+  "  title TEXT NOT NULL DEFAULT '',\n"
+  "  description TEXT NOT NULL DEFAULT '',\n"
+  "  severity TEXT NOT NULL DEFAULT 'unknown',\n"
+  "  cvss_score REAL NOT NULL DEFAULT 0,\n"
+  "  cvss_vector TEXT NOT NULL DEFAULT '',\n"
+  "  published TEXT NOT NULL DEFAULT '',\n"
+  "  modified TEXT NOT NULL DEFAULT '',\n"
+  "  kev INTEGER NOT NULL DEFAULT 0 CHECK (kev IN (0,1)),\n"
+  "  epss REAL NOT NULL DEFAULT 0,\n"
+  "  references_json TEXT NOT NULL DEFAULT '[]',\n"
+  "  source_id TEXT NOT NULL DEFAULT '',\n"
+  "  updated_at TEXT NOT NULL\n"
+  ");\n"
+  "CREATE TABLE IF NOT EXISTS cve_matches (\n"
+  "  id TEXT PRIMARY KEY NOT NULL,\n"
+  "  cve_id TEXT NOT NULL REFERENCES cve_advisories(cve_id) ON DELETE CASCADE,\n"
+  "  source_id TEXT NOT NULL DEFAULT '',\n"
+  "  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,\n"
+  "  app_key TEXT NOT NULL,\n"
+  "  package_name TEXT NOT NULL DEFAULT '',\n"
+  "  package_version TEXT NOT NULL DEFAULT '',\n"
+  "  package_source TEXT NOT NULL DEFAULT '',\n"
+  "  source_package TEXT NOT NULL DEFAULT '',\n"
+  "  fixed_version TEXT NOT NULL DEFAULT '',\n"
+  "  confidence TEXT NOT NULL DEFAULT 'high',\n"
+  "  evidence TEXT NOT NULL DEFAULT '',\n"
+  "  status TEXT NOT NULL DEFAULT 'open'\n"
+  "    CHECK (status IN ('open','acknowledged','false_positive','ignored','resolved')),\n"
+  "  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),\n"
+  "  note TEXT NOT NULL DEFAULT '',\n"
+  "  first_seen_at TEXT NOT NULL,\n"
+  "  last_seen_at TEXT NOT NULL,\n"
+  "  updated_at TEXT NOT NULL,\n"
+  "  UNIQUE(cve_id, source_id, agent_id, app_key)\n"
+  ");\n"
+  "CREATE INDEX IF NOT EXISTS idx_cve_matches_agent\n"
+  "  ON cve_matches(agent_id, active);\n"
+  "CREATE INDEX IF NOT EXISTS idx_cve_matches_cve\n"
+  "  ON cve_matches(cve_id);\n"
+  "CREATE INDEX IF NOT EXISTS idx_cve_matches_source\n"
+  "  ON cve_matches(source_id);\n"
+  "CREATE TABLE IF NOT EXISTS cve_match_events (\n"
+  "  id INTEGER PRIMARY KEY AUTOINCREMENT,\n"
+  "  match_id TEXT NOT NULL REFERENCES cve_matches(id) ON DELETE CASCADE,\n"
+  "  ts TEXT NOT NULL,\n"
+  "  actor TEXT NOT NULL DEFAULT '',\n"
+  "  old_status TEXT NOT NULL DEFAULT '',\n"
+  "  new_status TEXT NOT NULL DEFAULT '',\n"
+  "  note TEXT NOT NULL DEFAULT '',\n"
+  "  event_type TEXT NOT NULL DEFAULT ''\n"
+  ");\n"
+  "CREATE INDEX IF NOT EXISTS idx_cve_match_events_match\n"
+  "  ON cve_match_events(match_id, id);\n";
 
 typedef struct {
   const char *id;
@@ -523,7 +597,10 @@ int cmdb_schema_create(cmdb_db_t *db, cmdb_error_t *err) {
   if (cmdb_db_exec(db, agents_schema_sql, err) != 0) {
     return -1;
   }
-  return cmdb_db_exec(db, ipam_schema_sql, err);
+  if (cmdb_db_exec(db, ipam_schema_sql, err) != 0) {
+    return -1;
+  }
+  return cmdb_db_exec(db, cve_schema_sql, err);
 }
 
 int cmdb_schema_meta_set(cmdb_db_t *db, const char *key, const char *value,
@@ -1177,6 +1254,31 @@ static int schema_migrate_v8(cmdb_db_t *db, cmdb_error_t *err) {
                       err);
 }
 
+static int schema_migrate_v9(cmdb_db_t *db, cmdb_error_t *err) {
+  static const char *columns[] = {"source_package", "source_version"};
+  size_t i;
+
+  for (i = 0; i < sizeof(columns) / sizeof(columns[0]); i++) {
+    int exists = 0;
+    char sql[256];
+    if (schema_table_column_exists(db, "agent_apps", columns[i], &exists,
+                                   err) != 0) {
+      return -1;
+    }
+    if (exists) {
+      continue;
+    }
+    (void)snprintf(sql, sizeof(sql),
+                   "ALTER TABLE agent_apps ADD COLUMN %s TEXT NOT NULL "
+                   "DEFAULT '';",
+                   columns[i]);
+    if (cmdb_db_exec(db, sql, err) != 0) {
+      return -1;
+    }
+  }
+  return cmdb_db_exec(db, cve_schema_sql, err);
+}
+
 int cmdb_schema_migrate(cmdb_db_t *db, cmdb_error_t *err) {
   char value[64];
   int version = 0;
@@ -1272,6 +1374,12 @@ int cmdb_schema_migrate(cmdb_db_t *db, cmdb_error_t *err) {
   }
   if (version < 8) {
     if (schema_migrate_v8(db, err) != 0) {
+      (void)cmdb_db_rollback(db, NULL);
+      return -1;
+    }
+  }
+  if (version < 9) {
+    if (schema_migrate_v9(db, err) != 0) {
       (void)cmdb_db_rollback(db, NULL);
       return -1;
     }

@@ -7,6 +7,7 @@
 #include "cmdb/audit.h"
 #include "cmdb/categories.h"
 #include "cmdb/ci.h"
+#include "cmdb/cve.h"
 #include "cmdb/diagram.h"
 #include "cmdb/drawio.h"
 #include "cmdb/export.h"
@@ -1878,6 +1879,21 @@ static cJSON *handle_export_save(cmdb_app_t *app, cJSON *params,
     filter_name = "JSON files";
     pattern = "*.json";
     suggested = "ip-plan.json";
+  } else if (strcmp(kind_text, "cve_csv") == 0) {
+    kind = CMDB_EXPORT_CVE_CSV;
+    filter_name = "CSV files";
+    pattern = "*.csv";
+    suggested = "vulnerability-report.csv";
+  } else if (strcmp(kind_text, "cve_json") == 0) {
+    kind = CMDB_EXPORT_CVE_JSON;
+    filter_name = "JSON files";
+    pattern = "*.json";
+    suggested = "vulnerability-report.json";
+  } else if (strcmp(kind_text, "cve_pdf") == 0) {
+    kind = CMDB_EXPORT_CVE_PDF;
+    filter_name = "PDF files";
+    pattern = "*.pdf";
+    suggested = "vulnerability-report.pdf";
   } else if (strcmp(kind_text, "hibp_csv") == 0) {
     is_hibp = 1;
     filter_name = "CSV files";
@@ -1897,7 +1913,8 @@ static cJSON *handle_export_save(cmdb_app_t *app, cJSON *params,
     }
   } else {
     cmdb_error_set(err, CMDB_ERR_VALIDATION,
-                   "kind must be ci_csv, rel_csv, json, ipam_csv, ipam_json, or hibp_csv");
+                   "kind must be ci_csv, rel_csv, json, ipam_csv, ipam_json, "
+                   "cve_csv, cve_json, cve_pdf, or hibp_csv");
     return NULL;
   }
   if (app->host.choose_file == NULL) {
@@ -3267,6 +3284,8 @@ static cJSON *agent_app_to_json(const cmdb_agent_app_t *app) {
   cJSON_AddStringToObject(obj, "version", app->version);
   cJSON_AddStringToObject(obj, "publisher", app->publisher);
   cJSON_AddStringToObject(obj, "source", app->source);
+  cJSON_AddStringToObject(obj, "source_package", app->source_package);
+  cJSON_AddStringToObject(obj, "source_version", app->source_version);
   cJSON_AddStringToObject(obj, "architecture", app->architecture);
   cJSON_AddStringToObject(obj, "install_date", app->install_date);
   cJSON_AddStringToObject(obj, "install_location", app->install_location);
@@ -3411,6 +3430,10 @@ static int parse_agent_apps(cJSON *params, cmdb_agent_app_t **out,
                            sizeof(app->publisher), 0, err) != 0 ||
         get_bounded_string(child, "source", app->source,
                            sizeof(app->source), 0, err) != 0 ||
+        get_bounded_string(child, "source_package", app->source_package,
+                           sizeof(app->source_package), 0, err) != 0 ||
+        get_bounded_string(child, "source_version", app->source_version,
+                           sizeof(app->source_version), 0, err) != 0 ||
         get_bounded_string(child, "architecture", app->architecture,
                            sizeof(app->architecture), 0, err) != 0 ||
         get_bounded_string(child, "install_date", app->install_date,
@@ -4419,6 +4442,390 @@ static cJSON *handle_ipam_address_delete(cmdb_app_t *app, cJSON *params,
   return result;
 }
 
+static cJSON *cve_source_to_json(const cmdb_cve_source_t *source) {
+  cJSON *obj = cJSON_CreateObject();
+  if (obj == NULL) {
+    return NULL;
+  }
+  cJSON_AddStringToObject(obj, "id", source->id);
+  cJSON_AddStringToObject(obj, "name", source->name);
+  cJSON_AddStringToObject(obj, "kind", source->kind);
+  cJSON_AddStringToObject(obj, "url", source->url);
+  cJSON_AddStringToObject(obj, "status", source->status);
+  cJSON_AddStringToObject(obj, "last_error", source->last_error);
+  cJSON_AddStringToObject(obj, "last_sync_at", source->last_sync_at);
+  cJSON_AddStringToObject(obj, "last_modified", source->last_modified);
+  cJSON_AddStringToObject(obj, "checksum", source->checksum);
+  cJSON_AddNumberToObject(obj, "advisory_count", (double)source->advisory_count);
+  cJSON_AddNumberToObject(obj, "match_count", (double)source->match_count);
+  cJSON_AddNumberToObject(obj, "duration_ms", (double)source->duration_ms);
+  cJSON_AddStringToObject(obj, "updated_at", source->updated_at);
+  return obj;
+}
+
+static cJSON *cve_match_to_json(const cmdb_cve_match_t *match) {
+  cJSON *obj = cJSON_CreateObject();
+  if (obj == NULL) {
+    return NULL;
+  }
+  cJSON_AddStringToObject(obj, "id", match->id);
+  cJSON_AddStringToObject(obj, "cve_id", match->cve_id);
+  cJSON_AddStringToObject(obj, "title", match->title);
+  cJSON_AddStringToObject(obj, "severity", match->severity);
+  cJSON_AddNumberToObject(obj, "cvss_score", match->cvss_score);
+  cJSON_AddStringToObject(obj, "cvss_vector", match->cvss_vector);
+  cJSON_AddStringToObject(obj, "published", match->published);
+  cJSON_AddStringToObject(obj, "modified", match->modified);
+  cJSON_AddBoolToObject(obj, "kev", match->kev);
+  cJSON_AddNumberToObject(obj, "epss", match->epss);
+  cJSON_AddStringToObject(obj, "source_id", match->source_id);
+  cJSON_AddStringToObject(obj, "source_name", match->source_name);
+  cJSON_AddStringToObject(obj, "agent_id", match->agent_id);
+  cJSON_AddStringToObject(obj, "agent_display_name",
+                          match->agent_display_name);
+  cJSON_AddStringToObject(obj, "hostname", match->hostname);
+  cJSON_AddStringToObject(obj, "ci_id", match->ci_id);
+  cJSON_AddStringToObject(obj, "ci_name", match->ci_name);
+  cJSON_AddStringToObject(obj, "ci_type_name", match->ci_type_name);
+  cJSON_AddStringToObject(obj, "app_key", match->app_key);
+  cJSON_AddStringToObject(obj, "package_name", match->package_name);
+  cJSON_AddStringToObject(obj, "package_version", match->package_version);
+  cJSON_AddStringToObject(obj, "package_source", match->package_source);
+  cJSON_AddStringToObject(obj, "source_package", match->source_package);
+  cJSON_AddStringToObject(obj, "fixed_version", match->fixed_version);
+  cJSON_AddStringToObject(obj, "confidence", match->confidence);
+  cJSON_AddStringToObject(obj, "evidence", match->evidence);
+  cJSON_AddStringToObject(obj, "status", match->status);
+  cJSON_AddBoolToObject(obj, "active", match->active);
+  cJSON_AddStringToObject(obj, "note", match->note);
+  cJSON_AddStringToObject(obj, "first_seen_at", match->first_seen_at);
+  cJSON_AddStringToObject(obj, "last_seen_at", match->last_seen_at);
+  cJSON_AddStringToObject(obj, "updated_at", match->updated_at);
+  return obj;
+}
+
+static cJSON *handle_cve_import_file(cmdb_app_t *app, cJSON *params,
+                                     cmdb_error_t *err) {
+  const char *path = NULL;
+  cJSON *result;
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "path", &path, 1, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_cve_import_file(app->db, path, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  if (result != NULL) {
+    cJSON_AddBoolToObject(result, "imported", 1);
+  }
+  return result;
+}
+
+static cJSON *handle_cve_sources_list(cmdb_app_t *app, cmdb_error_t *err) {
+  cmdb_cve_source_t *sources = NULL;
+  size_t count = 0;
+  size_t i;
+  cJSON *result = cJSON_CreateObject();
+  cJSON *items = cJSON_CreateArray();
+
+  if (result == NULL || items == NULL) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot create CVE source list");
+    return NULL;
+  }
+  if (cmdb_cve_sources_list(app->db, &sources, &count, err) != 0) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    return NULL;
+  }
+  for (i = 0; i < count; i++) {
+    cJSON *item = cve_source_to_json(&sources[i]);
+    if (item != NULL) {
+      cJSON_AddItemToArray(items, item);
+    }
+  }
+  cmdb_cve_sources_free(sources);
+  cJSON_AddItemToObject(result, "items", items);
+  return result;
+}
+
+static cJSON *handle_cve_matches_list(cmdb_app_t *app, cJSON *params,
+                                      cmdb_error_t *err) {
+  int include_inactive = 0;
+  cmdb_cve_match_t *matches = NULL;
+  size_t count = 0;
+  size_t i;
+  cJSON *result = cJSON_CreateObject();
+  cJSON *items = cJSON_CreateArray();
+
+  if (params != NULL &&
+      get_bool(params, "include_inactive", 0, &include_inactive, err) != 0) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    return NULL;
+  }
+  if (result == NULL || items == NULL) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot create CVE match list");
+    return NULL;
+  }
+  if (cmdb_cve_matches_list(app->db, include_inactive, &matches, &count,
+                            err) != 0) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    return NULL;
+  }
+  for (i = 0; i < count; i++) {
+    cJSON *item = cve_match_to_json(&matches[i]);
+    if (item != NULL) {
+      cJSON_AddItemToArray(items, item);
+    }
+  }
+  cmdb_cve_matches_free(matches);
+  cJSON_AddItemToObject(result, "items", items);
+  return result;
+}
+
+static cJSON *handle_cve_advisory_get(cmdb_app_t *app, cJSON *params,
+                                      cmdb_error_t *err) {
+  const char *cve_id = NULL;
+  cmdb_cve_advisory_t advisory;
+  cJSON *result;
+  cJSON *refs;
+  cJSON *parsed;
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "cve_id", &cve_id, 1, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_cve_advisory_get(app->db, cve_id, &advisory, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  if (result == NULL) {
+    cmdb_cve_advisory_free(&advisory);
+    cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot create CVE advisory");
+    return NULL;
+  }
+  cJSON_AddStringToObject(result, "cve_id", advisory.cve_id);
+  cJSON_AddStringToObject(result, "title", advisory.title);
+  cJSON_AddStringToObject(result, "description",
+                          advisory.description != NULL ? advisory.description : "");
+  cJSON_AddStringToObject(result, "severity", advisory.severity);
+  cJSON_AddNumberToObject(result, "cvss_score", advisory.cvss_score);
+  cJSON_AddStringToObject(result, "cvss_vector", advisory.cvss_vector);
+  cJSON_AddStringToObject(result, "published", advisory.published);
+  cJSON_AddStringToObject(result, "modified", advisory.modified);
+  cJSON_AddBoolToObject(result, "kev", advisory.kev);
+  cJSON_AddNumberToObject(result, "epss", advisory.epss);
+  cJSON_AddStringToObject(result, "source_id", advisory.source_id);
+  cJSON_AddStringToObject(result, "updated_at", advisory.updated_at);
+  refs = cJSON_CreateArray();
+  parsed = advisory.references_json != NULL
+             ? cJSON_Parse(advisory.references_json)
+             : NULL;
+  if (parsed != NULL && cJSON_IsArray(parsed)) {
+    cJSON *item;
+    cJSON_ArrayForEach(item, parsed) {
+      cJSON *copy = cJSON_Duplicate(item, 1);
+      if (copy != NULL) {
+        cJSON_AddItemToArray(refs, copy);
+      }
+    }
+  }
+  cJSON_Delete(parsed);
+  cJSON_AddItemToObject(result, "references", refs);
+  cmdb_cve_advisory_free(&advisory);
+  return result;
+}
+
+static cJSON *handle_cve_match_set_status(cmdb_app_t *app, cJSON *params,
+                                          cmdb_error_t *err) {
+  const char *id = NULL;
+  const char *status = NULL;
+  const char *note = "";
+  cJSON *result;
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "id", &id, 1, err) != 0 ||
+      get_string(params, "status", &status, 1, err) != 0 ||
+      get_string(params, "note", &note, 0, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_cve_match_set_status(app->db, id, status, note, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  if (result != NULL) {
+    cJSON_AddStringToObject(result, "id", id);
+    cJSON_AddStringToObject(result, "status", status);
+  }
+  return result;
+}
+
+static cJSON *handle_cve_match_events(cmdb_app_t *app, cJSON *params,
+                                      cmdb_error_t *err) {
+  const char *id = NULL;
+  cmdb_cve_event_t *events = NULL;
+  size_t count = 0;
+  size_t i;
+  cJSON *result = cJSON_CreateObject();
+  cJSON *items = cJSON_CreateArray();
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "id", &id, 1, err) != 0) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    return NULL;
+  }
+  if (result == NULL || items == NULL) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot create CVE match events");
+    return NULL;
+  }
+  if (cmdb_cve_match_events(app->db, id, &events, &count, err) != 0) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    return NULL;
+  }
+  for (i = 0; i < count; i++) {
+    cJSON *item = cJSON_CreateObject();
+    if (item != NULL) {
+      cJSON_AddNumberToObject(item, "id", (double)events[i].id);
+      cJSON_AddStringToObject(item, "match_id", events[i].match_id);
+      cJSON_AddStringToObject(item, "ts", events[i].ts);
+      cJSON_AddStringToObject(item, "actor", events[i].actor);
+      cJSON_AddStringToObject(item, "old_status", events[i].old_status);
+      cJSON_AddStringToObject(item, "new_status", events[i].new_status);
+      cJSON_AddStringToObject(item, "note", events[i].note);
+      cJSON_AddStringToObject(item, "event_type", events[i].event_type);
+      cJSON_AddItemToArray(items, item);
+    }
+  }
+  cmdb_cve_events_free(events);
+  cJSON_AddItemToObject(result, "items", items);
+  return result;
+}
+
+static cJSON *cve_assessment_to_json(const cmdb_cve_ci_assessment_t *item) {
+  cJSON *obj = cJSON_CreateObject();
+  if (obj == NULL) {
+    return NULL;
+  }
+  cJSON_AddStringToObject(obj, "id", item->ci_id);
+  cJSON_AddStringToObject(obj, "name", item->ci_name);
+  cJSON_AddStringToObject(obj, "type_name", item->ci_type_name);
+  cJSON_AddStringToObject(obj, "environment", item->environment);
+  cJSON_AddStringToObject(obj, "status", item->status);
+  cJSON_AddStringToObject(obj, "assessment", item->assessment);
+  cJSON_AddStringToObject(obj, "reason", item->reason);
+  cJSON_AddStringToObject(obj, "agent_id", item->agent_id);
+  cJSON_AddStringToObject(obj, "agent_display_name",
+                          item->agent_display_name);
+  cJSON_AddStringToObject(obj, "hostname", item->hostname);
+  cJSON_AddStringToObject(obj, "os_name", item->os_name);
+  cJSON_AddStringToObject(obj, "os_version", item->os_version);
+  cJSON_AddStringToObject(obj, "last_report_at", item->last_report_at);
+  cJSON_AddNumberToObject(obj, "match_count", (double)item->match_count);
+  return obj;
+}
+
+static cJSON *handle_cve_assessments_list(cmdb_app_t *app,
+                                          cmdb_error_t *err) {
+  cmdb_cve_ci_assessment_t *assessments = NULL;
+  size_t count = 0;
+  size_t i;
+  cJSON *result = cJSON_CreateObject();
+  cJSON *items = cJSON_CreateArray();
+
+  if (result == NULL || items == NULL) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    cmdb_error_set(err, CMDB_ERR_INTERNAL,
+                   "Cannot create CVE assessment list");
+    return NULL;
+  }
+  if (cmdb_cve_assessments_list(app->db, &assessments, &count, err) != 0) {
+    cJSON_Delete(result);
+    cJSON_Delete(items);
+    return NULL;
+  }
+  for (i = 0; i < count; i++) {
+    cJSON *item = cve_assessment_to_json(&assessments[i]);
+    if (item != NULL) {
+      cJSON_AddItemToArray(items, item);
+    }
+  }
+  cmdb_cve_assessments_free(assessments);
+  cJSON_AddItemToObject(result, "items", items);
+  return result;
+}
+
+static cJSON *handle_cve_export_file(cmdb_app_t *app, cJSON *params,
+                                     cmdb_error_t *err) {
+  const char *format = NULL;
+  const char *path = NULL;
+  cmdb_export_kind_t kind;
+  const char *db_path;
+  char *meta_path;
+  cJSON *detail;
+  char *json;
+  cJSON *result;
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "format", &format, 1, err) != 0 ||
+      get_string(params, "path", &path, 1, err) != 0) {
+    return NULL;
+  }
+  if (strcmp(format, "csv") == 0) {
+    kind = CMDB_EXPORT_CVE_CSV;
+  } else if (strcmp(format, "json") == 0) {
+    kind = CMDB_EXPORT_CVE_JSON;
+  } else if (strcmp(format, "pdf") == 0) {
+    kind = CMDB_EXPORT_CVE_PDF;
+  } else {
+    cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                   "format must be csv, json, or pdf");
+    return NULL;
+  }
+  db_path = cmdb_db_path(app->db);
+  meta_path = cmdb_path_meta(db_path);
+  if ((meta_path != NULL && strcmp(path, meta_path) == 0) ||
+      (db_path != NULL && strcmp(path, db_path) == 0)) {
+    free(meta_path);
+    cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                   "Report path conflicts with the encrypted database");
+    return NULL;
+  }
+  free(meta_path);
+  if (cmdb_export_save(app->db, kind, path, err) != 0) {
+    return NULL;
+  }
+  detail = cJSON_CreateObject();
+  if (detail != NULL) {
+    cJSON_AddStringToObject(detail, "kind", "cve_report");
+    cJSON_AddStringToObject(detail, "format", format);
+    json = cJSON_PrintUnformatted(detail);
+    cJSON_Delete(detail);
+    if (json != NULL) {
+      (void)cmdb_audit_add(app->db, cmdb_audit_actor(), "export",
+                           "cve_report", format, json, NULL);
+      free(json);
+    }
+  }
+  result = cJSON_CreateObject();
+  if (result != NULL) {
+    cJSON_AddBoolToObject(result, "exported", 1);
+    cJSON_AddStringToObject(result, "format", format);
+  }
+  return result;
+}
+
 cJSON *cmdb_api_handle(cmdb_app_t *app, cJSON *request) {
   cJSON *params;
   cJSON *id;
@@ -4592,6 +4999,38 @@ cJSON *cmdb_api_handle(cmdb_app_t *app, cJSON *request) {
   } else if (strcmp(method, "ipam.address_delete") == 0) {
     if (require_db(app, &err) == 0) {
       result = handle_ipam_address_delete(app, params, &err);
+    }
+  } else if (strcmp(method, "cve.import_file") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_cve_import_file(app, params, &err);
+    }
+  } else if (strcmp(method, "cve.sources_list") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_cve_sources_list(app, &err);
+    }
+  } else if (strcmp(method, "cve.matches_list") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_cve_matches_list(app, params, &err);
+    }
+  } else if (strcmp(method, "cve.advisory_get") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_cve_advisory_get(app, params, &err);
+    }
+  } else if (strcmp(method, "cve.match_set_status") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_cve_match_set_status(app, params, &err);
+    }
+  } else if (strcmp(method, "cve.match_events") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_cve_match_events(app, params, &err);
+    }
+  } else if (strcmp(method, "cve.assessments_list") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_cve_assessments_list(app, &err);
+    }
+  } else if (strcmp(method, "cve.export_file") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_cve_export_file(app, params, &err);
     }
   } else if (strcmp(method, "graph.dependencies") == 0) {
     if (require_db(app, &err) == 0) {

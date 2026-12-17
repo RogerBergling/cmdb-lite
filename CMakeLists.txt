@@ -234,6 +234,7 @@ add_library(cmdb_core STATIC
   src/core/categories.c
   src/core/ci.c
   src/core/crypto.c
+  src/core/cve.c
   src/core/db.c
   src/core/diagram.c
   src/core/drawio.c
@@ -244,6 +245,7 @@ add_library(cmdb_core STATIC
   src/core/ipam.c
   src/core/json_util.c
   src/core/meta.c
+  src/core/pdf.c
   src/core/relationships.c
   src/core/scan.c
   src/core/scan_manager.c
@@ -528,6 +530,7 @@ if(CMDB_BUILD_TESTS)
     tests/test_ci.c
     tests/test_crypto.c
     tests/test_csv.c
+    tests/test_cve.c
     tests/test_drawio.c
     tests/test_export.c
     tests/test_graph.c

@@ -118,6 +118,15 @@ const state = {
   fleetAppResults: [],
   fleetAppTotal: 0,
   fleetAppQuery: "",
+  cveAssessments: [],
+  cveMatches: [],
+  cveSources: [],
+  cveView: "ci",
+  cveAdvisory: null,
+  cveSelectedCve: null,
+  cveSyncState: null,
+  cveSyncPoll: null,
+  cveSourcesOpen: false,
   ipamSubnets: [],
   ipamSelectedSubnetId: null,
   ipamAddresses: [],
@@ -611,6 +620,17 @@ async function lockApplication() {
   state.scanJobId = null;
   window.clearInterval(state.scanPoll);
   state.scanPoll = null;
+  window.clearInterval(state.cveSyncPoll);
+  state.cveSyncPoll = null;
+  state.cveAssessments = [];
+  state.cveMatches = [];
+  state.cveSources = [];
+  state.cveAdvisory = null;
+  state.cveSelectedCve = null;
+  state.cveSyncState = null;
+  state.cveView = "ci";
+  state.cveSourcesOpen = false;
+  hide($("cve-modal"));
   state.auditEntries = [];
   state.auditTotal = 0;
   state.auditOffset = 0;
@@ -4910,6 +4930,885 @@ function resetIpCalc() {
   $("ipcalc-input").focus();
 }
 
+const CVE_STATUS_LABELS = {
+  open: "Open",
+  acknowledged: "Acknowledged",
+  false_positive: "False positive",
+  ignored: "Ignored",
+  resolved: "Resolved"
+};
+
+const CVE_SEVERITY_LABELS = {
+  critical: "Critical",
+  high: "High",
+  medium: "Medium",
+  low: "Low",
+  unknown: "Unknown"
+};
+
+const CVE_ASSESSMENT_LABELS = {
+  affected: "Affected",
+  no_matches: "No matches",
+  unassessed: "Unassessed"
+};
+
+function severityKey(value) {
+  const key = String(value || "unknown").toLowerCase();
+  return CVE_SEVERITY_LABELS[key] ? key : "unknown";
+}
+
+function severityLabel(value) {
+  return CVE_SEVERITY_LABELS[severityKey(value)];
+}
+
+function severityBadge(value) {
+  const key = severityKey(value);
+  return el("span", { class: `badge sev-${key}`, text: CVE_SEVERITY_LABELS[key] });
+}
+
+function matchStatusBadge(status) {
+  const key = CVE_STATUS_LABELS[status] ? status : "open";
+  return el("span", { class: `badge status-${key}`, text: CVE_STATUS_LABELS[key] });
+}
+
+function assessmentKey(value) {
+  return CVE_ASSESSMENT_LABELS[value] ? value : "unassessed";
+}
+
+function assessmentBadge(value) {
+  const key = assessmentKey(value);
+  return el("span", { class: `badge assess-${key}`, text: CVE_ASSESSMENT_LABELS[key] });
+}
+
+function formatCvss(score) {
+  const value = Number(score);
+  return Number.isFinite(value) && value > 0 ? value.toFixed(1) : "\u2014";
+}
+
+function formatEpss(score) {
+  const value = Number(score);
+  return Number.isFinite(value) && value > 0
+    ? `${(value * 100).toFixed(1)}%`
+    : "\u2014";
+}
+
+function sourceStatusBadge(status) {
+  const key = status === "ok" || status === "error" ? status : "never";
+  const label = key === "ok" ? "OK" : (key === "error" ? "Error" : (status || "Never"));
+  return el("span", { class: `badge cve-source-${key}`, text: label });
+}
+
+function assessmentHaystack(item) {
+  return [
+    item.name,
+    item.type_name,
+    item.environment,
+    item.status,
+    item.assessment,
+    item.reason,
+    item.agent_display_name,
+    item.hostname,
+    item.os_name,
+    item.os_version
+  ].filter(Boolean).join(" ").toLowerCase();
+}
+
+function matchHaystack(match) {
+  return [
+    match.cve_id,
+    match.title,
+    match.ci_name,
+    match.ci_type_name,
+    match.agent_display_name,
+    match.hostname,
+    match.package_name,
+    match.package_version,
+    match.source_package,
+    match.fixed_version,
+    match.evidence,
+    match.source_name,
+    match.status,
+    match.severity
+  ].filter(Boolean).join(" ").toLowerCase();
+}
+
+function cveFilters() {
+  return {
+    query: $("cve-search").value.trim().toLowerCase(),
+    severity: $("cve-severity-filter").value,
+    status: $("cve-status-filter").value,
+    assessment: state.cveView === "ci" ? $("cve-assessment-filter").value : ""
+  };
+}
+
+function renderCveSummary() {
+  const cards = $("cve-summary-cards");
+  clear(cards);
+  const assessments = state.cveAssessments || [];
+  const matches = state.cveMatches || [];
+  const affected = assessments.filter((ci) => ci.assessment === "affected").length;
+  const noMatches = assessments.filter((ci) => ci.assessment === "no_matches").length;
+  const unassessed = assessments.filter((ci) => ci.assessment === "unassessed").length;
+  const kev = matches.filter((match) => match.kev).length;
+  const unlinked = matches.filter((match) => !match.ci_id).length;
+
+  cards.append(
+    summaryCard("CIs", assessments.length, "in inventory"),
+    summaryCard("Affected", affected, "with active matches"),
+    summaryCard("No matches", noMatches, "assessed"),
+    summaryCard("Unassessed", unassessed, "no inventory or source"),
+    summaryCard("Active matches", matches.length, "CI / CVE findings"),
+    summaryCard("CISA KEV", kev, "known exploited")
+  );
+  $("cve-summary").textContent = assessments.length === 0
+    ? "No configuration items in inventory. Add inventory or receive an agent report to start vulnerability assessment."
+    : `${affected} affected of ${assessments.length} configuration item${assessments.length === 1 ? "" : "s"} \u00b7 ${matches.length} active match${matches.length === 1 ? "" : "es"}`;
+  const note = $("cve-unlinked-note");
+  if (unlinked > 0) {
+    note.textContent = `${unlinked} active match${unlinked === 1 ? "" : "es"} belong${unlinked === 1 ? "s" : ""} to agent${unlinked === 1 ? "" : "s"} not linked to a CI. Use By CVE to review them.`;
+    show(note);
+  } else {
+    hide(note);
+  }
+}
+
+function renderCveSyncUi() {
+  const button = $("cve-sync-now");
+  const note = $("cve-sync-note");
+  const admin = Boolean(state.serverMode && state.authUser && state.authUser.is_admin);
+  button.classList.toggle("hidden", !admin);
+  const sync = state.cveSyncState;
+  if (!state.serverMode) {
+    button.classList.add("hidden");
+    note.textContent = "Vulnerability feed sync runs in cmdb-server. This local database shows vulnerability data imported into it; exports are saved locally.";
+    return;
+  }
+  const latest = state.cveSources
+    .map((source) => source.last_sync_at)
+    .filter(Boolean)
+    .sort()
+    .pop();
+  const suffix = latest ? ` Latest source sync: ${formatAgentTime(latest)}.` : "";
+  if (!sync) {
+    note.textContent = `Feed sync status is unavailable.${suffix}`;
+    button.disabled = true;
+  } else if (!sync.enabled) {
+    note.textContent = `Automatic vulnerability feed sync is disabled on the server (--cve-sync-interval=0).${suffix}`;
+    button.disabled = true;
+  } else if (sync.running) {
+    note.textContent = `Feed sync is running now. cmdb-server pulls public vulnerability feeds over HTTPS; no inventory data is uploaded.${suffix}`;
+    button.disabled = true;
+  } else {
+    note.textContent = `Automatic feed sync every ${sync.interval_hours}h by cmdb-server. Public feeds are pulled over HTTPS; no inventory data is uploaded.${suffix}`;
+    button.disabled = false;
+  }
+  button.textContent = sync && sync.running ? "Syncing..." : "Sync now";
+}
+
+function renderCveSources() {
+  const button = $("cve-sources-toggle");
+  const tbody = $("cve-sources-table");
+  const empty = $("cve-sources-empty");
+  button.textContent = `Sources (${state.cveSources.length})`;
+  button.setAttribute("aria-expanded", state.cveSourcesOpen ? "true" : "false");
+  $("cve-sources-panel").classList.toggle("hidden", !state.cveSourcesOpen);
+  clear(tbody);
+  for (const source of state.cveSources) {
+    const nameCell = el("td", {}, [
+      el("strong", { text: source.name || source.id }),
+      el("span", { class: "cve-source-url", text: source.id })
+    ]);
+    if (source.url) {
+      nameCell.title = source.url;
+    }
+    const errorCell = el("td");
+    if (source.last_error) {
+      errorCell.append(el("span", { class: "cve-source-error", text: source.last_error }));
+    } else {
+      errorCell.append(document.createTextNode("\u2014"));
+    }
+    tbody.append(el("tr", {}, [
+      nameCell,
+      el("td", { text: source.kind || "\u2014" }),
+      el("td", {}, sourceStatusBadge(source.status)),
+      el("td", { text: source.last_sync_at ? formatAgentTime(source.last_sync_at) : "\u2014" }),
+      el("td", { text: String(source.advisory_count || 0) }),
+      el("td", { text: String(source.match_count || 0) }),
+      errorCell
+    ]));
+  }
+  const wrap = tbody.closest(".table-wrap");
+  if (wrap) {
+    wrap.classList.toggle("hidden", state.cveSources.length === 0);
+  }
+  empty.classList.toggle("hidden", state.cveSources.length !== 0);
+}
+
+function renderCveViewTabs() {
+  const byCi = state.cveView !== "cve";
+  $("cve-view-ci").classList.toggle("active", byCi);
+  $("cve-view-ci").setAttribute("aria-selected", byCi ? "true" : "false");
+  $("cve-view-cve").classList.toggle("active", !byCi);
+  $("cve-view-cve").setAttribute("aria-selected", !byCi ? "true" : "false");
+  $("cve-ci-view").classList.toggle("hidden", !byCi);
+  $("cve-cve-view").classList.toggle("hidden", byCi);
+  $("cve-assessment-filter").classList.toggle("hidden", !byCi);
+}
+
+function renderVulnerabilities() {
+  renderCveSummary();
+  renderCveSyncUi();
+  renderCveSources();
+  renderCveViewTabs();
+  renderCveList();
+}
+
+function renderCveList() {
+  if (state.cveView === "cve") {
+    renderCveByCve();
+  } else {
+    renderCveByCi();
+  }
+}
+
+function setCveView(view) {
+  state.cveView = view === "cve" ? "cve" : "ci";
+  renderCveViewTabs();
+  renderCveList();
+}
+
+function buildCveMatchTable(matches, options = {}) {
+  const showAgent = Boolean(options.showAgent);
+  const headCells = [
+    el("th", { text: "CVE" }),
+    el("th", { text: "Severity" }),
+    el("th", { text: "CVSS" }),
+    el("th", { text: "KEV" }),
+    el("th", { text: "EPSS" })
+  ];
+  if (showAgent) {
+    headCells.push(el("th", { text: "Agent / host" }));
+  }
+  headCells.push(
+    el("th", { text: "Package" }),
+    el("th", { text: "Installed" }),
+    el("th", { text: "Fixed" }),
+    el("th", { text: "Confidence" }),
+    el("th", { text: "Status" })
+  );
+  const tbody = el("tbody");
+  for (const match of matches) {
+    const cveButton = el("button", {
+      type: "button",
+      class: "link-button",
+      text: match.cve_id,
+      title: match.title || match.cve_id,
+      onclick: () => openCveModal(match.cve_id)
+    });
+    const cells = [
+      el("td", {}, cveButton),
+      el("td", {}, severityBadge(match.severity)),
+      el("td", { text: formatCvss(match.cvss_score) }),
+      el("td", {}, match.kev
+        ? el("span", { class: "badge cve-kev", text: "KEV" })
+        : document.createTextNode("\u2014")),
+      el("td", { text: formatEpss(match.epss) })
+    ];
+    if (showAgent) {
+      cells.push(el("td", {}, [
+        el("strong", { text: match.agent_display_name || match.hostname || "Unlinked agent" }),
+        match.hostname && match.hostname !== match.agent_display_name
+          ? el("div", { class: "muted small-text", text: match.hostname })
+          : null
+      ]));
+    }
+    const packageNote = [
+      match.package_source,
+      match.source_package && match.source_package !== match.package_name
+        ? `source ${match.source_package}`
+        : ""
+    ].filter(Boolean).join(" \u00b7 ");
+    cells.push(
+      el("td", {}, [
+        el("strong", { text: match.package_name || "\u2014" }),
+        packageNote ? el("div", { class: "muted small-text", text: packageNote }) : null
+      ]),
+      el("td", { class: "mono", text: match.package_version || "\u2014" }),
+      el("td", { class: "mono", text: match.fixed_version || "No fixed version" }),
+      el("td", { text: match.confidence || "\u2014", title: match.evidence || "" }),
+      el("td", {}, matchStatusBadge(match.status))
+    );
+    tbody.append(el("tr", {}, cells));
+  }
+  return el("div", { class: "table-wrap compact" },
+    el("table", {}, [
+      el("thead", {}, el("tr", {}, headCells)),
+      tbody
+    ]));
+}
+
+function buildCveCiCard(ci, matches) {
+  const assessment = assessmentKey(ci.assessment);
+  const subBits = [ci.type_name, ci.environment, ci.status].filter(Boolean);
+  const agentBits = [];
+  if (ci.agent_display_name) {
+    agentBits.push(ci.agent_display_name);
+  }
+  if (ci.hostname && ci.hostname !== ci.agent_display_name) {
+    agentBits.push(ci.hostname);
+  }
+  const osText = [ci.os_name, ci.os_version].filter(Boolean).join(" ");
+  if (osText) {
+    agentBits.push(osText);
+  }
+  if (ci.last_report_at) {
+    agentBits.push(`last report ${formatAgentTime(ci.last_report_at)}`);
+  }
+  const card = el("article", { class: `cve-ci-card assess-${assessment}` }, [
+    el("div", { class: "cve-ci-head" }, [
+      el("div", {}, [
+        el("h3", { text: ci.name || ci.id }),
+        el("p", {
+          class: "muted small-text",
+          text: subBits.join(" \u00b7 ") || "Configuration item"
+        })
+      ]),
+      el("div", { class: "cve-ci-meta" }, [
+        assessmentBadge(assessment),
+        el("span", {
+          class: "muted small-text",
+          text: agentBits.join(" \u00b7 ") || ci.reason || "No agent software inventory"
+        })
+      ])
+    ])
+  ]);
+  if (assessment === "affected") {
+    if (matches.length > 0) {
+      card.append(buildCveMatchTable(matches));
+    } else {
+      card.append(el("p", {
+        class: "cve-ci-note",
+        text: "No active matches are visible for the current filters."
+      }));
+    }
+  } else {
+    card.append(el("p", {
+      class: "cve-ci-note",
+      text: ci.reason || (assessment === "no_matches"
+        ? "No matching CVEs in synced sources."
+        : "No agent software inventory.")
+    }));
+  }
+  return card;
+}
+
+function renderCveByCi() {
+  const list = $("cve-ci-list");
+  clear(list);
+  const filters = cveFilters();
+  const matchesByCi = new Map();
+  for (const match of state.cveMatches || []) {
+    if (!match.ci_id) {
+      continue;
+    }
+    if (!matchesByCi.has(match.ci_id)) {
+      matchesByCi.set(match.ci_id, []);
+    }
+    matchesByCi.get(match.ci_id).push(match);
+  }
+  const hasFindingFilter = Boolean(filters.severity || filters.status);
+  let visibleCount = 0;
+  for (const ci of state.cveAssessments || []) {
+    if (filters.assessment && ci.assessment !== filters.assessment) {
+      continue;
+    }
+    const selfQuery = !filters.query || assessmentHaystack(ci).includes(filters.query);
+    const ciMatches = matchesByCi.get(ci.id) || [];
+    const visibleMatches = ciMatches.filter((match) => {
+      if (filters.severity && severityKey(match.severity) !== filters.severity) {
+        return false;
+      }
+      if (filters.status && match.status !== filters.status) {
+        return false;
+      }
+      if (!selfQuery && filters.query && !matchHaystack(match).includes(filters.query)) {
+        return false;
+      }
+      return true;
+    });
+    if (!selfQuery && visibleMatches.length === 0) {
+      continue;
+    }
+    if (hasFindingFilter && visibleMatches.length === 0) {
+      continue;
+    }
+    list.append(buildCveCiCard(ci, visibleMatches));
+    visibleCount++;
+  }
+  const orphanMatches = (state.cveMatches || []).filter((match) => {
+    if (match.ci_id) {
+      return false;
+    }
+    if (filters.severity && severityKey(match.severity) !== filters.severity) {
+      return false;
+    }
+    if (filters.status && match.status !== filters.status) {
+      return false;
+    }
+    if (filters.query && !matchHaystack(match).includes(filters.query)) {
+      return false;
+    }
+    return true;
+  });
+  if (orphanMatches.length > 0 && (!filters.assessment || filters.assessment === "affected")) {
+    const card = el("article", { class: "cve-ci-card assess-affected" }, [
+      el("div", { class: "cve-ci-head" }, [
+        el("div", {}, [
+          el("h3", { text: "Unlinked agent matches" }),
+          el("p", {
+            class: "muted small-text",
+            text: "Matches from agents that are not linked to a configuration item."
+          })
+        ]),
+        el("div", { class: "cve-ci-meta" }, [
+          assessmentBadge("affected"),
+          el("span", {
+            class: "muted small-text",
+            text: `${orphanMatches.length} active match${orphanMatches.length === 1 ? "" : "es"}`
+          })
+        ])
+      ])
+    ]);
+    card.append(buildCveMatchTable(orphanMatches, { showAgent: true }));
+    list.append(card);
+    visibleCount++;
+  }
+  $("cve-ci-empty").classList.toggle("hidden", visibleCount !== 0);
+}
+
+function buildCveCveRow(group, matches, statusCounts) {
+  const hostNames = Array.from(new Set(matches
+    .map((match) => match.ci_name || match.agent_display_name || match.hostname)
+    .filter(Boolean)));
+  const hostCell = el("td", {}, [
+    el("strong", { text: `${hostNames.length} host${hostNames.length === 1 ? "" : "s"}` }),
+    hostNames.length
+      ? el("div", {
+        class: "muted small-text",
+        text: hostNames.slice(0, 2).join(", ") +
+          (hostNames.length > 2 ? ` +${hostNames.length - 2} more` : "")
+      })
+      : null
+  ]);
+  if (hostNames.length > 0) {
+    hostCell.title = hostNames.join(", ");
+  }
+  const statusText = Object.keys(CVE_STATUS_LABELS)
+    .filter((key) => statusCounts[key])
+    .map((key) => `${statusCounts[key]} ${CVE_STATUS_LABELS[key].toLowerCase()}`)
+    .join(" \u00b7 ");
+  return el("tr", {}, [
+    el("td", {}, el("button", {
+      type: "button",
+      class: "link-button",
+      text: group.cve_id,
+      onclick: () => openCveModal(group.cve_id)
+    })),
+    el("td", {}, severityBadge(group.severity)),
+    el("td", { text: formatCvss(group.cvss_score) }),
+    el("td", {}, group.kev
+      ? el("span", { class: "badge cve-kev", text: "KEV" })
+      : document.createTextNode("\u2014")),
+    el("td", { text: formatEpss(group.epss) }),
+    el("td", {
+      class: "cve-title-cell",
+      title: group.title || "",
+      text: group.title || "\u2014"
+    }),
+    hostCell,
+    el("td", { class: "small-text", text: statusText || "\u2014" }),
+    el("td", {}, el("button", {
+      type: "button",
+      class: "secondary small",
+      text: "Details",
+      onclick: () => openCveModal(group.cve_id)
+    }))
+  ]);
+}
+
+function renderCveByCve() {
+  const tbody = $("cve-cve-table");
+  clear(tbody);
+  const filters = cveFilters();
+  const groups = new Map();
+  for (const match of state.cveMatches || []) {
+    if (filters.severity && severityKey(match.severity) !== filters.severity) {
+      continue;
+    }
+    if (filters.status && match.status !== filters.status) {
+      continue;
+    }
+    let group = groups.get(match.cve_id);
+    if (!group) {
+      group = {
+        cve_id: match.cve_id,
+        title: match.title || "",
+        severity: match.severity,
+        cvss_score: match.cvss_score,
+        kev: match.kev,
+        epss: match.epss,
+        matches: []
+      };
+      groups.set(match.cve_id, group);
+    }
+    group.matches.push(match);
+  }
+  const rows = [];
+  for (const group of groups.values()) {
+    const cveQuery = !filters.query ||
+      `${group.cve_id} ${group.title}`.toLowerCase().includes(filters.query);
+    const visible = group.matches.filter((match) => {
+      return !filters.query || cveQuery || matchHaystack(match).includes(filters.query);
+    });
+    if (visible.length === 0) {
+      continue;
+    }
+    const statusCounts = {};
+    for (const match of visible) {
+      statusCounts[match.status] = (statusCounts[match.status] || 0) + 1;
+    }
+    rows.push({ group, matches: visible, statusCounts });
+  }
+  rows.sort((left, right) => {
+    const scoreDiff = Number(right.group.cvss_score || 0) - Number(left.group.cvss_score || 0);
+    return scoreDiff || left.group.cve_id.localeCompare(right.group.cve_id);
+  });
+  for (const row of rows) {
+    tbody.append(buildCveCveRow(row.group, row.matches, row.statusCounts));
+  }
+  $("cve-cve-empty").classList.toggle("hidden", rows.length !== 0);
+}
+
+function renderCveHistory(container, events) {
+  clear(container);
+  if (!events.length) {
+    container.append(el("p", {
+      class: "muted small-text",
+      text: "No status history recorded yet."
+    }));
+    return;
+  }
+  for (const event of [...events].reverse()) {
+    container.append(el("div", { class: "cve-history-row" }, [
+      el("span", { text: formatAgentTime(event.ts) }),
+      el("span", { text: event.actor || "system" }),
+      el("span", {
+        text: `${event.event_type || "event"}: ${event.old_status || "\u2014"} \u2192 ${event.new_status || "\u2014"}`
+      })
+    ]));
+    if (event.note) {
+      container.append(el("div", { class: "cve-history-note", text: `Note: ${event.note}` }));
+    }
+  }
+}
+
+function buildCveMatchCard(match) {
+  const statusBadgeHost = el("span", {}, matchStatusBadge(match.status));
+  const head = el("div", { class: "cve-match-head" }, [
+    el("div", {}, [
+      el("strong", { text: match.ci_name || match.agent_display_name || match.hostname || "Unlinked agent" }),
+      el("div", {
+        class: "muted small-text",
+        text: [
+          match.ci_type_name,
+          match.hostname,
+          match.agent_display_name && match.agent_display_name !== match.ci_name
+            ? match.agent_display_name
+            : ""
+        ].filter(Boolean).join(" \u00b7 ") || "Unlinked agent"
+      })
+    ]),
+    statusBadgeHost
+  ]);
+  const grid = el("div", { class: "cve-match-grid" }, [
+    el("span", {}, [
+      "Package: ",
+      el("strong", { text: match.package_name || "\u2014" }),
+      ` ${match.package_version || ""}`
+    ]),
+    el("span", { text: `Fixed version: ${match.fixed_version || "not listed"}` }),
+    el("span", { text: `Confidence: ${match.confidence || "\u2014"}` }),
+    el("span", { text: `Source: ${match.source_name || match.source_id || "\u2014"}` }),
+    el("span", { text: `Detected: ${formatAgentTime(match.first_seen_at)}` }),
+    el("span", { text: `Last seen: ${formatAgentTime(match.last_seen_at)}` })
+  ]);
+  const card = el("div", { class: "cve-match-card" }, [head, grid]);
+  if (match.evidence) {
+    card.append(el("p", { class: "cve-match-evidence", text: match.evidence }));
+  }
+  const statusSelect = el("select", { "aria-label": `Status for ${match.package_name}` });
+  for (const value of ["open", "acknowledged", "false_positive", "ignored", "resolved"]) {
+    statusSelect.append(el("option", { value, text: CVE_STATUS_LABELS[value] }));
+  }
+  statusSelect.value = match.status || "open";
+  const noteInput = el("input", {
+    type: "text",
+    maxlength: "1023",
+    value: match.note || "",
+    placeholder: "Optional note"
+  });
+  const saveButton = el("button", { type: "button", class: "primary small", text: "Save status" });
+  const historyButton = el("button", { type: "button", class: "secondary small", text: "History" });
+  const historyBox = el("div", { class: "cve-history hidden" });
+  saveButton.addEventListener("click", async () => {
+    saveButton.disabled = true;
+    try {
+      const note = noteInput.value.trim();
+      await api("cve.match_set_status", {
+        id: match.id,
+        status: statusSelect.value,
+        note
+      });
+      match.status = statusSelect.value;
+      match.note = note;
+      statusBadgeHost.replaceChildren(matchStatusBadge(match.status));
+      toast("Match status updated.", "success");
+      await loadVulnerabilities(false);
+      renderCveModal();
+    } catch (error) {
+      toast(formatError(error), "error");
+      saveButton.disabled = false;
+    }
+  });
+  historyButton.addEventListener("click", async () => {
+    if (historyBox.dataset.loaded === "1") {
+      historyBox.classList.toggle("hidden");
+      return;
+    }
+    historyButton.disabled = true;
+    try {
+      const result = await api("cve.match_events", { id: match.id });
+      renderCveHistory(historyBox, result.items || []);
+      historyBox.dataset.loaded = "1";
+      show(historyBox);
+    } catch (error) {
+      toast(formatError(error), "error");
+    } finally {
+      historyButton.disabled = false;
+    }
+  });
+  card.append(el("div", { class: "cve-match-controls" }, [
+    el("label", {}, ["Status", statusSelect]),
+    el("label", {}, ["Note", noteInput]),
+    saveButton,
+    historyButton
+  ]), historyBox);
+  return card;
+}
+
+function renderCveModal() {
+  const cveId = state.cveSelectedCve;
+  if (!cveId) {
+    return;
+  }
+  const advisory = state.cveAdvisory;
+  const matches = (state.cveMatches || []).filter((match) => match.cve_id === cveId);
+  const base = matches[0] || {};
+  const title = advisory && advisory.title ? advisory.title : (base.title || "");
+  const severity = advisory && advisory.severity ? advisory.severity : (base.severity || "unknown");
+  const score = advisory ? advisory.cvss_score : base.cvss_score;
+  const kev = advisory ? Boolean(advisory.kev) : Boolean(base.kev);
+  const epss = advisory ? advisory.epss : base.epss;
+
+  $("cve-modal-title").textContent = cveId;
+  $("cve-modal-subtitle").textContent = title || "CVE advisory";
+  const badges = $("cve-modal-badges");
+  clear(badges);
+  badges.append(severityBadge(severity));
+  badges.append(el("span", { class: "badge", text: `CVSS ${formatCvss(score)}` }));
+  if (kev) {
+    badges.append(el("span", { class: "badge cve-kev", text: "CISA KEV" }));
+  }
+  badges.append(el("span", { class: "badge", text: `EPSS ${formatEpss(epss)}` }));
+  if (advisory && advisory.published) {
+    badges.append(el("span", { class: "badge", text: `Published ${String(advisory.published).slice(0, 10)}` }));
+  }
+  $("cve-modal-description").textContent = advisory
+    ? (advisory.description || "No description available.")
+    : "Loading advisory description...";
+  $("cve-modal-vector").textContent =
+    advisory && advisory.cvss_vector ? `Vector: ${advisory.cvss_vector}` : "";
+  const refs = $("cve-modal-refs");
+  clear(refs);
+  if (advisory && Array.isArray(advisory.references)) {
+    for (const ref of advisory.references) {
+      const url = String(ref && ref.url ? ref.url : "");
+      if (!/^https?:\/\//i.test(url)) {
+        continue;
+      }
+      refs.append(el("a", {
+        href: url,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        text: ref.type ? `${ref.type}: ${url}` : url
+      }));
+    }
+  }
+  $("cve-modal-match-count").textContent =
+    `${matches.length} active match${matches.length === 1 ? "" : "es"}`;
+  const container = $("cve-modal-matches");
+  clear(container);
+  for (const match of matches) {
+    container.append(buildCveMatchCard(match));
+  }
+  $("cve-modal-empty").classList.toggle("hidden", matches.length !== 0);
+}
+
+async function openCveModal(cveId) {
+  state.cveSelectedCve = cveId;
+  state.cveAdvisory = null;
+  renderCveModal();
+  show($("cve-modal"));
+  try {
+    const advisory = await api("cve.advisory_get", { cve_id: cveId });
+    if (state.cveSelectedCve !== cveId) {
+      return;
+    }
+    state.cveAdvisory = advisory;
+    renderCveModal();
+  } catch (error) {
+    if (state.cveSelectedCve === cveId) {
+      toast(formatError(error), "error");
+    }
+  }
+}
+
+async function loadVulnerabilities(showErrors = true) {
+  try {
+    const [assessments, matches, sources] = await Promise.all([
+      api("cve.assessments_list", {}),
+      api("cve.matches_list", {}),
+      api("cve.sources_list", {})
+    ]);
+    state.cveAssessments = assessments.items || [];
+    state.cveMatches = matches.items || [];
+    state.cveSources = sources.items || [];
+    if (state.serverMode) {
+      try {
+        state.cveSyncState = await api("cve.sync_state", {});
+      } catch (error) {
+        state.cveSyncState = null;
+      }
+    } else {
+      state.cveSyncState = null;
+    }
+    renderVulnerabilities();
+    ensureCveSyncPolling();
+  } catch (error) {
+    if (showErrors) {
+      toast(formatError(error), "error");
+    }
+    $("cve-summary").textContent = "Cannot load vulnerability data.";
+  }
+}
+
+function ensureCveSyncPolling() {
+  if (state.cveSyncPoll !== null) {
+    window.clearInterval(state.cveSyncPoll);
+    state.cveSyncPoll = null;
+  }
+  if (!state.serverMode || !state.cveSyncState || !state.cveSyncState.running) {
+    return;
+  }
+  state.cveSyncPoll = window.setInterval(async () => {
+    try {
+      const wasRunning = Boolean(state.cveSyncState && state.cveSyncState.running);
+      const sync = await api("cve.sync_state", {});
+      state.cveSyncState = sync;
+      if (wasRunning && !sync.running) {
+        window.clearInterval(state.cveSyncPoll);
+        state.cveSyncPoll = null;
+        toast("Vulnerability feed sync finished.", "success");
+        await loadVulnerabilities(false);
+      } else {
+        renderCveSyncUi();
+      }
+    } catch (error) {
+      window.clearInterval(state.cveSyncPoll);
+      state.cveSyncPoll = null;
+    }
+  }, 2500);
+}
+
+async function syncCveNow() {
+  const button = $("cve-sync-now");
+  button.disabled = true;
+  try {
+    const result = await api("cve.sync_now", {});
+    state.cveSyncState = { ...(state.cveSyncState || {}), ...result };
+    if (!result.enabled) {
+      toast("Automatic vulnerability feed sync is disabled on the server.", "info");
+    } else if (result.started) {
+      toast("Vulnerability feed sync started.", "success");
+    } else {
+      toast("A vulnerability feed sync is already running.", "info");
+    }
+    renderCveSyncUi();
+    ensureCveSyncPolling();
+  } catch (error) {
+    toast(formatError(error), "error");
+    renderCveSyncUi();
+  }
+}
+
+async function downloadCveReport(format) {
+  if (!state.serverMode) {
+    try {
+      const result = await api("export.save", { kind: `cve_${format}` });
+      if (result && result.saved) {
+        toast(`Exported to ${result.path}`, "success");
+      }
+    } catch (error) {
+      toast(formatError(error), "error");
+    }
+    return;
+  }
+  try {
+    const response = await fetch(`/api/v1/cve/report?format=${encodeURIComponent(format)}`, {
+      credentials: "same-origin"
+    });
+    if (response.status === 401) {
+      window.location.href = "/login";
+      return;
+    }
+    if (!response.ok) {
+      let message = "Report download failed.";
+      try {
+        const body = await response.json();
+        if (body && body.error && body.error.message) {
+          message = body.error.message;
+        }
+      } catch (error) {
+        /* Keep the generic message for non-JSON failures. */
+      }
+      throw new Error(message);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = el("a", {
+      href: url,
+      download: `cmdb-vulnerability-report.${format}`
+    });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    toast(`Downloaded ${format.toUpperCase()} report.`, "success");
+  } catch (error) {
+    toast(formatError(error), "error");
+  }
+}
+
 function bindEvents() {
   $("mode-open").addEventListener("click", () => setUnlockMode("open"));
   $("mode-create").addEventListener("click", () => setUnlockMode("create"));
@@ -5007,6 +5906,21 @@ function bindEvents() {
   $("export-data").addEventListener("click", () => openExportModal());
   $("export-format").addEventListener("change", updateExportFormat);
   $("export-form").addEventListener("submit", runExport);
+  $("cve-refresh").addEventListener("click", () => loadVulnerabilities());
+  $("cve-sync-now").addEventListener("click", syncCveNow);
+  $("cve-view-ci").addEventListener("click", () => setCveView("ci"));
+  $("cve-view-cve").addEventListener("click", () => setCveView("cve"));
+  $("cve-sources-toggle").addEventListener("click", () => {
+    state.cveSourcesOpen = !state.cveSourcesOpen;
+    renderCveSources();
+  });
+  $("cve-export-pdf").addEventListener("click", () => downloadCveReport("pdf"));
+  $("cve-export-csv").addEventListener("click", () => downloadCveReport("csv"));
+  $("cve-export-json").addEventListener("click", () => downloadCveReport("json"));
+  $("cve-search").addEventListener("input", renderCveList);
+  for (const id of ["cve-severity-filter", "cve-status-filter", "cve-assessment-filter"]) {
+    $(id).addEventListener("change", renderCveList);
+  }
   $("security-button").addEventListener("click", () => {
     window.location.href = "/security";
   });
@@ -5127,6 +6041,9 @@ function activateTab(name) {
     if (canManageAgents() && !$("agent-enrollment-panel").classList.contains("hidden")) {
       loadAgentTokens();
     }
+  }
+  if (name === "vulnerabilities") {
+    loadVulnerabilities();
   }
   if (name === "ipam") {
     loadIpamSubnets(state.ipamSelectedSubnetId);

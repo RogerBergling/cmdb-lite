@@ -54,6 +54,8 @@ func finishApplications(apps []Application, errs []string) ([]Application, []str
 		app.Version = cleanText(app.Version, 255)
 		app.Publisher = cleanText(app.Publisher, 255)
 		app.Source = cleanText(app.Source, 31)
+		app.SourcePackage = cleanText(app.SourcePackage, 255)
+		app.SourceVersion = cleanText(app.SourceVersion, 255)
 		app.Architecture = cleanText(app.Architecture, 31)
 		app.InstallDate = cleanText(app.InstallDate, 31)
 		app.InstallLocation = cleanText(app.InstallLocation, 1023)

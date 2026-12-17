@@ -101,6 +101,7 @@
     <nav class="tabs" aria-label="Main navigation">
       <button class="tab active" type="button" data-tab="inventory">Inventory</button>
       <button class="tab" type="button" data-tab="applications">Applications</button>
+      <button class="tab" type="button" data-tab="vulnerabilities">Vulnerabilities</button>
       <button class="tab" type="button" data-tab="ipam">IP Planner</button>
       <button class="tab" type="button" data-tab="iptools">IP Calculator</button>
       <button class="tab" type="button" data-tab="types">CI Types</button>
@@ -334,6 +335,115 @@
               </table>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section id="panel-vulnerabilities" class="panel">
+        <div class="panel-heading">
+          <div>
+            <h2>Vulnerabilities</h2>
+            <p class="muted" id="cve-summary">Loading vulnerability assessment...</p>
+          </div>
+          <div class="button-row">
+            <button id="cve-sync-now" type="button" class="primary small hidden">Sync now</button>
+            <button id="cve-refresh" type="button" class="secondary small">Refresh</button>
+          </div>
+        </div>
+
+        <div class="segmented cve-view-tabs" role="tablist" aria-label="Vulnerability view">
+          <button id="cve-view-ci" type="button" class="segment active" role="tab" aria-selected="true">By CI</button>
+          <button id="cve-view-cve" type="button" class="segment" role="tab" aria-selected="false">By CVE</button>
+        </div>
+
+        <div id="cve-summary-cards" class="summary-cards"></div>
+        <p id="cve-unlinked-note" class="hint hidden"></p>
+
+        <div class="card cve-report-card">
+          <div class="detail-heading">
+            <div>
+              <h3>Reports and feeds</h3>
+              <p class="muted" id="cve-report-hint">Exports use the current active matches and CI coverage. No data leaves this system.</p>
+            </div>
+            <div class="button-row">
+              <button id="cve-export-pdf" type="button" class="secondary small">PDF</button>
+              <button id="cve-export-csv" type="button" class="secondary small">CSV</button>
+              <button id="cve-export-json" type="button" class="secondary small">JSON</button>
+              <button id="cve-sources-toggle" type="button" class="secondary small" aria-expanded="false">Sources</button>
+            </div>
+          </div>
+          <p id="cve-sync-note" class="hint"></p>
+          <div id="cve-sources-panel" class="cve-sources-panel hidden">
+            <div class="table-wrap compact">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Source</th>
+                    <th>Kind</th>
+                    <th>Status</th>
+                    <th>Last sync</th>
+                    <th>Advisories</th>
+                    <th>Matches</th>
+                    <th>Last error</th>
+                  </tr>
+                </thead>
+                <tbody id="cve-sources-table"></tbody>
+              </table>
+            </div>
+            <p id="cve-sources-empty" class="empty hidden">No vulnerability feeds have been synced yet.</p>
+          </div>
+        </div>
+
+        <div class="toolbar cve-toolbar">
+          <input id="cve-search" type="search" placeholder="Search CI, host, CVE, package..." aria-label="Search vulnerabilities">
+          <select id="cve-severity-filter" aria-label="Filter by severity">
+            <option value="">All severities</option>
+            <option value="critical">Critical</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+            <option value="unknown">Unknown</option>
+          </select>
+          <select id="cve-status-filter" aria-label="Filter by match status">
+            <option value="">All statuses</option>
+            <option value="open">Open</option>
+            <option value="acknowledged">Acknowledged</option>
+            <option value="false_positive">False positive</option>
+            <option value="ignored">Ignored</option>
+            <option value="resolved">Resolved</option>
+          </select>
+          <select id="cve-assessment-filter" aria-label="Filter by CI assessment">
+            <option value="">All assessments</option>
+            <option value="affected">Affected</option>
+            <option value="no_matches">No matches</option>
+            <option value="unassessed">Unassessed</option>
+          </select>
+        </div>
+
+        <div id="cve-ci-view">
+          <div id="cve-ci-list" class="cve-ci-list"></div>
+          <p id="cve-ci-empty" class="empty hidden">No configuration items match the current view and filters.</p>
+        </div>
+
+        <div id="cve-cve-view" class="hidden">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>CVE</th>
+                  <th>Severity</th>
+                  <th>CVSS</th>
+                  <th>KEV</th>
+                  <th>EPSS</th>
+                  <th>Title</th>
+                  <th>Affected hosts</th>
+                  <th>Status</th>
+                  <th class="actions-col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="cve-cve-table"></tbody>
+            </table>
+          </div>
+          <p id="cve-cve-empty" class="empty hidden">No CVEs match the current filters.</p>
         </div>
       </section>
 
@@ -1256,6 +1366,31 @@
           <button type="submit" class="primary" id="subnet-save">Save subnet</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <div id="cve-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cve-modal-title">
+    <div class="modal wide-modal">
+      <div class="modal-heading">
+        <div>
+          <h2 id="cve-modal-title">CVE detail</h2>
+          <p id="cve-modal-subtitle" class="muted"></p>
+        </div>
+        <button type="button" class="icon-button" data-close="cve-modal" aria-label="Close">&times;</button>
+      </div>
+      <div id="cve-modal-badges" class="badge-row"></div>
+      <p id="cve-modal-description" class="cve-description"></p>
+      <div id="cve-modal-vector" class="hint mono"></div>
+      <div id="cve-modal-refs" class="cve-refs"></div>
+      <div class="detail-heading cve-match-heading">
+        <div>
+          <h3>Affected hosts and matches</h3>
+          <p class="muted small-text">Change match status or record analyst notes here. Every change is audited and keeps a timeline.</p>
+        </div>
+        <span id="cve-modal-match-count" class="muted"></span>
+      </div>
+      <div id="cve-modal-matches" class="cve-match-list"></div>
+      <p id="cve-modal-empty" class="empty hidden">No active matches.</p>
     </div>
   </div>
 

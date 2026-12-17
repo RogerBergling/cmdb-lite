@@ -167,14 +167,32 @@ func readDpkgStatus(path string) ([]Application, []string) {
 						sizeKB = parsed
 					}
 				}
+				sourcePackage := name
+				sourceVersion := appVersion
+				if sourceField := strings.TrimSpace(fields["Source"]); sourceField != "" {
+					if index := strings.Index(sourceField, " ("); index > 0 {
+						sourcePackage = strings.TrimSpace(sourceField[:index])
+						versionText := strings.TrimSpace(sourceField[index+2:])
+						if strings.HasSuffix(versionText, ")") {
+							versionText = strings.TrimSpace(versionText[:len(versionText)-1])
+						}
+						if versionText != "" {
+							sourceVersion = versionText
+						}
+					} else {
+						sourcePackage = sourceField
+					}
+				}
 				apps = append(apps, Application{
-					Key:          "deb:" + name + ":" + arch,
-					Name:         name,
-					Version:      appVersion,
-					Publisher:    strings.TrimSpace(fields["Maintainer"]),
-					Source:       "deb",
-					Architecture: arch,
-					SizeKB:       sizeKB,
+					Key:           "deb:" + name + ":" + arch,
+					Name:          name,
+					Version:       appVersion,
+					Publisher:     strings.TrimSpace(fields["Maintainer"]),
+					Source:        "deb",
+					SourcePackage: sourcePackage,
+					SourceVersion: sourceVersion,
+					Architecture:  arch,
+					SizeKB:        sizeKB,
 				})
 			} else {
 				malformed++

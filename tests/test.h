@@ -7,6 +7,7 @@ extern int test_failures;
 
 void test_crypto(void);
 void test_csv(void);
+void test_cve(void);
 void test_types(void);
 void test_ci(void);
 void test_relationships(void);

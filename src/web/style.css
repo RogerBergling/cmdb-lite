@@ -1655,3 +1655,288 @@ html[data-theme="light"] {
   .unlock-card { padding: 1.4rem; }
   .segmented { grid-template-columns: 1fr; }
 }
+
+/* Vulnerabilities */
+
+.cve-view-tabs {
+  max-width: 20rem;
+  grid-template-columns: 1fr 1fr;
+}
+
+.cve-report-card { margin-bottom: 1rem; }
+.cve-report-card .detail-heading { margin-bottom: 0.4rem; }
+
+.cve-sources-panel { margin-top: 0.6rem; }
+
+.cve-toolbar {
+  grid-template-columns: minmax(12rem, 1fr) repeat(3, minmax(8rem, 12rem));
+}
+
+.cve-ci-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.cve-ci-card {
+  padding: 0.85rem;
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card-bg);
+}
+
+.cve-ci-card.assess-affected { border-left-color: var(--danger); }
+.cve-ci-card.assess-no_matches { border-left-color: var(--ok); }
+.cve-ci-card.assess-unassessed { border-left-color: var(--warning); }
+
+.cve-ci-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.cve-ci-head h3 { margin-bottom: 0.12rem; }
+
+.cve-ci-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.22rem;
+  min-width: 0;
+  text-align: right;
+}
+
+.cve-ci-note {
+  margin: 0.35rem 0 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+
+.cve-ci-card .table-wrap { margin-top: 0.55rem; }
+.cve-ci-card table { min-width: 44rem; }
+.cve-ci-card th,
+.cve-ci-card td { padding: 0.45rem 0.55rem; font-size: 0.82rem; }
+
+.cve-package {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+  min-width: 0;
+}
+
+.cve-package small { color: var(--muted); overflow-wrap: anywhere; }
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 700;
+  text-align: left;
+}
+
+.link-button:hover { text-decoration: underline; }
+
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.35rem 0;
+}
+
+.cve-title-cell {
+  max-width: 20rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cve-source-url {
+  display: block;
+  color: var(--muted);
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+
+.cve-source-error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.badge.sev-critical,
+.badge.assess-affected,
+.badge.status-open,
+.badge.cve-kev {
+  border-color: rgba(248, 113, 113, 0.4);
+  background: rgba(248, 113, 113, 0.12);
+  color: var(--danger);
+}
+
+.badge.sev-high {
+  border-color: rgba(251, 146, 60, 0.42);
+  background: rgba(251, 146, 60, 0.12);
+  color: #fdba74;
+}
+
+.badge.sev-medium,
+.badge.assess-unassessed,
+.badge.status-acknowledged {
+  border-color: rgba(251, 191, 36, 0.38);
+  background: rgba(251, 191, 36, 0.10);
+  color: var(--warning);
+}
+
+.badge.sev-low {
+  border-color: rgba(96, 165, 250, 0.38);
+  background: rgba(96, 165, 250, 0.10);
+  color: #93c5fd;
+}
+
+.badge.sev-unknown,
+.badge.status-false_positive,
+.badge.status-ignored {
+  border-color: var(--line);
+  background: var(--report-stat-bg);
+  color: var(--muted);
+}
+
+.badge.assess-no_matches,
+.badge.status-resolved,
+.badge.cve-source-ok {
+  border-color: rgba(74, 222, 128, 0.35);
+  background: rgba(74, 222, 128, 0.10);
+  color: var(--ok);
+}
+
+.badge.cve-source-error { color: var(--danger); }
+.badge.cve-source-never { color: var(--warning); }
+
+html[data-theme="light"] .badge.sev-high { color: #c2410c; }
+html[data-theme="light"] .badge.sev-low { color: #1d4ed8; }
+
+.cve-match-heading {
+  margin-top: 1.1rem;
+  margin-bottom: 0.5rem;
+  align-items: flex-start;
+}
+
+.cve-description {
+  margin: 0.65rem 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cve-refs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  margin: 0.4rem 0 0.8rem;
+  font-size: 0.82rem;
+}
+
+.cve-refs a {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.cve-match-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.cve-match-card {
+  padding: 0.75rem;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--report-stat-bg);
+}
+
+.cve-match-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+
+.cve-match-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.2rem 0.8rem;
+  margin: 0.45rem 0;
+  font-size: 0.82rem;
+}
+
+.cve-match-grid span { overflow-wrap: anywhere; }
+
+.cve-match-evidence {
+  margin: 0.25rem 0 0.55rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
+
+.cve-match-controls {
+  display: grid;
+  grid-template-columns: minmax(8rem, 11rem) minmax(12rem, 1fr) auto auto;
+  gap: 0.45rem;
+  align-items: end;
+}
+
+.cve-match-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.cve-match-controls input,
+.cve-match-controls select {
+  padding: 0.42rem 0.5rem;
+  font-size: 0.82rem;
+}
+
+.cve-history {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.55rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--line-soft);
+  font-size: 0.76rem;
+}
+
+.cve-history-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 11rem) minmax(7rem, 10rem) minmax(8rem, 1fr);
+  gap: 0.4rem;
+  align-items: baseline;
+}
+
+.cve-history-note {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .cve-toolbar { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 620px) {
+  .cve-toolbar { grid-template-columns: 1fr; }
+  .cve-match-grid { grid-template-columns: 1fr; }
+  .cve-match-controls { grid-template-columns: 1fr; }
+  .cve-ci-meta { align-items: flex-start; text-align: left; }
+}

@@ -892,6 +892,136 @@ void test_api(void) {
       cmdb_db_close(restored_db);
     }
   }
+  {
+    char cve_csv_path[4096];
+    char cve_json_path[4096];
+    char cve_pdf_path[4096];
+    char escaped[8192];
+    cJSON *items;
+    cJSON *item;
+
+    test_path(cve_csv_path, sizeof(cve_csv_path), dir, "api-cve.csv");
+    test_path(cve_json_path, sizeof(cve_json_path), dir, "api-cve.json");
+    test_path(cve_pdf_path, sizeof(cve_pdf_path), dir, "api-cve.pdf");
+
+    response = api_call(app,
+      "{\"id\":70,\"method\":\"cve.sources_list\",\"params\":{}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      result = cJSON_GetObjectItemCaseSensitive(response, "result");
+      TEST_ASSERT(cJSON_IsTrue(ok));
+      items = cJSON_GetObjectItemCaseSensitive(result, "items");
+      TEST_ASSERT(cJSON_IsArray(items) && cJSON_GetArraySize(items) == 0);
+      cJSON_Delete(response);
+    }
+
+    response = api_call(app,
+      "{\"id\":71,\"method\":\"cve.assessments_list\",\"params\":{}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      result = cJSON_GetObjectItemCaseSensitive(response, "result");
+      TEST_ASSERT(cJSON_IsTrue(ok));
+      items = cJSON_GetObjectItemCaseSensitive(result, "items");
+      TEST_ASSERT(cJSON_IsArray(items) && cJSON_GetArraySize(items) == 2);
+      if (cJSON_IsArray(items) && cJSON_GetArraySize(items) == 2) {
+        item = cJSON_GetArrayItem(items, 0);
+        TEST_ASSERT(strcmp(cJSON_GetObjectItemCaseSensitive(
+          item, "assessment")->valuestring, "unassessed") == 0);
+        TEST_ASSERT(strcmp(cJSON_GetObjectItemCaseSensitive(
+          item, "reason")->valuestring,
+          "No active agent software inventory") == 0);
+      }
+      cJSON_Delete(response);
+    }
+
+    response = api_call(app,
+      "{\"id\":72,\"method\":\"cve.matches_list\",\"params\":{}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      result = cJSON_GetObjectItemCaseSensitive(response, "result");
+      TEST_ASSERT(cJSON_IsTrue(ok));
+      items = cJSON_GetObjectItemCaseSensitive(result, "items");
+      TEST_ASSERT(cJSON_IsArray(items) && cJSON_GetArraySize(items) == 0);
+      cJSON_Delete(response);
+    }
+
+    response = api_call(app,
+      "{\"id\":73,\"method\":\"cve.advisory_get\",\"params\":{"
+      "\"cve_id\":\"CVE-1999-0000\"}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      TEST_ASSERT(cJSON_IsFalse(ok));
+      cJSON_Delete(response);
+    }
+
+    (void)cmdb_str_copy(choose_path, sizeof(choose_path), cve_csv_path);
+    response = api_call(app,
+      "{\"id\":74,\"method\":\"export.save\",\"params\":{"
+      "\"kind\":\"cve_csv\"}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      result = cJSON_GetObjectItemCaseSensitive(response, "result");
+      TEST_ASSERT(cJSON_IsTrue(ok));
+      TEST_ASSERT(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
+        result, "saved")));
+      cJSON_Delete(response);
+    }
+    TEST_ASSERT(test_file_contains(cve_csv_path,
+                                   "ci_id,ci_name,ci_type,assessment"));
+    TEST_ASSERT(test_file_contains(cve_csv_path, "api-app"));
+    TEST_ASSERT(test_file_contains(cve_csv_path, "unassessed"));
+
+    json_escape(cve_json_path, escaped, sizeof(escaped));
+    (void)snprintf(request, sizeof(request),
+                   "{\"id\":75,\"method\":\"cve.export_file\",\"params\":{"
+                   "\"format\":\"json\",\"path\":\"%s\"}}", escaped);
+    response = api_call(app, request);
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      result = cJSON_GetObjectItemCaseSensitive(response, "result");
+      TEST_ASSERT(cJSON_IsTrue(ok));
+      TEST_ASSERT(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
+        result, "exported")));
+      cJSON_Delete(response);
+    }
+    TEST_ASSERT(test_file_contains(cve_json_path, "\"summary\""));
+    TEST_ASSERT(test_file_contains(cve_json_path, "\"assessment\":\"unassessed\""));
+
+    json_escape(cve_pdf_path, escaped, sizeof(escaped));
+    (void)snprintf(request, sizeof(request),
+                   "{\"id\":76,\"method\":\"cve.export_file\",\"params\":{"
+                   "\"format\":\"pdf\",\"path\":\"%s\"}}", escaped);
+    response = api_call(app, request);
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      TEST_ASSERT(cJSON_IsTrue(ok));
+      cJSON_Delete(response);
+    }
+    TEST_ASSERT(test_file_contains(cve_pdf_path, "%PDF-1.4"));
+    TEST_ASSERT(test_file_contains(cve_pdf_path, "(api-app)"));
+    TEST_ASSERT(test_file_contains(cve_pdf_path, "(unassessed)"));
+
+    response = api_call(app,
+      "{\"id\":77,\"method\":\"cve.export_file\",\"params\":{"
+      "\"format\":\"xml\",\"path\":\"/tmp/never-written\"}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      TEST_ASSERT(cJSON_IsFalse(ok));
+      cJSON_Delete(response);
+    }
+
+    (void)remove(cve_csv_path);
+    (void)remove(cve_json_path);
+    (void)remove(cve_pdf_path);
+  }
   test_cleanup_db(dir, "backup.cmdb");
   test_cleanup_db(dir, "restored.cmdb");
   (void)remove(export_path);

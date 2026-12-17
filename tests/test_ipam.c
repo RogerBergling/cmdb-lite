@@ -95,7 +95,7 @@ void test_ipam(void) {
   }
   TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                    sizeof(schema), &err) == 0);
-  TEST_ASSERT(strcmp(schema, "8") == 0);
+  TEST_ASSERT(strcmp(schema, "9") == 0);
 
   ipam_subnet_input(&subnet_input, "Office LAN", "10.20.30.0/24",
                     "10.20.30.1");
@@ -397,7 +397,7 @@ void test_ipam(void) {
   if (db != NULL) {
     TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                      sizeof(schema), &err) == 0);
-    TEST_ASSERT(strcmp(schema, "8") == 0);
+    TEST_ASSERT(strcmp(schema, "9") == 0);
     TEST_ASSERT_MSG(cmdb_ipam_addresses_list(db, v4_subnet, &addresses,
                                              &address_count, &err) == 0,
                     err.message);

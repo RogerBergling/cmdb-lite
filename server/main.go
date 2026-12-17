@@ -98,6 +98,7 @@ type server struct {
 	proxies             []*net.IPNet
 	appTheme            string
 	passkeys            *passkeyService
+	cveSync             *cveSync
 }
 
 type attemptLimiter struct {
@@ -159,6 +160,8 @@ func main() {
 			"days of application history to keep")
 		agentReportsPerHost = flag.Int("agent-reports-per-host", 90,
 			"application reports to keep per host")
+		cveSyncInterval = flag.Duration("cve-sync-interval", 6*time.Hour,
+			"CVE feed sync interval (0 disables; 1h-168h)")
 		webauthnRPID = flag.String("webauthn-rp-id", "",
 			"WebAuthn RP ID for passkeys, for example cmdb.example.com")
 		webauthnOrigin = flag.String("webauthn-origin", "",
@@ -193,6 +196,10 @@ func main() {
 	}
 	if *agentReportsPerHost < 1 || *agentReportsPerHost > 3650 {
 		log.Fatal("--agent-reports-per-host must be between 1 and 3650")
+	}
+	if *cveSyncInterval != 0 &&
+		(*cveSyncInterval < time.Hour || *cveSyncInterval > 168*time.Hour) {
+		log.Fatal("--cve-sync-interval must be 0 (disabled) or between 1h and 168h")
 	}
 	if (*webauthnRPID == "") != (*webauthnOrigin == "") {
 		log.Fatal("--webauthn-rp-id and --webauthn-origin must be set together")
@@ -277,6 +284,9 @@ func main() {
 		appTheme:            themeDefault(),
 		passkeys:            passkeySvc,
 	}
+	if *cveSyncInterval > 0 {
+		s.cveSync = newCVESync(rpc, *cveSyncInterval)
+	}
 	s.proxies, err = parseProxies(*proxyList)
 	if err != nil {
 		log.Fatalf("proxy CIDR: %v", err)
@@ -307,6 +317,9 @@ func main() {
 	shutdownSignal, stopSignals := signal.NotifyContext(context.Background(),
 		os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
+	if s.cveSync != nil {
+		go s.cveSync.Run(shutdownSignal)
+	}
 	go func() {
 		<-shutdownSignal.Done()
 		log.Printf("cmdb-server shutting down")
@@ -489,6 +502,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/users/{id}/reset-mfa", s.requireAdmin(s.handleResetMFA))
 	mux.HandleFunc("DELETE /api/v1/users/{id}", s.requireAdmin(s.handleDeleteUser))
 	mux.HandleFunc("POST /api/v1/rpc", s.requireReady(s.handleRPC))
+	mux.HandleFunc("GET /api/v1/cve/report", s.requireReady(s.handleCVEReport))
 	mux.HandleFunc("GET /", s.handleIndex)
 	mux.HandleFunc("GET /index.html", s.handleIndex)
 	mux.HandleFunc("GET /theme.js", s.handleTheme)
@@ -1736,6 +1750,12 @@ var serverRPCAllowed = map[string]bool{
 	"categories.delete":        true,
 	"categories.list":          true,
 	"categories.update":        true,
+	"cve.advisory_get":         true,
+	"cve.assessments_list":     true,
+	"cve.match_events":         true,
+	"cve.match_set_status":     true,
+	"cve.matches_list":         true,
+	"cve.sources_list":         true,
 	"cis.create":               true,
 	"cis.delete":               true,
 	"cis.get":                  true,
@@ -1805,6 +1825,46 @@ func (s *server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	}
 	if request.Params == nil {
 		request.Params = map[string]any{}
+	}
+	if request.Method == "cve.sync_now" || request.Method == "cve.sync_state" {
+		if request.Method == "cve.sync_now" && !sess.isAdmin {
+			writeAPIError(w, http.StatusForbidden, "admin_required", "admin required")
+			return
+		}
+		if s.cveSync == nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok": true,
+				"result": map[string]any{
+					"enabled":        false,
+					"running":        false,
+					"interval_hours": 0,
+					"started":        false,
+				},
+			})
+			return
+		}
+		if request.Method == "cve.sync_now" {
+			started := s.cveSync.Trigger()
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok": true,
+				"result": map[string]any{
+					"enabled":        true,
+					"running":        s.cveSync.Running(),
+					"interval_hours": int(s.cveSync.interval / time.Hour),
+					"started":        started,
+				},
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok": true,
+			"result": map[string]any{
+				"enabled":        true,
+				"running":        s.cveSync.Running(),
+				"interval_hours": int(s.cveSync.interval / time.Hour),
+			},
+		})
+		return
 	}
 	if !serverRPCAllowed[request.Method] {
 		writeAPIError(w, http.StatusForbidden, "forbidden", "method is not available in server mode")

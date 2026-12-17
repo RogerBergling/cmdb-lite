@@ -146,6 +146,8 @@ static int agent_app_valid(const cmdb_agent_app_t *app, cmdb_error_t *err) {
       !agent_text_valid(app->version, 255) ||
       !agent_text_valid(app->publisher, 255) ||
       !agent_text_valid(app->source, 31) ||
+      !agent_text_valid(app->source_package, 255) ||
+      !agent_text_valid(app->source_version, 255) ||
       !agent_text_valid(app->architecture, 31) ||
       !agent_text_valid(app->install_date, 31) ||
       !agent_text_valid(app->install_location, 1023)) {
@@ -808,11 +810,17 @@ static int agent_app_changed(const cmdb_agent_app_t *incoming,
   const char *old_date = (const char *)sqlite3_column_text(stmt, 6);
   const char *old_location = (const char *)sqlite3_column_text(stmt, 7);
   long long old_size = sqlite3_column_int64(stmt, 8);
+  const char *old_source_package = (const char *)sqlite3_column_text(stmt, 9);
+  const char *old_source_version = (const char *)sqlite3_column_text(stmt, 10);
 
   return strcmp(incoming->name, old_name != NULL ? old_name : "") != 0 ||
          strcmp(incoming->version, old_version != NULL ? old_version : "") != 0 ||
          strcmp(incoming->publisher, old_publisher != NULL ? old_publisher : "") != 0 ||
          strcmp(incoming->source, old_source != NULL ? old_source : "") != 0 ||
+         strcmp(incoming->source_package,
+                old_source_package != NULL ? old_source_package : "") != 0 ||
+         strcmp(incoming->source_version,
+                old_source_version != NULL ? old_source_version : "") != 0 ||
          strcmp(incoming->architecture, old_arch != NULL ? old_arch : "") != 0 ||
          strcmp(incoming->install_date, old_date != NULL ? old_date : "") != 0 ||
          strcmp(incoming->install_location,
@@ -854,6 +862,8 @@ static char *agent_change_detail(const cmdb_agent_app_t *incoming,
   AGENT_CHANGE_FIELD("architecture", 5, incoming->architecture);
   AGENT_CHANGE_FIELD("install_date", 6, incoming->install_date);
   AGENT_CHANGE_FIELD("install_location", 7, incoming->install_location);
+  AGENT_CHANGE_FIELD("source_package", 9, incoming->source_package);
+  AGENT_CHANGE_FIELD("source_version", 10, incoming->source_version);
 #undef AGENT_CHANGE_FIELD
   if (sqlite3_column_int64(stmt, 8) != incoming->size_kb) {
     cJSON_AddItemToArray(fields, cJSON_CreateString("size_kb"));
@@ -1125,24 +1135,26 @@ int cmdb_agent_report(cmdb_db_t *db, const char *agent_id,
   if (sqlite3_prepare_v2(
         cmdb_db_sqlite(db),
         "SELECT removed_at, name, version, publisher, source, architecture, "
-        "       install_date, install_location, size_kb "
+        "       install_date, install_location, size_kb, source_package, "
+        "       source_version "
         "FROM agent_apps WHERE agent_id = ? AND app_key = ?;",
         -1, &lookup, NULL) != SQLITE_OK ||
       sqlite3_prepare_v2(
         cmdb_db_sqlite(db),
         "INSERT INTO agent_apps"
         "(agent_id, app_key, name, version, publisher, source, architecture, "
-        " install_date, install_location, size_kb, first_seen_at, "
-        " last_seen_at, last_report_id, removed_at) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '');",
+        " install_date, install_location, size_kb, source_package, "
+        " source_version, first_seen_at, last_seen_at, last_report_id, "
+        " removed_at) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '');",
         -1, &insert, NULL) != SQLITE_OK ||
       sqlite3_prepare_v2(
         cmdb_db_sqlite(db),
         "UPDATE agent_apps SET name = ?, version = ?, publisher = ?, "
         " source = ?, architecture = ?, install_date = ?, "
-        " install_location = ?, size_kb = ?, last_seen_at = ?, "
-        " last_report_id = ?, removed_at = '' "
-        "WHERE agent_id = ? AND app_key = ?;",
+        " install_location = ?, size_kb = ?, source_package = ?, "
+        " source_version = ?, last_seen_at = ?, last_report_id = ?, "
+        " removed_at = '' WHERE agent_id = ? AND app_key = ?;",
         -1, &update, NULL) != SQLITE_OK ||
       sqlite3_prepare_v2(
         cmdb_db_sqlite(db),
@@ -1194,9 +1206,11 @@ int cmdb_agent_report(cmdb_db_t *db, const char *agent_id,
       sqlite3_bind_text(insert, 8, app->install_date, -1, SQLITE_TRANSIENT);
       sqlite3_bind_text(insert, 9, app->install_location, -1, SQLITE_TRANSIENT);
       sqlite3_bind_int64(insert, 10, app->size_kb);
-      sqlite3_bind_text(insert, 11, now, -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(insert, 12, now, -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(insert, 13, report_id, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(insert, 11, app->source_package, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(insert, 12, app->source_version, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(insert, 13, now, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(insert, 14, now, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(insert, 15, report_id, -1, SQLITE_TRANSIENT);
       if (sqlite3_step(insert) != SQLITE_DONE) {
         cmdb_error_set(err, CMDB_ERR_DATABASE,
                        "Cannot store application inventory");
@@ -1220,10 +1234,12 @@ int cmdb_agent_report(cmdb_db_t *db, const char *agent_id,
       sqlite3_bind_text(update, 7, app->install_location, -1,
                         SQLITE_TRANSIENT);
       sqlite3_bind_int64(update, 8, app->size_kb);
-      sqlite3_bind_text(update, 9, now, -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(update, 10, report_id, -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(update, 11, agent_id, -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(update, 12, app->app_key, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(update, 9, app->source_package, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(update, 10, app->source_version, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(update, 11, now, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(update, 12, report_id, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(update, 13, agent_id, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(update, 14, app->app_key, -1, SQLITE_TRANSIENT);
       if (sqlite3_step(update) != SQLITE_DONE) {
         cmdb_error_set(err, CMDB_ERR_DATABASE,
                        "Cannot restore application inventory");
@@ -1247,10 +1263,12 @@ int cmdb_agent_report(cmdb_db_t *db, const char *agent_id,
       sqlite3_bind_text(update, 7, app->install_location, -1,
                         SQLITE_TRANSIENT);
       sqlite3_bind_int64(update, 8, app->size_kb);
-      sqlite3_bind_text(update, 9, now, -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(update, 10, report_id, -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(update, 11, agent_id, -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(update, 12, app->app_key, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(update, 9, app->source_package, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(update, 10, app->source_version, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(update, 11, now, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(update, 12, report_id, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(update, 13, agent_id, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(update, 14, app->app_key, -1, SQLITE_TRANSIENT);
       if (sqlite3_step(update) != SQLITE_DONE) {
         cmdb_error_set(err, CMDB_ERR_DATABASE,
                        "Cannot update application inventory");
@@ -1558,7 +1576,7 @@ int cmdb_agent_apps(cmdb_db_t *db, const char *agent_id,
         cmdb_db_sqlite(db),
         "SELECT app_key, name, version, publisher, source, architecture, "
         "       install_date, install_location, size_kb, first_seen_at, "
-        "       last_seen_at "
+        "       last_seen_at, source_package, source_version "
         "FROM agent_apps WHERE agent_id = ? AND removed_at = '' "
         "ORDER BY name COLLATE NOCASE, version, app_key;",
         -1, &stmt, NULL) != SQLITE_OK) {
@@ -1597,6 +1615,10 @@ int cmdb_agent_apps(cmdb_db_t *db, const char *agent_id,
               (const char *)sqlite3_column_text(stmt, 9));
     agent_str(app->last_seen_at, sizeof(app->last_seen_at),
               (const char *)sqlite3_column_text(stmt, 10));
+    agent_str(app->source_package, sizeof(app->source_package),
+              (const char *)sqlite3_column_text(stmt, 11));
+    agent_str(app->source_version, sizeof(app->source_version),
+              (const char *)sqlite3_column_text(stmt, 12));
   }
   sqlite3_finalize(stmt);
   if (rc != SQLITE_DONE) {

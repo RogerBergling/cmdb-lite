@@ -1,0 +1,686 @@
+#include "test.h"
+#include "test_util.h"
+
+#include "cmdb/agents.h"
+#include "cmdb/audit.h"
+#include "cmdb/ci.h"
+#include "cmdb/cve.h"
+#include "cmdb/export.h"
+#include "cmdb/pdf.h"
+#include "cmdb/schema.h"
+#include "cmdb/types.h"
+#include "cmdb/util.h"
+
+#include "cJSON.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int cve_write_feed(const char *path, const char *agent_id,
+                          int include_match, const char *status,
+                          const char *error_text) {
+  FILE *file = fopen(path, "wb");
+  int rc = 0;
+
+  if (file == NULL) {
+    return -1;
+  }
+  if (fprintf(file,
+              "{\"type\":\"meta\",\"source_id\":\"ubuntu:24.04\","
+              "\"name\":\"Ubuntu 24.04 LTS\",\"kind\":\"ubuntu-oval\","
+              "\"url\":\"https://security-metadata.canonical.com/oval/"
+              "com.ubuntu.noble.cve.oval.xml.bz2\",\"status\":\"%s\","
+              "\"error\":\"%s\",\"synced_at\":\"2026-12-17T10:00:00Z\","
+              "\"last_modified\":\"Wed, 16 Dec 2026 10:00:00 GMT\","
+              "\"checksum\":\"\",\"advisory_count\":2,\"match_count\":1,"
+              "\"duration_ms\":1234}\n",
+              status, error_text != NULL ? error_text : "") < 0) {
+    rc = -1;
+  }
+  if (rc == 0 && strcmp(status, "ok") == 0) {
+    if (fprintf(
+          file,
+          "{\"type\":\"advisory\",\"cve_id\":\"CVE-2024-0001\","
+          "\"title\":\"OpenSSL test issue\","
+          "\"description\":\"A test vulnerability in OpenSSL.\","
+          "\"severity\":\"high\",\"cvss_score\":8.8,"
+          "\"cvss_vector\":\"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H\","
+          "\"published\":\"2026-01-02T00:00:00Z\","
+          "\"modified\":\"2026-01-03T00:00:00Z\",\"kev\":true,"
+          "\"epss\":0.42,"
+          "\"references\":[{\"type\":\"ADVISORY\","
+          "\"url\":\"https://ubuntu.com/security/CVE-2024-0001\"}],"
+          "\"source_id\":\"ubuntu:24.04\"}\n") < 0 ||
+        fprintf(
+          file,
+          "{\"type\":\"advisory\",\"cve_id\":\"CVE-2024-0002\","
+          "\"title\":\"Bash test issue\","
+          "\"description\":\"A test vulnerability in bash.\","
+          "\"severity\":\"medium\",\"cvss_score\":5.0,"
+          "\"cvss_vector\":\"\",\"published\":\"2026-02-01T00:00:00Z\","
+          "\"modified\":\"\",\"kev\":false,\"epss\":0.01,"
+          "\"references\":[],\"source_id\":\"ubuntu:24.04\"}\n") < 0) {
+      rc = -1;
+    }
+    if (rc == 0 && include_match && agent_id != NULL &&
+        fprintf(
+          file,
+          "{\"type\":\"match\",\"cve_id\":\"CVE-2024-0001\","
+          "\"agent_id\":\"%s\",\"app_key\":\"deb:openssl:amd64\","
+          "\"package_name\":\"openssl\","
+          "\"package_version\":\"3.0.2-0ubuntu1.14\","
+          "\"package_source\":\"deb\",\"source_package\":\"openssl\","
+          "\"fixed_version\":\"3.0.2-0ubuntu1.15\",\"confidence\":\"high\","
+          "\"evidence\":\"Ubuntu OVAL: installed 3.0.2-0ubuntu1.14 < "
+          "3.0.2-0ubuntu1.15\",\"source_id\":\"ubuntu:24.04\"}\n",
+          agent_id) < 0) {
+      rc = -1;
+    }
+  }
+  if (fclose(file) != 0) {
+    rc = -1;
+  }
+  return rc;
+}
+
+static int cve_create_ci(cmdb_db_t *db, const char *type_name,
+                         const char *name, char out_id[37]) {
+  cmdb_ci_type_t type;
+  cmdb_ci_input_t input;
+  cmdb_error_t err;
+
+  cmdb_error_clear(&err);
+  if (cmdb_types_find_by_name(db, type_name, &type, &err) != 0) {
+    return -1;
+  }
+  memset(&input, 0, sizeof(input));
+  input.name = name;
+  input.type_id = type.id;
+  return cmdb_ci_create(db, &input, out_id, &err);
+}
+
+static int cve_create_agent(cmdb_db_t *db, const char *hostname,
+                            const char *machine_id, const char *os_name,
+                            const char *os_version,
+                            const cmdb_agent_app_t *apps, size_t app_count,
+                            cmdb_agent_t *agent) {
+  cmdb_agent_facts_t facts;
+  cmdb_agent_token_t token;
+  cmdb_agent_report_t report;
+  char enrollment_token[CMDB_AGENT_TOKEN_LEN + 1];
+  char agent_token[CMDB_AGENT_TOKEN_LEN + 1];
+  char now[21];
+  cmdb_error_t err;
+  int reused = 0;
+
+  cmdb_error_clear(&err);
+  if (cmdb_agent_token_create(db, "CVE test", "tester", 3600,
+                              enrollment_token, &token, &err) != 0) {
+    return -1;
+  }
+  memset(&facts, 0, sizeof(facts));
+  (void)cmdb_str_copy(facts.display_name, sizeof(facts.display_name),
+                      hostname);
+  (void)cmdb_str_copy(facts.hostname, sizeof(facts.hostname), hostname);
+  (void)cmdb_str_copy(facts.machine_id, sizeof(facts.machine_id), machine_id);
+  (void)cmdb_str_copy(facts.os_family, sizeof(facts.os_family), "linux");
+  (void)cmdb_str_copy(facts.os_name, sizeof(facts.os_name), os_name);
+  (void)cmdb_str_copy(facts.os_version, sizeof(facts.os_version), os_version);
+  (void)cmdb_str_copy(facts.architecture, sizeof(facts.architecture), "amd64");
+  (void)cmdb_str_copy(facts.agent_version, sizeof(facts.agent_version),
+                      "0.7.3");
+  (void)cmdb_str_copy(facts.ip_address, sizeof(facts.ip_address),
+                      "10.20.0.10");
+  (void)cmdb_str_copy(facts.kernel_version, sizeof(facts.kernel_version),
+                      "6.8.0-test");
+  facts.cpu_cores = 4;
+  facts.memory_mb = 8192;
+  if (cmdb_agent_enroll(db, enrollment_token, &facts, agent_token, agent,
+                        &reused, &err) != 0) {
+    return -1;
+  }
+  cmdb_iso8601_now(now);
+  if (cmdb_agent_report(db, agent->id, &facts, now, apps, app_count, "", 1,
+                        CMDB_AGENT_RETENTION_DAYS,
+                        CMDB_AGENT_RETENTION_REPORTS, &report, &err) != 0) {
+    return -1;
+  }
+  return 0;
+}
+
+static void cve_make_app(cmdb_agent_app_t *app, const char *key,
+                         const char *name, const char *version,
+                         const char *source) {
+  memset(app, 0, sizeof(*app));
+  (void)cmdb_str_copy(app->app_key, sizeof(app->app_key), key);
+  (void)cmdb_str_copy(app->name, sizeof(app->name), name);
+  (void)cmdb_str_copy(app->version, sizeof(app->version), version);
+  (void)cmdb_str_copy(app->publisher, sizeof(app->publisher), "Example");
+  (void)cmdb_str_copy(app->source, sizeof(app->source), source);
+  (void)cmdb_str_copy(app->source_package, sizeof(app->source_package), name);
+  (void)cmdb_str_copy(app->source_version, sizeof(app->source_version),
+                      version);
+  (void)cmdb_str_copy(app->architecture, sizeof(app->architecture),
+                      strcmp(source, "rpm") == 0 ? "x86_64" : "amd64");
+  app->size_kb = 123;
+}
+
+static const cmdb_cve_ci_assessment_t *cve_find_assessment(
+  const cmdb_cve_ci_assessment_t *items, size_t count, const char *ci_id) {
+  size_t i;
+
+  for (i = 0; i < count; i++) {
+    if (strcmp(items[i].ci_id, ci_id) == 0) {
+      return &items[i];
+    }
+  }
+  return NULL;
+}
+
+static void test_cve_pdf_pagination(const char *dir) {
+  char pdf_path[4096];
+  const char *headers[] = {"A", "B"};
+  const char *cells[80];
+  double widths[] = {200.0, 300.0};
+  cmdb_error_t err;
+  size_t i;
+  int rc;
+
+  test_path(pdf_path, sizeof(pdf_path), dir, "cve-pagination.pdf");
+  for (i = 0; i < 40; i++) {
+    cells[i * 2] = "A (test) \\ path";
+    cells[i * 2 + 1] = "value";
+  }
+  cmdb_error_clear(&err);
+  rc = cmdb_pdf_write_report(pdf_path, "Pagination test", "Two pages",
+                             headers, widths, 2, cells, 40, &err);
+  TEST_ASSERT(rc == 0);
+  TEST_ASSERT(test_file_contains(pdf_path, "%PDF-1.4"));
+  TEST_ASSERT(test_file_contains(pdf_path, "/Count 2"));
+  TEST_ASSERT(test_file_contains(pdf_path, "A \\(test\\) \\\\ path"));
+  TEST_ASSERT(test_file_contains(pdf_path, "%%EOF"));
+  (void)remove(pdf_path);
+
+  test_path(pdf_path, sizeof(pdf_path), dir, "cve-empty.pdf");
+  cmdb_error_clear(&err);
+  rc = cmdb_pdf_write_report(pdf_path, "Empty test", "No rows",
+                             headers, widths, 2, NULL, 0, &err);
+  TEST_ASSERT(rc == 0);
+  TEST_ASSERT(test_file_contains(pdf_path, "No rows to display."));
+  (void)remove(pdf_path);
+}
+
+void test_cve(void) {
+  char *dir = test_temp_dir();
+  char db_path[4096];
+  char feed_path[4096];
+  char csv_path[4096];
+  char json_path[4096];
+  char pdf_path[4096];
+  cmdb_db_t *db;
+  cmdb_error_t err;
+  cmdb_agent_t ubuntu_agent;
+  cmdb_agent_t clean_agent;
+  cmdb_agent_t fedora_agent;
+  cmdb_agent_t debian_agent;
+  cmdb_agent_app_t app;
+  char apps[4][37];
+  char feed_agent[37];
+  cmdb_cve_source_t *sources = NULL;
+  size_t source_count = 0;
+  cmdb_cve_match_t *matches = NULL;
+  size_t match_count = 0;
+  cmdb_cve_advisory_t advisory;
+  cmdb_cve_event_t *events = NULL;
+  size_t event_count = 0;
+  cmdb_cve_ci_assessment_t *assessments = NULL;
+  size_t assessment_count = 0;
+  const cmdb_cve_ci_assessment_t *item;
+  char schema[32];
+  int valid = 0;
+
+  TEST_ASSERT(dir != NULL);
+  if (dir == NULL) {
+    return;
+  }
+  db = test_create_db(dir, "cve.cmdb", db_path, sizeof(db_path));
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    free(dir);
+    return;
+  }
+  cmdb_error_clear(&err);
+  TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
+                                   sizeof(schema), &err) == 0);
+  TEST_ASSERT(strcmp(schema, "9") == 0);
+
+  TEST_ASSERT(cve_create_ci(db, "Linux Server", "Affected Server",
+                            apps[0]) == 0);
+  TEST_ASSERT(cve_create_ci(db, "Linux Server", "Clean Server",
+                            apps[1]) == 0);
+  TEST_ASSERT(cve_create_ci(db, "Linux Server", "Unassessed Server",
+                            apps[2]) == 0);
+  TEST_ASSERT(cve_create_ci(db, "Linux Server", "Fedora Server",
+                            apps[3]) == 0);
+  {
+    char debian_ci[37];
+    TEST_ASSERT(cve_create_ci(db, "Linux Server", "Debian Server",
+                              debian_ci) == 0);
+    cve_make_app(&app, "deb:glibc:amd64", "glibc", "2.36-9+deb12u3", "deb");
+    TEST_ASSERT(cve_create_agent(db, "debian-host", "machine-debian",
+                                 "Debian GNU/Linux 12 (bookworm)", "12",
+                                 &app, 1, &debian_agent) == 0);
+    TEST_ASSERT(cmdb_agent_link_ci(db, debian_agent.id, debian_ci, &err) == 0);
+  }
+
+  cve_make_app(&app, "deb:openssl:amd64", "openssl", "3.0.2-0ubuntu1.14",
+               "deb");
+  TEST_ASSERT(cve_create_agent(db, "ubuntu-host", "machine-ubuntu",
+                               "Ubuntu 24.04.1 LTS", "24.04", &app, 1,
+                               &ubuntu_agent) == 0);
+  TEST_ASSERT(cmdb_agent_link_ci(db, ubuntu_agent.id, apps[0], &err) == 0);
+  (void)cmdb_str_copy(feed_agent, sizeof(feed_agent), ubuntu_agent.id);
+
+  cve_make_app(&app, "deb:bash:amd64", "bash", "5.2-2ubuntu1", "deb");
+  TEST_ASSERT(cve_create_agent(db, "clean-host", "machine-clean",
+                               "Ubuntu 24.04.1 LTS", "24.04", &app, 1,
+                               &clean_agent) == 0);
+  TEST_ASSERT(cmdb_agent_link_ci(db, clean_agent.id, apps[1], &err) == 0);
+
+  cve_make_app(&app, "rpm:openssl:x86_64", "openssl", "3.0.0-1.fc43",
+               "rpm");
+  TEST_ASSERT(cve_create_agent(db, "fedora-host", "machine-fedora",
+                               "Fedora Linux", "43", &app, 1,
+                               &fedora_agent) == 0);
+  TEST_ASSERT(cmdb_agent_link_ci(db, fedora_agent.id, apps[3], &err) == 0);
+
+  test_path(feed_path, sizeof(feed_path), dir, "cve-feed.ndjson");
+  /* A failed first sync marks supported CIs unassessed instead of clean. */
+  TEST_ASSERT(cve_write_feed(feed_path, feed_agent, 0, "error",
+                             "initial feed failure") == 0);
+  cmdb_error_clear(&err);
+  TEST_ASSERT_MSG(cmdb_cve_import_file(db, feed_path, &err) == 0, err.message);
+  TEST_ASSERT(cmdb_cve_assessments_list(db, &assessments,
+                                        &assessment_count, &err) == 0);
+  TEST_ASSERT(assessment_count == 5);
+  item = cve_find_assessment(assessments, assessment_count, apps[0]);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->assessment, "unassessed") == 0);
+    TEST_ASSERT(strcmp(item->reason,
+                       "Vulnerability feed sync failed for this platform") ==
+                0);
+  }
+  item = cve_find_assessment(assessments, assessment_count, apps[1]);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->assessment, "unassessed") == 0);
+    TEST_ASSERT(strcmp(item->reason,
+                       "Vulnerability feed sync failed for this platform") ==
+                0);
+  }
+  {
+    size_t i;
+    for (i = 0; i < assessment_count; i++) {
+      TEST_ASSERT(strcmp(assessments[i].assessment, "affected") != 0);
+    }
+  }
+  cmdb_cve_assessments_free(assessments);
+  assessments = NULL;
+
+  TEST_ASSERT(cve_write_feed(feed_path, feed_agent, 1, "ok", NULL) == 0);
+  cmdb_error_clear(&err);
+  TEST_ASSERT_MSG(cmdb_cve_import_file(db, feed_path, &err) == 0, err.message);
+
+  TEST_ASSERT(cmdb_cve_sources_list(db, &sources, &source_count, &err) == 0);
+  TEST_ASSERT(source_count == 1);
+  if (source_count == 1) {
+    TEST_ASSERT(strcmp(sources[0].id, "ubuntu:24.04") == 0);
+    TEST_ASSERT(strcmp(sources[0].name, "Ubuntu 24.04 LTS") == 0);
+    TEST_ASSERT(strcmp(sources[0].status, "ok") == 0);
+    TEST_ASSERT(sources[0].advisory_count == 2);
+    TEST_ASSERT(sources[0].match_count == 1);
+    TEST_ASSERT(sources[0].duration_ms == 1234);
+    TEST_ASSERT(strstr(sources[0].url, "security-metadata.canonical.com") !=
+                NULL);
+  }
+  cmdb_cve_sources_free(sources);
+  sources = NULL;
+
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 1);
+  if (match_count == 1) {
+    TEST_ASSERT(cmdb_uuid_valid(matches[0].id));
+    TEST_ASSERT(strcmp(matches[0].cve_id, "CVE-2024-0001") == 0);
+    TEST_ASSERT(strcmp(matches[0].title, "OpenSSL test issue") == 0);
+    TEST_ASSERT(strcmp(matches[0].severity, "high") == 0);
+    TEST_ASSERT(matches[0].cvss_score > 8.79 && matches[0].cvss_score < 8.81);
+    TEST_ASSERT(matches[0].kev == 1);
+    TEST_ASSERT(matches[0].epss > 0.419 && matches[0].epss < 0.421);
+    TEST_ASSERT(strcmp(matches[0].source_id, "ubuntu:24.04") == 0);
+    TEST_ASSERT(strcmp(matches[0].source_name, "Ubuntu 24.04 LTS") == 0);
+    TEST_ASSERT(strcmp(matches[0].agent_id, ubuntu_agent.id) == 0);
+    TEST_ASSERT(strcmp(matches[0].agent_display_name, "ubuntu-host") == 0);
+    TEST_ASSERT(strcmp(matches[0].hostname, "ubuntu-host") == 0);
+    TEST_ASSERT(strcmp(matches[0].ci_id, apps[0]) == 0);
+    TEST_ASSERT(strcmp(matches[0].ci_name, "Affected Server") == 0);
+    TEST_ASSERT(strcmp(matches[0].ci_type_name, "Linux Server") == 0);
+    TEST_ASSERT(strcmp(matches[0].package_name, "openssl") == 0);
+    TEST_ASSERT(strcmp(matches[0].package_version, "3.0.2-0ubuntu1.14") == 0);
+    TEST_ASSERT(strcmp(matches[0].package_source, "deb") == 0);
+    TEST_ASSERT(strcmp(matches[0].source_package, "openssl") == 0);
+    TEST_ASSERT(strcmp(matches[0].fixed_version, "3.0.2-0ubuntu1.15") == 0);
+    TEST_ASSERT(strcmp(matches[0].confidence, "high") == 0);
+    TEST_ASSERT(strstr(matches[0].evidence, "Ubuntu OVAL") != NULL);
+    TEST_ASSERT(strcmp(matches[0].status, "open") == 0);
+    TEST_ASSERT(matches[0].active == 1);
+    TEST_ASSERT(matches[0].note[0] == '\0');
+    TEST_ASSERT(matches[0].first_seen_at[0] != '\0');
+    TEST_ASSERT(matches[0].last_seen_at[0] != '\0');
+  }
+
+  cmdb_error_clear(&err);
+  TEST_ASSERT(cmdb_cve_advisory_get(db, "CVE-2024-0001", &advisory, &err) ==
+              0);
+  TEST_ASSERT(strcmp(advisory.title, "OpenSSL test issue") == 0);
+  TEST_ASSERT(strcmp(advisory.description,
+                     "A test vulnerability in OpenSSL.") == 0);
+  TEST_ASSERT(strcmp(advisory.severity, "high") == 0);
+  TEST_ASSERT(advisory.cvss_score > 8.79 && advisory.cvss_score < 8.81);
+  TEST_ASSERT(strcmp(advisory.cvss_vector,
+                     "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H") == 0);
+  TEST_ASSERT(strcmp(advisory.published, "2026-01-02T00:00:00Z") == 0);
+  TEST_ASSERT(strcmp(advisory.modified, "2026-01-03T00:00:00Z") == 0);
+  TEST_ASSERT(advisory.kev == 1);
+  TEST_ASSERT(strstr(advisory.references_json,
+                     "https://ubuntu.com/security/CVE-2024-0001") != NULL);
+  cmdb_cve_advisory_free(&advisory);
+  cmdb_error_clear(&err);
+  TEST_ASSERT(cmdb_cve_advisory_get(db, "CVE-1999-0000", &advisory, &err) !=
+              0);
+  TEST_ASSERT(err.code == CMDB_ERR_NOT_FOUND);
+
+  TEST_ASSERT(cmdb_cve_match_events(db, matches[0].id, &events, &event_count,
+                                    &err) == 0);
+  TEST_ASSERT(event_count == 1);
+  if (event_count == 1) {
+    TEST_ASSERT(strcmp(events[0].event_type, "imported") == 0);
+    TEST_ASSERT(strcmp(events[0].old_status, "") == 0);
+    TEST_ASSERT(strcmp(events[0].new_status, "open") == 0);
+    TEST_ASSERT(strcmp(events[0].actor, "system:cve-sync") == 0);
+  }
+  cmdb_cve_events_free(events);
+  events = NULL;
+
+  TEST_ASSERT(cmdb_cve_assessments_list(db, &assessments,
+                                        &assessment_count, &err) == 0);
+  TEST_ASSERT(assessment_count == 5);
+  item = cve_find_assessment(assessments, assessment_count, apps[0]);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->assessment, "affected") == 0);
+    TEST_ASSERT(item->reason[0] == '\0');
+    TEST_ASSERT(item->match_count == 1);
+    TEST_ASSERT(strcmp(item->agent_id, ubuntu_agent.id) == 0);
+    TEST_ASSERT(strcmp(item->hostname, "ubuntu-host") == 0);
+    TEST_ASSERT(strcmp(item->os_version, "24.04") == 0);
+  }
+  item = cve_find_assessment(assessments, assessment_count, apps[1]);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->assessment, "no_matches") == 0);
+    TEST_ASSERT(strstr(item->reason, "No matching CVEs") != NULL);
+    TEST_ASSERT(item->match_count == 0);
+    TEST_ASSERT(strcmp(item->agent_id, clean_agent.id) == 0);
+  }
+  item = cve_find_assessment(assessments, assessment_count, apps[2]);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->assessment, "unassessed") == 0);
+    TEST_ASSERT(strcmp(item->reason, "No active agent software inventory") ==
+                0);
+    TEST_ASSERT(item->agent_id[0] == '\0');
+  }
+  item = cve_find_assessment(assessments, assessment_count, apps[3]);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->assessment, "unassessed") == 0);
+    TEST_ASSERT(strcmp(item->reason,
+                       "Unsupported platform for automated matching") == 0);
+    TEST_ASSERT(strcmp(item->agent_id, fedora_agent.id) == 0);
+  }
+  item = cve_find_assessment(assessments, assessment_count, apps[0]);
+  cmdb_cve_assessments_free(assessments);
+  assessments = NULL;
+
+  /* Export formats include coverage of every CI and every active match. */
+  test_path(csv_path, sizeof(csv_path), dir, "cve-report.csv");
+  test_path(json_path, sizeof(json_path), dir, "cve-report.json");
+  test_path(pdf_path, sizeof(pdf_path), dir, "cve-report.pdf");
+  cmdb_error_clear(&err);
+  TEST_ASSERT(cmdb_export_save(db, CMDB_EXPORT_CVE_CSV, csv_path, &err) == 0);
+  TEST_ASSERT(test_file_contains(
+    csv_path,
+    "ci_id,ci_name,ci_type,assessment,reason,agent,hostname,os_name,"
+    "os_version,package_name,package_version,package_source,"
+    "source_package,fixed_version,cve_id,severity,cvss_score,kev,epss,"
+    "status,confidence,source_name,evidence,first_seen_at,last_seen_at,"
+    "note"));
+  TEST_ASSERT(test_file_contains(csv_path, "Affected Server,Linux Server,"
+                                          "affected,,ubuntu-host,ubuntu-host,"
+                                          "Ubuntu 24.04.1 LTS,24.04,openssl,"
+                                          "3.0.2-0ubuntu1.14,deb,openssl,"
+                                          "3.0.2-0ubuntu1.15,CVE-2024-0001,"
+                                          "high,8.8,true,0.42000,open,high"));
+  TEST_ASSERT(test_file_contains(csv_path, "Clean Server,Linux Server,"
+                                          "no_matches,No matching CVEs in "
+                                          "synced sources,clean-host,"
+                                          "clean-host,Ubuntu 24.04.1 LTS,"
+                                          "24.04,"));
+  TEST_ASSERT(test_file_contains(csv_path, "Unassessed Server,Linux Server,"
+                                          "unassessed,No active agent "
+                                          "software inventory"));
+  TEST_ASSERT(test_file_contains(csv_path, "Fedora Server,Linux Server,"
+                                          "unassessed,Unsupported platform "
+                                          "for automated matching"));
+  TEST_ASSERT(test_file_contains(csv_path, "Debian Server,Linux Server,"
+                                          "unassessed,No vulnerability feed "
+                                          "synced for this platform"));
+
+  TEST_ASSERT(cmdb_export_save(db, CMDB_EXPORT_CVE_JSON, json_path, &err) ==
+              0);
+  {
+    char *text = NULL;
+    size_t text_len = 0;
+    cJSON *root;
+    cJSON *summary;
+    cJSON *cis;
+    cJSON *matches_json;
+    cJSON *sources_json;
+    cJSON *first_match;
+    TEST_ASSERT(cmdb_file_read_all(json_path, 4u << 20, &text, &text_len,
+                                   &err) == 0);
+    TEST_ASSERT(text != NULL && text_len > 100);
+    root = text != NULL ? cJSON_Parse(text) : NULL;
+    TEST_ASSERT(root != NULL);
+    if (root != NULL) {
+      summary = cJSON_GetObjectItemCaseSensitive(root, "summary");
+      TEST_ASSERT(cJSON_IsObject(summary));
+      TEST_ASSERT(cJSON_GetObjectItemCaseSensitive(summary, "ci_count")
+                    ->valueint == 5);
+      TEST_ASSERT(cJSON_GetObjectItemCaseSensitive(summary,
+                    "affected_ci_count")->valueint == 1);
+      TEST_ASSERT(cJSON_GetObjectItemCaseSensitive(summary,
+                    "no_match_ci_count")->valueint == 1);
+      TEST_ASSERT(cJSON_GetObjectItemCaseSensitive(summary,
+                    "unassessed_ci_count")->valueint == 3);
+      TEST_ASSERT(cJSON_GetObjectItemCaseSensitive(summary,
+                    "active_match_count")->valueint == 1);
+      cis = cJSON_GetObjectItemCaseSensitive(root, "cis");
+      matches_json = cJSON_GetObjectItemCaseSensitive(root, "matches");
+      sources_json = cJSON_GetObjectItemCaseSensitive(root, "sources");
+      TEST_ASSERT(cJSON_IsArray(cis) && cJSON_GetArraySize(cis) == 5);
+      TEST_ASSERT(cJSON_IsArray(matches_json) &&
+                  cJSON_GetArraySize(matches_json) == 1);
+      TEST_ASSERT(cJSON_IsArray(sources_json) &&
+                  cJSON_GetArraySize(sources_json) == 1);
+      if (cJSON_IsArray(matches_json) &&
+          cJSON_GetArraySize(matches_json) == 1) {
+        first_match = cJSON_GetArrayItem(matches_json, 0);
+        TEST_ASSERT(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
+          first_match, "kev")));
+        TEST_ASSERT(strcmp(cJSON_GetObjectItemCaseSensitive(
+          first_match, "fixed_version")->valuestring,
+          "3.0.2-0ubuntu1.15") == 0);
+      }
+      cJSON_Delete(root);
+    }
+    free(text);
+  }
+  TEST_ASSERT(cmdb_export_save(db, CMDB_EXPORT_CVE_PDF, pdf_path, &err) == 0);
+  TEST_ASSERT(test_file_contains(pdf_path, "%PDF-1.4"));
+  TEST_ASSERT(test_file_contains(pdf_path, "cmdb-lite Vulnerability Report"));
+  TEST_ASSERT(test_file_contains(pdf_path, "(CVE-2024-0001)"));
+  TEST_ASSERT(test_file_contains(pdf_path, "(Affected Server)"));
+  TEST_ASSERT(test_file_contains(pdf_path, "(unassessed)"));
+  TEST_ASSERT(test_file_contains(pdf_path, "%%EOF"));
+  test_cve_pdf_pagination(dir);
+
+  /* Same feed again: unchanged matches must not create reappeared events. */
+  TEST_ASSERT(cve_write_feed(feed_path, feed_agent, 1, "ok", NULL) == 0);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 1);
+  {
+    char match_id[37];
+    TEST_ASSERT(cmdb_uuid_valid(matches[0].id));
+    (void)cmdb_str_copy(match_id, sizeof(match_id), matches[0].id);
+    cmdb_cve_matches_free(matches);
+    matches = NULL;
+
+    cmdb_audit_set_actor("analyst");
+    TEST_ASSERT(cmdb_cve_match_set_status(db, match_id, "acknowledged",
+                                          "Triaged by operations", &err) == 0);
+    TEST_ASSERT(cmdb_audit_verify(db, &valid, &err) == 0);
+    TEST_ASSERT(valid == 1);
+    cmdb_error_clear(&err);
+    TEST_ASSERT(cmdb_cve_match_set_status(db, match_id, "bogus", "", &err) !=
+                0);
+    TEST_ASSERT(err.code == CMDB_ERR_VALIDATION);
+
+    TEST_ASSERT(cmdb_cve_match_events(db, match_id, &events, &event_count,
+                                      &err) == 0);
+    TEST_ASSERT(event_count == 2);
+    if (event_count == 2) {
+      TEST_ASSERT(strcmp(events[1].event_type, "status") == 0);
+      TEST_ASSERT(strcmp(events[1].actor, "analyst") == 0);
+      TEST_ASSERT(strcmp(events[1].old_status, "open") == 0);
+      TEST_ASSERT(strcmp(events[1].new_status, "acknowledged") == 0);
+      TEST_ASSERT(strcmp(events[1].note, "Triaged by operations") == 0);
+    }
+    cmdb_cve_events_free(events);
+    events = NULL;
+
+    TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+    TEST_ASSERT(cmdb_cve_match_events(db, match_id, &events, &event_count,
+                                      &err) == 0);
+    TEST_ASSERT(event_count == 2);
+    cmdb_cve_events_free(events);
+    events = NULL;
+    TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+                0);
+    TEST_ASSERT(match_count == 1);
+    TEST_ASSERT(strcmp(matches[0].status, "acknowledged") == 0);
+    TEST_ASSERT(strcmp(matches[0].note, "Triaged by operations") == 0);
+    cmdb_cve_matches_free(matches);
+    matches = NULL;
+
+    /* A successful feed without the match resolves it and adds history. */
+    TEST_ASSERT(cve_write_feed(feed_path, feed_agent, 0, "ok", NULL) == 0);
+    TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+    TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+                0);
+    TEST_ASSERT(match_count == 0);
+    cmdb_cve_matches_free(matches);
+    matches = NULL;
+    TEST_ASSERT(cmdb_cve_matches_list(db, 1, &matches, &match_count, &err) ==
+                0);
+    TEST_ASSERT(match_count == 1);
+    TEST_ASSERT(matches[0].active == 0);
+    TEST_ASSERT(strcmp(matches[0].status, "resolved") == 0);
+    cmdb_cve_matches_free(matches);
+    matches = NULL;
+    TEST_ASSERT(cmdb_cve_match_events(db, match_id, &events, &event_count,
+                                      &err) == 0);
+    TEST_ASSERT(event_count == 3);
+    if (event_count == 3) {
+      TEST_ASSERT(strcmp(events[2].event_type, "resolved") == 0);
+      TEST_ASSERT(strcmp(events[2].old_status, "acknowledged") == 0);
+      TEST_ASSERT(strcmp(events[2].new_status, "resolved") == 0);
+    }
+    cmdb_cve_events_free(events);
+    events = NULL;
+
+    /* Reappearing matches reopen resolved findings. */
+    TEST_ASSERT(cve_write_feed(feed_path, feed_agent, 1, "ok", NULL) == 0);
+    TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+    TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+                0);
+    TEST_ASSERT(match_count == 1);
+    TEST_ASSERT(matches[0].active == 1);
+    TEST_ASSERT(strcmp(matches[0].status, "open") == 0);
+    cmdb_cve_matches_free(matches);
+    matches = NULL;
+    TEST_ASSERT(cmdb_cve_match_events(db, match_id, &events, &event_count,
+                                      &err) == 0);
+    TEST_ASSERT(event_count == 4);
+    if (event_count == 4) {
+      TEST_ASSERT(strcmp(events[3].event_type, "reopened") == 0);
+      TEST_ASSERT(strcmp(events[3].old_status, "resolved") == 0);
+      TEST_ASSERT(strcmp(events[3].new_status, "open") == 0);
+    }
+    cmdb_cve_events_free(events);
+    events = NULL;
+
+    /* A failed sync records its error but keeps current matches. */
+    TEST_ASSERT(cve_write_feed(feed_path, feed_agent, 0, "error",
+                               "simulated feed failure") == 0);
+    TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+    TEST_ASSERT(cmdb_cve_sources_list(db, &sources, &source_count, &err) ==
+                0);
+    TEST_ASSERT(source_count == 1);
+    if (source_count == 1) {
+      TEST_ASSERT(strcmp(sources[0].status, "error") == 0);
+      TEST_ASSERT(strcmp(sources[0].last_error, "simulated feed failure") ==
+                  0);
+    }
+    cmdb_cve_sources_free(sources);
+    sources = NULL;
+    TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+                0);
+    TEST_ASSERT(match_count == 1);
+    cmdb_cve_matches_free(matches);
+    matches = NULL;
+    TEST_ASSERT(cmdb_cve_match_events(db, match_id, &events, &event_count,
+                                      &err) == 0);
+    TEST_ASSERT(event_count == 4);
+    cmdb_cve_events_free(events);
+    events = NULL;
+  }
+
+  cmdb_cve_sources_free(sources);
+  cmdb_cve_matches_free(matches);
+  cmdb_cve_events_free(events);
+  cmdb_cve_assessments_free(assessments);
+  (void)remove(csv_path);
+  (void)remove(json_path);
+  (void)remove(pdf_path);
+  (void)remove(feed_path);
+  cmdb_db_close(db);
+  test_cleanup_db(dir, "cve.cmdb");
+  free(dir);
+}

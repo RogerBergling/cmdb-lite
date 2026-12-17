@@ -42,7 +42,10 @@ Each report contains host facts and an application list:
   and kernel/build version;
 - application: stable source key, name, version, publisher, source (`deb`,
   `rpm`, or `windows`), architecture, install date where available, install
-  location where available, and size in KiB.
+  location where available, and size in KiB. Linux packages also report the
+  source package and source version (`source_package`, `source_version`);
+  dpkg reports the `Source` field when present and otherwise falls back to the
+  binary package name and version.
 
 Linux serial numbers come from DMI (`/sys/class/dmi/id/product_serial`). Many
 distributions restrict that file to root, so an unprivileged agent may report no
@@ -55,6 +58,12 @@ Linux package keys are `deb:<package>:<architecture>` and
 `win:<architecture>:<uninstall-subkey>`, so a version upgrade updates the same
 record instead of creating a duplicate. Windows updates, hotfixes, system
 components, and child update entries are filtered out.
+
+The source-package fields added in schema v9 support Debian OVAL matching in
+the server's **Vulnerabilities** tab. Update agents on Debian-family hosts so
+the next report carries the dpkg `Source` package and source version; older
+reports remain usable with a binary-package fallback. See
+[`vulnerabilities.md`](vulnerabilities.md).
 
 Reports are limited to 20,000 applications and 32 MiB per request. Application
 fields are bounded, and control/Unicode format characters are removed or

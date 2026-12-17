@@ -52,6 +52,9 @@ static void agent_test_app(cmdb_agent_app_t *app, const char *key,
   (void)cmdb_str_copy(app->version, sizeof(app->version), version);
   (void)cmdb_str_copy(app->publisher, sizeof(app->publisher), "Example");
   (void)cmdb_str_copy(app->source, sizeof(app->source), "deb");
+  (void)cmdb_str_copy(app->source_package, sizeof(app->source_package), name);
+  (void)cmdb_str_copy(app->source_version, sizeof(app->source_version),
+                      version);
   (void)cmdb_str_copy(app->architecture, sizeof(app->architecture), "amd64");
   app->size_kb = 42;
 }
@@ -101,7 +104,7 @@ void test_agents(void) {
   }
   TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                    sizeof(schema), &err) == 0);
-  TEST_ASSERT(strcmp(schema, "8") == 0);
+  TEST_ASSERT(strcmp(schema, "9") == 0);
 
   TEST_ASSERT(cmdb_agent_token_create(db, "test enrollment", "tester", 3600,
                                       enrollment_token, &token, &err) == 0);
@@ -195,7 +198,11 @@ void test_agents(void) {
   if (current_count == 2) {
     TEST_ASSERT(strcmp(current[0].name, "bash") == 0);
     TEST_ASSERT(strcmp(current[0].version, "5.3") == 0);
+    TEST_ASSERT(strcmp(current[0].source_package, "bash") == 0);
+    TEST_ASSERT(strcmp(current[0].source_version, "5.3") == 0);
     TEST_ASSERT(strcmp(current[1].name, "vim") == 0);
+    TEST_ASSERT(strcmp(current[1].source_package, "vim") == 0);
+    TEST_ASSERT(strcmp(current[1].source_version, "9.1") == 0);
   }
   cmdb_agent_apps_free(current);
   current = NULL;
@@ -367,7 +374,7 @@ void test_agents(void) {
     int found_kernel = 0;
     TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                      sizeof(schema), &err) == 0);
-    TEST_ASSERT(strcmp(schema, "8") == 0);
+    TEST_ASSERT(strcmp(schema, "9") == 0);
     TEST_ASSERT(cmdb_agent_list(db, &agents, &agent_count, &err) == 0);
     TEST_ASSERT(agent_count == 0);
     cmdb_agent_list_free(agents);
@@ -407,7 +414,7 @@ void test_agents(void) {
     int found_kernel = 0;
     TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                      sizeof(schema), &err) == 0);
-    TEST_ASSERT(strcmp(schema, "8") == 0);
+    TEST_ASSERT(strcmp(schema, "9") == 0);
     TEST_ASSERT(cmdb_agent_list(db, &agents, &agent_count, &err) == 0);
     TEST_ASSERT(agent_count == 0);
     cmdb_agent_list_free(agents);

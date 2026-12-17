@@ -39,7 +39,9 @@ func TestServerRPCAllowlist(t *testing.T) {
 		"agents.delete", "ipam.subnets_list", "ipam.subnet_create",
 		"ipam.subnet_update", "ipam.subnet_delete", "ipam.addresses_list",
 		"ipam.addresses_for_ci", "ipam.address_create",
-		"ipam.address_update", "ipam.address_delete"}
+		"ipam.address_update", "ipam.address_delete",
+		"cve.assessments_list", "cve.sources_list", "cve.matches_list",
+		"cve.advisory_get", "cve.match_set_status", "cve.match_events"}
 	for _, method := range allowed {
 		if !serverRPCAllowed[method] {
 			t.Fatalf("%s should be allowed", method)
@@ -47,7 +49,7 @@ func TestServerRPCAllowlist(t *testing.T) {
 	}
 	blocked := []string{"db.open", "db.status", "app.info", "export.save",
 		"auth.state.get", "settings.get", "agents.enroll", "agents.auth",
-		"agents.report"}
+		"agents.report", "cve.import_file", "cve.export_file"}
 	for _, method := range blocked {
 		if serverRPCAllowed[method] {
 			t.Fatalf("%s should be blocked", method)

@@ -38,6 +38,8 @@ type Application struct {
 	Version         string `json:"version"`
 	Publisher       string `json:"publisher"`
 	Source          string `json:"source"`
+	SourcePackage   string `json:"source_package"`
+	SourceVersion   string `json:"source_version"`
 	Architecture    string `json:"architecture"`
 	InstallDate     string `json:"install_date"`
 	InstallLocation string `json:"install_location"`

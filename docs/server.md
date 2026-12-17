@@ -220,6 +220,7 @@ Retention is controlled at server start:
 | `--agent-interval` | `24h` | Interval advertised to newly enrolled agents (15m–168h). |
 | `--agent-retention-days` | `365` | Delete report/event history older than this. |
 | `--agent-reports-per-host` | `90` | Keep at most this many reports per host. |
+| `--cve-sync-interval` | `6h` | Public CVE feed sync interval (`0` disables; 1h–168h). |
 
 The server applies both retention bounds on every report. Current application
 rows and the `agents` record remain after a token is revoked. Administrators
@@ -240,6 +241,39 @@ The server itself does not log either value.
 The first-run setup token and user MFA remain mandatory before any administrator
 can create an agent token. An agent cannot enroll while the server has no
 administrator.
+
+## Vulnerability feed sync and reports
+
+`cmdb-server` pulls public vulnerability feeds over HTTPS for the platforms it
+finds among active linked agents. It does not upload inventory or agent data;
+requests are `GET`s for the fixed public feed URLs documented in
+[`vulnerabilities.md`](vulnerabilities.md). The following outbound HTTPS hosts
+must be reachable when sync is enabled:
+
+- `security-metadata.canonical.com` (Ubuntu OVAL)
+- `www.debian.org` (Debian OVAL)
+- `osv-vulnerabilities.storage.googleapis.com` (Red Hat OSV)
+- `www.cisa.gov` (CISA KEV enrichment)
+- `epss.cyentia.com` (FIRST EPSS enrichment)
+
+The sync worker runs immediately when the server starts and then every
+`--cve-sync-interval` (default `6h`). Set `--cve-sync-interval=0` to disable
+automatic sync and the manual action. Incomplete or failed syncs record the
+error in `cve_sources` and keep previously imported matches.
+
+Authenticated users with the normal ready session can call the vulnerability
+RPC methods (`cve.assessments_list`, `cve.sources_list`, `cve.matches_list`,
+`cve.advisory_get`, `cve.match_set_status`, and `cve.match_events`) through the
+server RPC allowlist. Administrators can trigger a manual sync from the
+**Vulnerabilities** tab; the `cve.sync_now` and `cve.sync_state` calls are
+handled by the server without exposing the internal feed import/export methods
+(`cve.import_file`, `cve.export_file`) to browsers.
+
+Reports are downloaded from `GET /api/v1/cve/report?format=pdf|csv|json`. The
+route requires a ready authenticated session, generates the report inside a
+private temporary directory, streams it with a fixed attachment filename, and
+removes the temporary files. Reports are plaintext; see
+[`export.md`](export.md) and [`vulnerabilities.md`](vulnerabilities.md).
 
 ## HAProxy sample
 
@@ -411,11 +445,13 @@ procedure or a filesystem snapshot that is consistent with SQLite WAL.
 5. Log in, verify inventory and relationships, and run **Audit verify**.
 6. Keep the previous package and backup until validation is complete.
 
-The schema is unchanged from v0.7.0. Future schema migrations are performed by the C
-core on open and create a pre-migration backup next to the database before
-migrating; the server logs the `db.open` result. Restarting the server invalidates
-all sessions. Rollback means restoring the database pair and the previous
-package; never open a migrated database with an older binary.
+The schema is currently version 9. Schema migrations are performed by the C core
+on open and create a pre-migration backup next to the database before migrating;
+the server logs the `db.open` result. Upgrade agents as well as the server when
+moving to schema v9 so Debian hosts report dpkg source-package metadata.
+Restarting the server invalidates all sessions. Rollback means restoring the
+database pair and the previous package; never open a migrated database with an
+older binary.
 
 ## Monitoring, logs, and availability
 
@@ -443,6 +479,11 @@ package; never open a migrated database with an older binary.
 - The audit log grows without automatic retention.
 - Imports are capped at 20 MiB / 10,000 rows. API requests are capped at 64 MiB.
 - Graph traversal is capped at 500 nodes, 5 levels, and 5,000 edges.
+- A CVE feed sync parses OVAL/OSV data in the `cmdb-server` process; a full
+  Ubuntu OVAL sync can use several hundred MiB of transient memory. The 1 GiB
+  compose memory limit provides headroom; plan larger feeds accordingly.
+- Feed downloads have per-response limits (128 MiB for OVAL/OSV archives, 64 MiB
+  EPSS, 16 MiB KEV) and a 10-minute overall sync timeout.
 
 ## Hardening checklist
 

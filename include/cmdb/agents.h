@@ -63,6 +63,8 @@ typedef struct {
   char version[256];
   char publisher[256];
   char source[32];
+  char source_package[256];
+  char source_version[256];
   char architecture[32];
   char install_date[32];
   char install_location[1024];

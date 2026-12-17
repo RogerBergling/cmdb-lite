@@ -6,6 +6,7 @@ int test_failures = 0;
 
 void test_crypto(void);
 void test_csv(void);
+void test_cve(void);
 void test_types(void);
 void test_ci(void);
 void test_relationships(void);
@@ -20,6 +21,7 @@ int main(void) {
   (void)printf("cmdb-lite tests\n");
   RUN_TEST(test_crypto);
   RUN_TEST(test_csv);
+  RUN_TEST(test_cve);
   RUN_TEST(test_types);
   RUN_TEST(test_ci);
   RUN_TEST(test_relationships);
