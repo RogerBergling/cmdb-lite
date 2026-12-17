@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -30,20 +32,33 @@ type osvRange struct {
 }
 
 type osvAffected struct {
-	Package osvPackage `json:"package"`
-	Ranges  []osvRange `json:"ranges"`
+	Package           osvPackage `json:"package"`
+	Ranges            []osvRange `json:"ranges"`
+	EcosystemSpecific struct {
+		Binaries map[string]string `json:"binaries"`
+	} `json:"ecosystem_specific"`
+}
+
+type osvDatabaseSpecific struct {
+	CWEIDs         []string `json:"cwe_ids"`
+	Severity       string   `json:"severity"`
+	GitHubReviewed bool     `json:"github_reviewed"`
+	NvdPublishedAt string   `json:"nvd_published_at"`
 }
 
 type osvRecord struct {
-	ID         string         `json:"id"`
-	Summary    string         `json:"summary"`
-	Details    string         `json:"details"`
-	Upstream   []string       `json:"upstream"`
-	Severity   []osvSeverity  `json:"severity"`
-	Published  string         `json:"published"`
-	Modified   string         `json:"modified"`
-	References []osvReference `json:"references"`
-	Affected   []osvAffected  `json:"affected"`
+	ID               string              `json:"id"`
+	Aliases          []string            `json:"aliases"`
+	Related          []string            `json:"related"`
+	Summary          string              `json:"summary"`
+	Details          string              `json:"details"`
+	Upstream         []string            `json:"upstream"`
+	Severity         []osvSeverity       `json:"severity"`
+	Published        string              `json:"published"`
+	Modified         string              `json:"modified"`
+	References       []osvReference      `json:"references"`
+	Affected         []osvAffected       `json:"affected"`
+	DatabaseSpecific osvDatabaseSpecific `json:"database_specific"`
 }
 
 type osvInstalledApp struct {
@@ -67,10 +82,56 @@ func osvCVEList(record *osvRecord) []string {
 	for _, item := range record.Upstream {
 		add(item)
 	}
+	for _, item := range record.Related {
+		add(item)
+	}
+	for _, item := range record.Aliases {
+		add(item)
+	}
 	if strings.HasPrefix(record.ID, "CVE-") {
 		add(record.ID)
 	}
 	return result
+}
+
+func osvRecordScore(record *osvRecord) (float64, string, string) {
+	score := 0.0
+	vector := ""
+	for _, severity := range record.Severity {
+		if strings.HasPrefix(strings.ToUpper(severity.Type), "CVSS_V3") {
+			vector = cveLimit(severity.Score, 255)
+			score = cvssV3Score(vector)
+			break
+		}
+		if strings.HasPrefix(strings.ToUpper(severity.Type), "CVSS_V4") &&
+			vector == "" {
+			vector = cveLimit(severity.Score, 255)
+		}
+	}
+	label := record.DatabaseSpecific.Severity
+	if label == "" && score > 0 {
+		label = cveSeverityFromScore(score)
+	}
+	return score, vector, normalizeSeverity(label, score)
+}
+
+func osvRecordReferences(record *osvRecord) []cveReference {
+	seen := make(map[string]bool)
+	refs := make([]cveReference, 0, 16)
+	for i := range record.References {
+		ref := &record.References[i]
+		url := strings.TrimSpace(ref.URL)
+		if url == "" || seen[url] || len(refs) >= 50 || !cveTrustedURL(url) {
+			continue
+		}
+		seen[url] = true
+		kind := strings.ToUpper(strings.TrimSpace(ref.Type))
+		if kind == "" {
+			kind = "REFERENCE"
+		}
+		refs = append(refs, cveReference{Type: cveLimit(kind, 63), URL: cveLimit(url, 1024)})
+	}
+	return refs
 }
 
 func osvEcosystemMatches(ecosystem, major string) bool {
@@ -103,8 +164,168 @@ func osvVersionAffected(version string, events []map[string]string) (bool, strin
 	return affected, bestFixed
 }
 
+const (
+	cveAlmaLinuxOSVURL = "https://osv-vulnerabilities.storage.googleapis.com/AlmaLinux/all.zip"
+	cveRockyOSVURL     = "https://osv-vulnerabilities.storage.googleapis.com/Rocky%20Linux/all.zip"
+	cveSUSEOSVURL      = "https://osv-vulnerabilities.storage.googleapis.com/SUSE/all.zip"
+	cveOpenSUSEOSVURL  = "https://osv-vulnerabilities.storage.googleapis.com/openSUSE/all.zip"
+)
+
+var suseSPPattern = regexp.MustCompile(`(?i)\bSP\s*([0-9]+)\b`)
+
+func cveVersionParts(version string) (string, string) {
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return "", ""
+	}
+	parts := strings.Split(version, ".")
+	major := strings.TrimSpace(parts[0])
+	minor := ""
+	if len(parts) > 1 {
+		minor = strings.TrimSpace(parts[1])
+	}
+	for i := 0; i < len(major); i++ {
+		if major[i] < '0' || major[i] > '9' {
+			return "", ""
+		}
+	}
+	if major == "" {
+		return "", ""
+	}
+	for i := 0; i < len(minor); i++ {
+		if minor[i] < '0' || minor[i] > '9' {
+			minor = minor[:i]
+			break
+		}
+	}
+	return major, minor
+}
+
+func detectOSVExtraTarget(name, version string, agent *cveAgent) *cveTarget {
+	if !hasSourceApps(agent, "rpm") {
+		return nil
+	}
+	if strings.Contains(name, "almalinux") {
+		major, _ := cveVersionParts(version)
+		if major == "" {
+			return nil
+		}
+		return &cveTarget{
+			SourceID: "almalinux:" + major,
+			Name:     "AlmaLinux " + major + " (OSV)",
+			Kind:     "almalinux",
+			URL:      cveAlmaLinuxOSVURL,
+			Major:    major,
+		}
+	}
+	if strings.Contains(name, "rocky") {
+		major, _ := cveVersionParts(version)
+		if major == "" {
+			return nil
+		}
+		return &cveTarget{
+			SourceID: "rocky:" + major,
+			Name:     "Rocky Linux " + major + " (OSV)",
+			Kind:     "rocky",
+			URL:      cveRockyOSVURL,
+			Major:    major,
+		}
+	}
+	if strings.Contains(name, "opensuse") {
+		if strings.Contains(name, "tumbleweed") {
+			return &cveTarget{
+				SourceID: "opensuse:tumbleweed",
+				Name:     "openSUSE Tumbleweed (OSV)",
+				Kind:     "opensuse",
+				URL:      cveOpenSUSEOSVURL,
+				Major:    "openSUSE:Tumbleweed",
+			}
+		}
+		major, minor := cveVersionParts(version)
+		if major == "" || minor == "" {
+			return nil
+		}
+		target := "openSUSE:Leap " + major + "." + minor
+		return &cveTarget{
+			SourceID: "opensuse:" + major + "." + minor,
+			Name:     "openSUSE Leap " + major + "." + minor + " (OSV)",
+			Kind:     "opensuse",
+			URL:      cveOpenSUSEOSVURL,
+			Major:    target,
+		}
+	}
+	if (strings.Contains(name, "suse") && strings.Contains(name, "enterprise")) ||
+		strings.HasPrefix(name, "sles") || strings.HasPrefix(name, "sle ") {
+		major, minor := cveVersionParts(version)
+		if major == "" {
+			return nil
+		}
+		sp := minor
+		if match := suseSPPattern.FindStringSubmatch(agent.OSName); len(match) == 2 {
+			sp = match[1]
+		}
+		product := "Linux Enterprise Server"
+		if strings.Contains(name, "desktop") {
+			product = "Linux Enterprise Desktop"
+		}
+		target := "SUSE:" + product + " " + major
+		sourceID := "suse:" + major
+		label := major
+		if sp != "" {
+			spValue, err := strconv.Atoi(sp)
+			if err != nil {
+				return nil
+			}
+			target += " SP" + strconv.Itoa(spValue)
+			sourceID = "suse:" + major + "." + strconv.Itoa(spValue)
+			label = major + "." + strconv.Itoa(spValue)
+		}
+		return &cveTarget{
+			SourceID: sourceID,
+			Name:     "SUSE Linux Enterprise " + label + " (OSV)",
+			Kind:     "suse",
+			URL:      cveSUSEOSVURL,
+			Major:    target,
+		}
+	}
+	return nil
+}
+
+func osvTargetSettings(kind, major string) (osvEcosystemMatcher, string, bool) {
+	switch kind {
+	case "almalinux":
+		target := "AlmaLinux:" + major
+		return func(ecosystem string) bool { return ecosystem == target },
+			"AlmaLinux OSV", false
+	case "rocky":
+		target := "Rocky Linux:" + major
+		return func(ecosystem string) bool { return ecosystem == target },
+			"Rocky Linux OSV", false
+	case "suse":
+		return func(ecosystem string) bool {
+			return ecosystem == major || strings.HasPrefix(ecosystem, major+"-")
+		}, "SUSE OSV", true
+	case "opensuse":
+		return func(ecosystem string) bool { return ecosystem == major },
+			"openSUSE OSV", true
+	default:
+		return func(string) bool { return false }, "OSV", false
+	}
+}
+
+type osvEcosystemMatcher func(ecosystem string) bool
+
 func osvMatchAgents(archive []byte, sourceID, major string, agents []cveAgent,
 	advisories map[string]*cveAdvisory, matches map[string]*cveMatch, order *[]string) error {
+	return osvMatchArchive(archive, sourceID, agents, advisories, matches, order,
+		func(ecosystem string) bool { return osvEcosystemMatches(ecosystem, major) },
+		"Red Hat OSV", false)
+}
+
+func osvMatchArchive(archive []byte, sourceID string, agents []cveAgent,
+	advisories map[string]*cveAdvisory, matches map[string]*cveMatch,
+	order *[]string, matcher osvEcosystemMatcher, label string,
+	useBinaries bool) error {
 	appsByPackage := make(map[string][]osvInstalledApp)
 	for i := range agents {
 		agent := &agents[i]
@@ -151,10 +372,21 @@ func osvMatchAgents(archive []byte, sourceID, major string, agents []cveAgent,
 		}
 		affectedPackages := make([]osvAffected, 0, len(record.Affected))
 		for _, affected := range record.Affected {
-			if !osvEcosystemMatches(affected.Package.Ecosystem, major) {
+			if !matcher(affected.Package.Ecosystem) {
 				continue
 			}
-			if len(appsByPackage[affected.Package.Name]) == 0 {
+			if useBinaries && len(affected.EcosystemSpecific.Binaries) > 0 {
+				found := false
+				for name := range affected.EcosystemSpecific.Binaries {
+					if len(appsByPackage[name]) > 0 {
+						found = true
+						break
+					}
+				}
+				if !found {
+					continue
+				}
+			} else if len(appsByPackage[affected.Package.Name]) == 0 {
 				continue
 			}
 			affectedPackages = append(affectedPackages, affected)
@@ -162,22 +394,8 @@ func osvMatchAgents(archive []byte, sourceID, major string, agents []cveAgent,
 		if len(affectedPackages) == 0 {
 			continue
 		}
-		score := 0.0
-		vector := ""
-		for _, severity := range record.Severity {
-			if strings.HasPrefix(strings.ToUpper(severity.Type), "CVSS_V3") {
-				vector = severity.Score
-				score = cvssV3Score(vector)
-				break
-			}
-		}
-		severity := normalizeSeverity("", score)
-		refs := make([]cveReference, 0, len(record.References))
-		for _, ref := range record.References {
-			if cveTrustedURL(ref.URL) && len(refs) < 50 {
-				refs = append(refs, cveReference{Type: strings.ToUpper(ref.Type), URL: ref.URL})
-			}
-		}
+		score, vector, severity := osvRecordScore(&record)
+		refs := osvRecordReferences(&record)
 		for _, cveID := range cves {
 			advisory := &cveAdvisory{
 				CVEID:       cveID,
@@ -199,6 +417,44 @@ func osvMatchAgents(archive []byte, sourceID, major string, agents []cveAgent,
 			}
 			mergeCVEAdvisory(advisories, advisory)
 			for _, affected := range affectedPackages {
+				if useBinaries && len(affected.EcosystemSpecific.Binaries) > 0 {
+					for binaryName, fixedVersion := range affected.EcosystemSpecific.Binaries {
+						installedApps := appsByPackage[binaryName]
+						for _, app := range installedApps {
+							if compareRPMVersion(app.Version, fixedVersion) >= 0 {
+								continue
+							}
+							evidence := fmt.Sprintf(
+								"%s %s: installed %s < fixed %s",
+								label, record.ID, app.Version, fixedVersion)
+							key := cveID + "\x00" + app.AgentID + "\x00" + app.AppKey
+							if existing, ok := matches[key]; ok {
+								if existing.FixedVersion == "" ||
+									compareRPMVersion(fixedVersion, existing.FixedVersion) < 0 {
+									existing.FixedVersion = fixedVersion
+									existing.Evidence = cveLimit(evidence, 1023)
+									existing.Confidence = "high"
+								}
+								continue
+							}
+							match := &cveMatch{
+								CVEID:          cveID,
+								AgentID:        app.AgentID,
+								AppKey:         app.AppKey,
+								PackageName:    app.Name,
+								PackageVersion: app.Version,
+								PackageSource:  "rpm",
+								FixedVersion:   fixedVersion,
+								Confidence:     "high",
+								Evidence:       cveLimit(evidence, 1023),
+								SourceID:       sourceID,
+							}
+							matches[key] = match
+							*order = append(*order, key)
+						}
+					}
+					continue
+				}
 				installedApps := appsByPackage[affected.Package.Name]
 				for _, app := range installedApps {
 					matched := false
@@ -217,12 +473,12 @@ func osvMatchAgents(archive []byte, sourceID, major string, agents []cveAgent,
 					if !matched {
 						continue
 					}
-					evidence := fmt.Sprintf("Red Hat OSV %s: package %s %s has no fixed version",
-						record.ID, app.Name, app.Version)
+					evidence := fmt.Sprintf("%s %s: package %s %s has no fixed version",
+						label, record.ID, app.Name, app.Version)
 					confidence := "medium"
 					if fixed != "" {
-						evidence = fmt.Sprintf("Red Hat OSV %s: installed %s < fixed %s",
-							record.ID, app.Version, fixed)
+						evidence = fmt.Sprintf("%s %s: installed %s < fixed %s",
+							label, record.ID, app.Version, fixed)
 						confidence = "high"
 					}
 					key := cveID + "\x00" + app.AgentID + "\x00" + app.AppKey

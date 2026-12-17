@@ -100,13 +100,15 @@ CMDB_CVE_SYNC_INTERVAL=6h
 The worker makes outbound HTTPS `GET` requests only to the public feed hosts
 listed in [`docs/vulnerabilities.md`](../../../docs/vulnerabilities.md) and
 uploads no inventory or CMDB data. Allow egress to those hosts (including
-Kali's Debian tracker, Fedora's download host, and GitHub release assets for
-NVD product data), or set `CMDB_CVE_SYNC_INTERVAL=0` in a network-restricted
-deployment. Ubuntu OVAL sync can transiently use several hundred MiB of memory,
-Kali reads roughly 100 MB of tracker JSON, and the first full NVD product sync
-downloads about 121 MB compressed (about 3.5 GB decompressed, streamed); the
-Compose `mem_limit: 1g` provides headroom, but allow time and memory for that
-first NVD sync. See
+Kali's Debian tracker, Fedora's download host, OSV archives/API, GitHub release
+and advisory hosts, raw CVE List/CISA-ADP hosts, and ENISA EUVD), or set
+`CMDB_CVE_SYNC_INTERVAL=0` in a network-restricted deployment. Ubuntu OVAL sync
+can transiently use several hundred MiB of memory, Kali reads roughly 100 MB of
+tracker JSON, OSV SUSE/openSUSE archives are about 51 MB/23 MB compressed, the
+EUVD mapping dump is about 13 MB, and the first full NVD product sync downloads
+about 121 MB compressed (about 3.5 GB decompressed, streamed); the Compose
+`mem_limit: 1g` provides headroom, but allow time and memory for that first NVD
+sync. See
 [`docs/vulnerabilities.md`](../../../docs/vulnerabilities.md) for sources,
 matching scope, and reports.
 

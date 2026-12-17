@@ -1107,6 +1107,32 @@ static const char *cve_row_os_version(const cve_report_row_t *row) {
   return row->ci != NULL ? row->ci->os_version : "";
 }
 
+static void export_cve_csv_string_list(cmdb_strbuf_t *buffer,
+                                          const char *json) {
+  cJSON *array = json != NULL && json[0] != '\0' ? cJSON_Parse(json) : NULL;
+  cmdb_strbuf_t joined;
+  int first = 1;
+
+  cmdb_strbuf_init(&joined);
+  if (array != NULL && cJSON_IsArray(array)) {
+    cJSON *item;
+    cJSON_ArrayForEach(item, array) {
+      if (!cJSON_IsString(item) || item->valuestring == NULL ||
+          item->valuestring[0] == '\0') {
+        continue;
+      }
+      if (!first) {
+        cmdb_strbuf_append(&joined, "; ");
+      }
+      cmdb_strbuf_append(&joined, item->valuestring);
+      first = 0;
+    }
+  }
+  cJSON_Delete(array);
+  export_csv_value(buffer, joined.data != NULL ? joined.data : "");
+  cmdb_strbuf_free(&joined);
+}
+
 static int export_cve_csv(cmdb_db_t *db, const char *path,
                           cmdb_error_t *err) {
   cve_report_data_t data;
@@ -1129,9 +1155,9 @@ static int export_cve_csv(cmdb_db_t *db, const char *path,
     &buffer,
     "ci_id,ci_name,ci_type,assessment,reason,agent,hostname,os_name,"
     "os_version,package_name,package_version,package_source,"
-    "source_package,vendor,cpe,fixed_version,cve_id,severity,cvss_score,"
-    "kev,epss,status,confidence,source_name,evidence,first_seen_at,"
-    "last_seen_at,note\n");
+    "source_package,vendor,cpe,cwe,aliases,euvd_id,fixed_version,cve_id,"
+    "severity,cvss_score,kev,epss,status,confidence,source_name,evidence,"
+    "first_seen_at,last_seen_at,note\n");
   for (i = 0; i < row_count; i++) {
     const cve_report_row_t *row = &rows[i];
     const cmdb_cve_match_t *match = row->match;
@@ -1174,6 +1200,12 @@ static int export_cve_csv(cmdb_db_t *db, const char *path,
     export_csv_end(&buffer, 0);
     export_csv_value(&buffer, match != NULL ? match->cpe : "");
     export_csv_end(&buffer, 0);
+    export_cve_csv_string_list(&buffer, match != NULL ? match->cwe_json : "");
+    export_csv_end(&buffer, 0);
+    export_cve_csv_string_list(&buffer, match != NULL ? match->aliases_json : "");
+    export_csv_end(&buffer, 0);
+    export_csv_value(&buffer, match != NULL ? match->euvd_id : "");
+    export_csv_end(&buffer, 0);
     export_csv_value(&buffer, match != NULL ? match->fixed_version : "");
     export_csv_end(&buffer, 0);
     export_csv_value(&buffer, match != NULL ? match->cve_id : "");
@@ -1213,6 +1245,17 @@ static int export_cve_csv(cmdb_db_t *db, const char *path,
   return rc;
 }
 
+static void export_cve_add_json_field(cJSON *item, const char *name,
+                                      const char *json, const char *fallback) {
+  cJSON *parsed = json != NULL && json[0] != '\0' ? cJSON_Parse(json) : NULL;
+  if (parsed != NULL) {
+    cJSON_AddItemToObject(item, name, parsed);
+  } else {
+    cJSON_AddStringToObject(item, name,
+                            json != NULL && json[0] != '\0' ? json : fallback);
+  }
+}
+
 static cJSON *export_cve_match_json(const cmdb_cve_match_t *match) {
   cJSON *item = cJSON_CreateObject();
 
@@ -1240,6 +1283,11 @@ static cJSON *export_cve_match_json(const cmdb_cve_match_t *match) {
   cJSON_AddStringToObject(item, "source_package", match->source_package);
   cJSON_AddStringToObject(item, "vendor", match->vendor);
   cJSON_AddStringToObject(item, "cpe", match->cpe);
+  export_cve_add_json_field(item, "cwe", match->cwe_json, "[]");
+  export_cve_add_json_field(item, "aliases", match->aliases_json, "[]");
+  export_cve_add_json_field(item, "ssvc", match->ssvc_json, "{}");
+  cJSON_AddStringToObject(item, "euvd_id", match->euvd_id);
+  export_cve_add_json_field(item, "enrichment", match->enrichment_json, "{}");
   cJSON_AddStringToObject(item, "fixed_version", match->fixed_version);
   cJSON_AddStringToObject(item, "app_key", match->app_key);
   cJSON_AddStringToObject(item, "source_id", match->source_id);

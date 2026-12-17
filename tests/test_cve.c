@@ -681,7 +681,7 @@ static void test_cve_products(const char *dir) {
     char schema[32];
     TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                      sizeof(schema), &err) == 0);
-    TEST_ASSERT(strcmp(schema, "10") == 0);
+    TEST_ASSERT(strcmp(schema, "11") == 0);
     TEST_ASSERT(cve_write_product_feed(feed_path, firewall_id, 1, 0, "ok",
                                        NULL) == 0);
     TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
@@ -698,6 +698,398 @@ static void test_cve_products(const char *dir) {
   (void)remove(feed_path);
   cmdb_db_close(db);
   test_cleanup_db(dir, "cve-products.cmdb");
+}
+
+static int cve_write_enrichment_feed(const char *path, const char *source_id,
+                                     const char *record_json) {
+  FILE *file = fopen(path, "wb");
+  int rc = 0;
+
+  if (file == NULL) {
+    return -1;
+  }
+  if (fprintf(
+        file,
+        "{\"type\":\"meta\",\"source_id\":\"%s\",\"name\":\"%s\","
+        "\"kind\":\"enrichment-test\",\"url\":\"https://example.test/feed\","
+        "\"status\":\"ok\",\"synced_at\":\"2026-12-17T10:00:00Z\","
+        "\"advisory_count\":1,\"match_count\":0,\"duration_ms\":10}\n"
+        "%s\n",
+        source_id, source_id, record_json) < 0) {
+    rc = -1;
+  }
+  if (fclose(file) != 0) {
+    rc = -1;
+  }
+  return rc;
+}
+
+static size_t cve_test_count_substr(const char *text, const char *needle) {
+  size_t count = 0;
+  size_t len = strlen(needle);
+  const char *cursor = text;
+
+  if (needle == NULL || len == 0) {
+    return 0;
+  }
+  while ((cursor = strstr(cursor, needle)) != NULL) {
+    count++;
+    cursor += len;
+  }
+  return count;
+}
+
+static void test_cve_enrichment(const char *dir) {
+  char db_path[4096];
+  char feed_path[4096];
+  char csv_path[4096];
+  char json_path[4096];
+  char firewall_id[37];
+  cmdb_db_t *db;
+  cmdb_error_t err;
+  cmdb_cve_enrichment_pending_t *pending = NULL;
+  size_t pending_count = 0;
+  cmdb_cve_advisory_t advisory;
+  const char *record_cve_list =
+    "{\"type\":\"enrichment\",\"cve_id\":\"CVE-2024-8888\","
+    "\"status\":\"ok\",\"title\":\"Official title\","
+    "\"description\":\"This is a much longer official CVE Program "
+    "description used to test merge semantics safely.\","
+    "\"severity\":\"critical\",\"cvss_score\":9.8,"
+    "\"cwe\":[\"CWE-79\",\"CWE-89\"],"
+    "\"ssvc\":{\"exploitation\":\"active\",\"automatable\":\"yes\","
+    "\"technical_impact\":\"total\",\"version\":\"2.0.3\"},"
+    "\"aliases\":[\"GHSA-abcd-efgh-ijkl\"],\"euvd_id\":\"EUVD-2024-1\","
+    "\"references\":[{\"type\":\"REFERENCE\","
+    "\"url\":\"https://example.test/ref1\"}],"
+    "\"enrichment\":{\"cve_assigner\":\"example\"}}";
+  const char *record_cisa =
+    "{\"type\":\"enrichment\",\"cve_id\":\"CVE-2024-8888\","
+    "\"status\":\"ok\",\"cwe\":[\"CWE-89\",\"CWE-506\"],"
+    "\"ssvc\":{\"exploitation\":\"poc\",\"technical_impact\":\"partial\"},"
+    "\"aliases\":[\"GHSA-abcd-efgh-ijkl\",\"GHSA-zzzz-zzzz-zzzz\"],"
+    "\"references\":[{\"type\":\"REFERENCE\","
+    "\"url\":\"https://example.test/ref1\"},{\"type\":\"ADVISORY\","
+    "\"url\":\"https://example.test/ref2\"}],"
+    "\"enrichment\":{\"cisa_cpes\":[\"cpe:2.3:a:acme:widget:*:*:*:*:*:*:*:*\"]}}";
+  const char *record_miss =
+    "{\"type\":\"enrichment\",\"cve_id\":\"CVE-2024-8888\","
+    "\"status\":\"not_found\"}";
+
+  db = test_create_db(dir, "cve-enrich.cmdb", db_path, sizeof(db_path));
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT(cve_create_ci_attrs(db, "Firewall", "Enriched Firewall",
+                                  "Acme Networks", "Edge 1000", "v1.2.3",
+                                  firewall_id) == 0);
+  test_path(feed_path, sizeof(feed_path), dir, "enrich-product.ndjson");
+  TEST_ASSERT(cve_write_product_feed(feed_path, firewall_id, 1, 0, "ok",
+                                     NULL) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+
+  TEST_ASSERT(cmdb_cve_enrichment_pending(db, "cve-list", "", 100,
+                                          &pending, &pending_count, &err) == 0);
+  TEST_ASSERT(pending_count == 1);
+  if (pending_count == 1) {
+    TEST_ASSERT(strcmp(pending[0].cve_id, "CVE-2024-8888") == 0);
+    TEST_ASSERT(pending[0].fetched_at[0] == '\0');
+  }
+  cmdb_cve_enrichment_pending_free(pending);
+  pending = NULL;
+
+  TEST_ASSERT(cve_write_enrichment_feed(feed_path, "cve-list",
+                                        record_cve_list) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+  TEST_ASSERT(cmdb_cve_enrichment_pending(db, "cve-list", "", 100,
+                                          &pending, &pending_count, &err) == 0);
+  TEST_ASSERT(pending_count == 0);
+  cmdb_cve_enrichment_pending_free(pending);
+  pending = NULL;
+  TEST_ASSERT(cmdb_cve_enrichment_pending(db, "cisa-vulnrichment", "", 100,
+                                          &pending, &pending_count, &err) == 0);
+  TEST_ASSERT(pending_count == 1);
+  cmdb_cve_enrichment_pending_free(pending);
+  pending = NULL;
+
+  TEST_ASSERT(cve_write_enrichment_feed(feed_path, "cisa-vulnrichment",
+                                        record_cisa) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+  TEST_ASSERT(cmdb_cve_enrichment_pending(db, "cisa-vulnrichment", "", 100,
+                                          &pending, &pending_count, &err) == 0);
+  TEST_ASSERT(pending_count == 0);
+  cmdb_cve_enrichment_pending_free(pending);
+  pending = NULL;
+
+  TEST_ASSERT(cmdb_cve_enrichment_pending(db, "euvd", "", 100,
+                                          &pending, &pending_count, &err) == 0);
+  TEST_ASSERT(pending_count == 1);
+  cmdb_cve_enrichment_pending_free(pending);
+  pending = NULL;
+  TEST_ASSERT(cve_write_enrichment_feed(feed_path, "euvd", record_miss) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+  TEST_ASSERT(cmdb_cve_enrichment_pending(db, "euvd", "", 100,
+                                          &pending, &pending_count, &err) == 0);
+  TEST_ASSERT(pending_count == 0);
+  cmdb_cve_enrichment_pending_free(pending);
+  pending = NULL;
+  TEST_ASSERT(cmdb_cve_enrichment_pending(db, "cve-list",
+                                          "2999-01-01T00:00:00Z", 100,
+                                          &pending, &pending_count, &err) == 0);
+  TEST_ASSERT(pending_count == 1);
+  cmdb_cve_enrichment_pending_free(pending);
+  pending = NULL;
+
+  TEST_ASSERT(cmdb_cve_advisory_get(db, "CVE-2024-8888", &advisory, &err) ==
+              0);
+  TEST_ASSERT(strcmp(advisory.title, "Official title") == 0);
+  TEST_ASSERT(strstr(advisory.description, "much longer official CVE Program") !=
+              NULL);
+  TEST_ASSERT(strcmp(advisory.severity, "high") == 0);
+  TEST_ASSERT(advisory.cvss_score > 7.49 && advisory.cvss_score < 7.51);
+  TEST_ASSERT(strcmp(advisory.cwe_json,
+                     "[\"CWE-79\",\"CWE-89\",\"CWE-506\"]") == 0);
+  TEST_ASSERT(strstr(advisory.ssvc_json, "\"exploitation\":\"poc\"") != NULL);
+  TEST_ASSERT(strstr(advisory.ssvc_json, "\"automatable\":\"yes\"") != NULL);
+  TEST_ASSERT(strstr(advisory.ssvc_json, "\"technical_impact\":\"partial\"") !=
+              NULL);
+  TEST_ASSERT(strcmp(advisory.aliases_json,
+                     "[\"GHSA-abcd-efgh-ijkl\","
+                     "\"GHSA-zzzz-zzzz-zzzz\"]") == 0);
+  TEST_ASSERT(strcmp(advisory.euvd_id, "EUVD-2024-1") == 0);
+  TEST_ASSERT(cve_test_count_substr(advisory.references_json,
+                                    "https://example.test/ref1") == 1);
+  TEST_ASSERT(cve_test_count_substr(advisory.references_json,
+                                    "https://example.test/ref2") == 1);
+  TEST_ASSERT(strstr(advisory.enrichment_json, "\"cve-list\"") != NULL);
+  TEST_ASSERT(strstr(advisory.enrichment_json, "\"cisa-vulnrichment\"") !=
+              NULL);
+  TEST_ASSERT(strstr(advisory.enrichment_json, "\"cve_assigner\":\"example\"") !=
+              NULL);
+  TEST_ASSERT(strstr(advisory.enrichment_json, "cisa_cpes") != NULL);
+  cmdb_cve_advisory_free(&advisory);
+
+  /* Re-importing the same enrichment is idempotent. */
+  TEST_ASSERT(cve_write_enrichment_feed(feed_path, "cisa-vulnrichment",
+                                        record_cisa) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+  TEST_ASSERT(cmdb_cve_advisory_get(db, "CVE-2024-8888", &advisory, &err) ==
+              0);
+  TEST_ASSERT(strcmp(advisory.cwe_json,
+                     "[\"CWE-79\",\"CWE-89\",\"CWE-506\"]") == 0);
+  TEST_ASSERT(cve_test_count_substr(advisory.references_json,
+                                    "https://example.test/ref2") == 1);
+  cmdb_cve_advisory_free(&advisory);
+
+  /* A later base feed import must not discard enrichment metadata. */
+  TEST_ASSERT(cve_write_product_feed(feed_path, firewall_id, 1, 0, "ok",
+                                     NULL) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+  TEST_ASSERT(cmdb_cve_advisory_get(db, "CVE-2024-8888", &advisory, &err) ==
+              0);
+  TEST_ASSERT(strcmp(advisory.title, "Official title") == 0);
+  TEST_ASSERT(strstr(advisory.description, "much longer official CVE Program") !=
+              NULL);
+  TEST_ASSERT(strcmp(advisory.cwe_json,
+                     "[\"CWE-79\",\"CWE-89\",\"CWE-506\"]") == 0);
+  TEST_ASSERT(strcmp(advisory.euvd_id, "EUVD-2024-1") == 0);
+  TEST_ASSERT(cve_test_count_substr(advisory.references_json,
+                                    "https://example.test/ref1") == 1);
+  TEST_ASSERT(cve_test_count_substr(advisory.references_json,
+                                    "https://example.test/ref2") == 1);
+  cmdb_cve_advisory_free(&advisory);
+
+  test_path(csv_path, sizeof(csv_path), dir, "enrich-report.csv");
+  test_path(json_path, sizeof(json_path), dir, "enrich-report.json");
+  TEST_ASSERT(cmdb_export_save(db, CMDB_EXPORT_CVE_CSV, csv_path, &err) == 0);
+  TEST_ASSERT(test_file_contains(csv_path,
+                                 "CWE-79; CWE-89; CWE-506,"
+                                 "GHSA-abcd-efgh-ijkl; GHSA-zzzz-zzzz-zzzz,"
+                                 "EUVD-2024-1"));
+  TEST_ASSERT(cmdb_export_save(db, CMDB_EXPORT_CVE_JSON, json_path, &err) ==
+              0);
+  TEST_ASSERT(test_file_contains(json_path,
+                                 "\"cwe\":[\"CWE-79\",\"CWE-89\",\"CWE-506\"]"));
+  TEST_ASSERT(test_file_contains(json_path, "\"euvd_id\":\"EUVD-2024-1\""));
+  TEST_ASSERT(test_file_contains(json_path, "\"exploitation\":\"poc\""));
+  TEST_ASSERT(test_file_contains(json_path, "\"cisa-vulnrichment\""));
+  (void)remove(csv_path);
+  (void)remove(json_path);
+
+  (void)remove(feed_path);
+  cmdb_db_close(db);
+  test_cleanup_db(dir, "cve-enrich.cmdb");
+}
+
+static void test_cve_product_aliases(const char *dir) {
+  char db_path[4096];
+  char udm_id[37];
+  char udm_pro_id[37];
+  char opnsense_id[37];
+  char opensense_id[37];
+  char explicit_id[37];
+  cmdb_db_t *db;
+  cmdb_error_t err;
+  cmdb_cve_ci_assessment_t *assessments = NULL;
+  size_t count = 0;
+  const cmdb_cve_ci_assessment_t *item;
+  const cmdb_attr_input_t udm_attrs[] = {
+    {"vendor", "Ubiquiti Networks"}, {"model", "UniFi UDM Dream Machine"},
+    {"firmware", "v1.12.22"}
+  };
+  const cmdb_attr_input_t udm_pro_attrs[] = {
+    {"vendor", "Ubiquiti"}, {"model", "UniFi Dream Machine Pro"},
+    {"firmware", "3.2.12"}
+  };
+  const cmdb_attr_input_t opnsense_attrs[] = {
+    {"vendor", "Deciso"}, {"model", "OPNsense"}, {"version", "24.7.1"}
+  };
+  const cmdb_attr_input_t opensense_attrs[] = {
+    {"vendor", "OpenSense"}, {"product", "OPNsense Firewall"},
+    {"firmware", "25.1"}
+  };
+  const cmdb_attr_input_t explicit_attrs[] = {
+    {"cpe", "cpe:2.3:o:ui:unifi_dream_machine_firmware:1.12.22:*:*:*:*:*:*:*"}
+  };
+
+  db = test_create_db(dir, "cve-aliases.cmdb", db_path, sizeof(db_path));
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT(cve_create_typed_ci(db, "Firewall", "UDM", udm_attrs,
+                                  sizeof(udm_attrs) / sizeof(udm_attrs[0]),
+                                  udm_id) == 0);
+  TEST_ASSERT(cve_create_typed_ci(db, "Firewall", "UDM Pro", udm_pro_attrs,
+                                  sizeof(udm_pro_attrs) /
+                                    sizeof(udm_pro_attrs[0]),
+                                  udm_pro_id) == 0);
+  TEST_ASSERT(cve_create_typed_ci(db, "Firewall", "OPNsense",
+                                  opnsense_attrs,
+                                  sizeof(opnsense_attrs) /
+                                    sizeof(opnsense_attrs[0]),
+                                  opnsense_id) == 0);
+  TEST_ASSERT(cve_create_typed_ci(db, "Firewall", "OpenSense",
+                                  opensense_attrs,
+                                  sizeof(opensense_attrs) /
+                                    sizeof(opensense_attrs[0]),
+                                  opensense_id) == 0);
+  TEST_ASSERT(cve_create_typed_ci(db, "Firewall", "Explicit CPE",
+                                  explicit_attrs,
+                                  sizeof(explicit_attrs) /
+                                    sizeof(explicit_attrs[0]),
+                                  explicit_id) == 0);
+  TEST_ASSERT(cmdb_cve_assessments_list(db, &assessments, &count, &err) == 0);
+  TEST_ASSERT(count == 5);
+  item = cve_find_assessment(assessments, count, udm_id);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->product_mapping,
+                       "ui/unifi_dream_machine_firmware 1.12.22") == 0);
+  }
+  item = cve_find_assessment(assessments, count, udm_pro_id);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->product_mapping,
+                       "ui/unifi_dream_machine_pro_firmware 3.2.12") == 0);
+  }
+  item = cve_find_assessment(assessments, count, opnsense_id);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->product_mapping,
+                       "opnsense/opnsense 24.7.1") == 0);
+  }
+  item = cve_find_assessment(assessments, count, opensense_id);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->product_mapping,
+                       "opnsense/opnsense 25.1") == 0);
+  }
+  item = cve_find_assessment(assessments, count, explicit_id);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->product_mapping,
+                       "ui/unifi_dream_machine_firmware 1.12.22") == 0);
+  }
+  cmdb_cve_assessments_free(assessments);
+  cmdb_db_close(db);
+  test_cleanup_db(dir, "cve-aliases.cmdb");
+}
+
+static void test_cve_v11_migration(const char *dir) {
+  char db_path[4096];
+  char feed_path[4096];
+  char firewall_id[37];
+  char schema[32];
+  cmdb_db_t *db;
+  cmdb_error_t err;
+  cmdb_ci_type_t firewall_type;
+  cmdb_type_field_t *fields = NULL;
+  size_t field_count = 0;
+  size_t i;
+  int found_cpe = 0;
+  cmdb_cve_advisory_t advisory;
+
+  db = test_create_db(dir, "cve-v11.cmdb", db_path, sizeof(db_path));
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT_MSG(cmdb_db_exec(
+                    db,
+                    "DROP TABLE cve_enrichment;"
+                    "ALTER TABLE cve_advisories DROP COLUMN cwe_json;"
+                    "ALTER TABLE cve_advisories DROP COLUMN ssvc_json;"
+                    "ALTER TABLE cve_advisories DROP COLUMN aliases_json;"
+                    "ALTER TABLE cve_advisories DROP COLUMN euvd_id;"
+                    "ALTER TABLE cve_advisories DROP COLUMN enrichment_json;"
+                    "DELETE FROM ci_type_fields WHERE field_key IN "
+                    "('cpe','cpe_vendor','cpe_product','cpe_version') "
+                    "AND type_id IN ('44444444-4444-4444-8444-444444444444',"
+                    "'55555555-5555-4555-8555-555555555555',"
+                    "'66666666-6666-4666-8666-666666666666');",
+                    &err) == 0, err.detail);
+  TEST_ASSERT(cmdb_schema_meta_set(db, "schema_version", "10", &err) == 0);
+  cmdb_db_close(db);
+  db = test_open_db(db_path);
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
+                                   sizeof(schema), &err) == 0);
+  TEST_ASSERT(strcmp(schema, "11") == 0);
+  TEST_ASSERT(cmdb_types_find_by_name(db, "Firewall", &firewall_type,
+                                      &err) == 0);
+  TEST_ASSERT(cmdb_type_fields_list(db, firewall_type.id, &fields,
+                                    &field_count, &err) == 0);
+  for (i = 0; i < field_count; i++) {
+    if (strcmp(fields[i].key, "cpe") == 0) {
+      found_cpe = 1;
+    }
+  }
+  cmdb_type_fields_free(fields);
+  TEST_ASSERT(found_cpe);
+  TEST_ASSERT(cve_create_ci_attrs(db, "Firewall", "Migrated Firewall",
+                                  "Acme Networks", "Edge 1000", "v1.2.3",
+                                  firewall_id) == 0);
+  test_path(feed_path, sizeof(feed_path), dir, "migrate-product.ndjson");
+  TEST_ASSERT(cve_write_product_feed(feed_path, firewall_id, 1, 0, "ok",
+                                     NULL) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+  TEST_ASSERT(cmdb_cve_advisory_get(db, "CVE-2024-8888", &advisory, &err) ==
+              0);
+  TEST_ASSERT(strcmp(advisory.cwe_json, "[]") == 0);
+  TEST_ASSERT(strcmp(advisory.ssvc_json, "{}") == 0);
+  TEST_ASSERT(strcmp(advisory.aliases_json, "[]") == 0);
+  TEST_ASSERT(advisory.euvd_id[0] == '\0');
+  cmdb_cve_advisory_free(&advisory);
+  TEST_ASSERT(cmdb_cve_enrichment_pending(db, "cve-list", "", 100, NULL, NULL,
+                                          &err) != 0);
+  (void)remove(feed_path);
+  cmdb_db_close(db);
+  test_cleanup_db(dir, "cve-v11.cmdb");
 }
 
 void test_cve(void) {
@@ -742,7 +1134,7 @@ void test_cve(void) {
   cmdb_error_clear(&err);
   TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                    sizeof(schema), &err) == 0);
-  TEST_ASSERT(strcmp(schema, "10") == 0);
+  TEST_ASSERT(strcmp(schema, "11") == 0);
 
   TEST_ASSERT(cve_create_ci(db, "Linux Server", "Affected Server",
                             apps[0]) == 0);
@@ -955,13 +1347,13 @@ void test_cve(void) {
     csv_path,
     "ci_id,ci_name,ci_type,assessment,reason,agent,hostname,os_name,"
     "os_version,package_name,package_version,package_source,"
-    "source_package,vendor,cpe,fixed_version,cve_id,severity,cvss_score,"
-    "kev,epss,status,confidence,source_name,evidence,first_seen_at,"
-    "last_seen_at,note"));
+    "source_package,vendor,cpe,cwe,aliases,euvd_id,fixed_version,cve_id,"
+    "severity,cvss_score,kev,epss,status,confidence,source_name,evidence,"
+    "first_seen_at,last_seen_at,note"));
   TEST_ASSERT(test_file_contains(csv_path, "Affected Server,Linux Server,"
                                           "affected,,ubuntu-host,ubuntu-host,"
                                           "Ubuntu 24.04.1 LTS,24.04,openssl,"
-                                          "3.0.2-0ubuntu1.14,deb,openssl,,,"
+                                          "3.0.2-0ubuntu1.14,deb,openssl,,,,,,"
                                           "3.0.2-0ubuntu1.15,CVE-2024-0001,"
                                           "high,8.8,true,0.42000,open,high"));
   TEST_ASSERT(test_file_contains(csv_path, "Clean Server,Linux Server,"
@@ -1174,5 +1566,8 @@ void test_cve(void) {
   test_cleanup_db(dir, "cve.cmdb");
   test_cve_products(dir);
   test_cve_cpe_mapping(dir);
+  test_cve_enrichment(dir);
+  test_cve_product_aliases(dir);
+  test_cve_v11_migration(dir);
   free(dir);
 }

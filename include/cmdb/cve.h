@@ -27,6 +27,10 @@ extern "C" {
 #define CMDB_CVE_EVIDENCE_LEN 1024
 #define CMDB_CVE_NOTE_LEN 1024
 #define CMDB_CVE_CPE_LEN 512
+#define CMDB_CVE_CWE_LEN 2048
+#define CMDB_CVE_ALIASES_LEN 4096
+#define CMDB_CVE_SSVC_LEN 2048
+#define CMDB_CVE_ENRICHMENT_LEN 8192
 
 typedef struct {
   char id[CMDB_CVE_SOURCE_ID_LEN];
@@ -70,6 +74,11 @@ typedef struct {
   char source_package[CMDB_CVE_PACKAGE_LEN];
   char vendor[CMDB_CVE_PACKAGE_LEN];
   char cpe[CMDB_CVE_CPE_LEN];
+  char cwe_json[CMDB_CVE_CWE_LEN];
+  char aliases_json[CMDB_CVE_ALIASES_LEN];
+  char ssvc_json[CMDB_CVE_SSVC_LEN];
+  char euvd_id[CMDB_CVE_ID_LEN];
+  char enrichment_json[CMDB_CVE_ENRICHMENT_LEN];
   char fixed_version[CMDB_CVE_VERSION_LEN];
   char confidence[CMDB_CVE_CONFIDENCE_LEN];
   char evidence[CMDB_CVE_EVIDENCE_LEN];
@@ -93,9 +102,20 @@ typedef struct {
   int kev;
   double epss;
   char *references_json;
+  char *cwe_json;
+  char *ssvc_json;
+  char *aliases_json;
+  char euvd_id[CMDB_CVE_ID_LEN];
+  char *enrichment_json;
   char source_id[CMDB_CVE_SOURCE_ID_LEN];
   char updated_at[CMDB_CVE_TIMESTAMP_LEN];
 } cmdb_cve_advisory_t;
+
+typedef struct {
+  char cve_id[CMDB_CVE_ID_LEN];
+  char status[16];
+  char fetched_at[CMDB_CVE_TIMESTAMP_LEN];
+} cmdb_cve_enrichment_pending_t;
 
 typedef struct {
   long long id;
@@ -145,6 +165,12 @@ void cmdb_cve_matches_free(cmdb_cve_match_t *matches);
 int cmdb_cve_advisory_get(cmdb_db_t *db, const char *cve_id,
                           cmdb_cve_advisory_t *out, cmdb_error_t *err);
 void cmdb_cve_advisory_free(cmdb_cve_advisory_t *advisory);
+
+int cmdb_cve_enrichment_pending(cmdb_db_t *db, const char *source_id,
+                                const char *stale_before, size_t limit,
+                                cmdb_cve_enrichment_pending_t **out,
+                                size_t *count, cmdb_error_t *err);
+void cmdb_cve_enrichment_pending_free(cmdb_cve_enrichment_pending_t *items);
 
 int cmdb_cve_match_set_status(cmdb_db_t *db, const char *match_id,
                               const char *status, const char *note,

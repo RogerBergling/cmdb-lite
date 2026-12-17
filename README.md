@@ -89,13 +89,16 @@ subnets.
   and a change timeline in the **Applications** tab. Agents use per-host bearer
   tokens obtained through short-lived one-time enrollment tokens.
 - **Vulnerability assessment:** `cmdb-server` pulls public Ubuntu/Debian OVAL,
-  Red Hat OSV, Kali (Debian Security Tracker), Fedora updateinfo, NVD CPE
-  product data, CISA KEV, and FIRST EPSS feeds over HTTPS. It matches package
-  versions on agent-managed hosts and vendor/product/version attributes on
-  CIs. The **Vulnerabilities** tab shows all CIs (unassessed ones included),
-  matches by CI and by CVE, advisory detail, triage statuses with
-  audit/history, feed status, administrator **Sync now**, and PDF/CSV/JSON
-  reports.
+  Red Hat/AlmaLinux/Rocky Linux/SUSE/openSUSE OSV, Kali (Debian Security
+  Tracker), Fedora updateinfo, NVD CPE product data, CVE List V5 with
+  CISA-ADP/Vulnrichment, OSV.dev and GitHub Advisory enrichment, ENISA EUVD,
+  CISA KEV, and FIRST EPSS feeds over HTTPS. It matches package versions on
+  agent-managed hosts and vendor/product/version attributes (including curated
+  UniFi UDM/Dream Machine and OPNsense CPE aliases) on CIs. The
+  **Vulnerabilities** tab shows all CIs (unassessed ones included), matches by
+  CI and by CVE, advisory detail with CWE/SSVC/aliases/EUVD enrichment, triage
+  statuses with audit/history, feed status, administrator **Sync now**, and
+  PDF/CSV/JSON reports.
 - **IP planning:** subnets and address ranges with DHCP pool, DHCP reservation,
   and static/hard-set assignments; optional CI and port links; and a local
   IPv4/IPv6 calculator with subnet splitting and reverse-DNS details.
@@ -456,7 +459,7 @@ in the same encrypted database and is included in backups. Retention defaults to
 | Data | Location | Contains secrets? |
 |---|---|---|
 | Inventory database | The `.cmdb` path you choose | Encrypted inventory, diagrams, audit log, and agent inventory/history. The passphrase is never stored. |
-| Vulnerability data | Inside the encrypted `.cmdb` database (`cve_sources`, `cve_advisories`, `cve_matches`, `cve_match_events`, `cve_product_matches`, `cve_product_match_events`) | Feed status, public advisory metadata, matched package/product versions, CPE/vendor mapping evidence, statuses, notes, and match history. No passwords or tokens. |
+| Vulnerability data | Inside the encrypted `.cmdb` database (`cve_sources`, `cve_advisories`, `cve_matches`, `cve_match_events`, `cve_product_matches`, `cve_product_match_events`, `cve_enrichment`) | Feed status, public advisory metadata, CWE/SSVC/aliases/EUVD enrichment, matched package/product versions, CPE/vendor mapping evidence, statuses, notes, and match history. No passwords or tokens. |
 | KDF sidecar | `<database>.cmdb.meta` next to the database | Salt and KDF parameters only; required to open the database. |
 | Recent-database settings (desktop-local) | Linux: `$XDG_CONFIG_HOME/cmdb-lite/config.json` (normally `~/.config/cmdb-lite/config.json`). Windows: `%APPDATA%\cmdb-lite\config.json` | Database paths only; no passphrase or key. |
 | Server database | Operator path, typically `/var/lib/cmdb-lite/inventory.cmdb` | Encrypted inventory, audit log, `auth.state` (accounts, Argon2id hashes, TOTP secrets, recovery-code hashes), and agent inventory/history. |
@@ -538,30 +541,34 @@ Application upgrades replace the executable only. Your database and `.meta`
 sidecar stay where they are. The application remembers the last database and
 shows recent databases on the unlock screen.
 
-Schema version 10 is current. A v9 database opens with a one-time migration that
-adds the CI product match tables (`cve_product_matches` and
-`cve_product_match_events`). A v8 database first receives the v9 migration and
-then v10; v9 adds the vulnerability assessment tables (`cve_sources`,
-`cve_advisories`, `cve_matches`, and `cve_match_events`) and the agent
-`source_package` and `source_version` columns. Existing inventory,
-relationships, diagrams, scans, authentication, agents, IP plan, CVE, and audit
-data is preserved. Update agents as well so Debian and Kali hosts report dpkg
-source-package metadata; existing agent rows fall back to binary package
-names/versions until their next report. The v10 product tables stay empty until
-the next NVD product sync runs for CIs with complete product mappings. A v7
-database also receives the v8 migration that adds multi-port service records
+Schema version 11 is current. A v10 database opens with a one-time migration
+that adds advisory enrichment columns (`cwe_json`, `ssvc_json`, `aliases_json`,
+`euvd_id`, `enrichment_json`) to `cve_advisories`, creates the `cve_enrichment`
+lookup cache table, and seeds optional `cpe`, `cpe_vendor`, `cpe_product`, and
+`cpe_version` fields on Router, Switch, and Firewall CI types. A v9 database
+first receives v10, which adds the CI product match tables
+(`cve_product_matches` and `cve_product_match_events`), and then v11. A v8
+database first receives v9 and then v10/v11; v9 adds the vulnerability
+assessment tables (`cve_sources`, `cve_advisories`, `cve_matches`, and
+`cve_match_events`) and the agent `source_package` and `source_version` columns.
+Existing inventory, relationships, diagrams, scans, authentication, agents, IP
+plan, CVE, and audit data is preserved. Update agents as well so Debian and Kali
+hosts report dpkg source-package metadata; existing agent rows fall back to
+binary package names/versions until their next report. Product matches and
+advisory enrichment stay empty until the next feed sync runs. A v7 database
+also receives the v8 migration that adds multi-port service records
 (`ip_address_ports`) and an optional network CI link on subnets. A v6 database
 also receives the v7 IP planner tables. A v5 database also receives the v6
 host-fact migration: agent IP address, serial number, CPU, memory, and kernel
 fields, plus a `kernel_version` attribute on the seeded compute CI types. v0.7.3
 released schema v8; a v0.7.0, v0.7.1, or v0.7.2 database opens with the
-v6/v7/v8/v9/v10 migrations. v0.7.0 migrated the database from schema version 4
-to version 5. It added the application inventory agent tables, the Linux server
-package, and authenticated server mode. Existing databases open normally and
-keep the same passphrase. A pre-migration backup is created and its path is
-shown after opening. Server accounts remain stored inside the same encrypted
-database under `app_meta`; a normal backup includes them. The desktop client
-remains local unless `CMDB_SERVER_URL` is set.
+v6/v7/v8/v9/v10/v11 migrations. v0.7.0 migrated the database from schema
+version 4 to version 5. It added the application inventory agent tables, the
+Linux server package, and authenticated server mode. Existing databases open
+normally and keep the same passphrase. A pre-migration backup is created and
+its path is shown after opening. Server accounts remain stored inside the same
+encrypted database under `app_meta`; a normal backup includes them. The desktop
+client remains local unless `CMDB_SERVER_URL` is set.
 
 v0.6.0 migrated the database from schema version 3 to version 4. It added
 relationship impact classes, new management/monitoring/provider relationship
@@ -653,13 +660,16 @@ password vault instead.
   added/removed/updated timeline, optional CI linking with a one-shot
   **Fill CI from agent** action, and a dedicated Applications view.
 - **Vulnerability assessment** for Ubuntu, Debian, Red Hat Enterprise Linux,
-  Kali, and Fedora agents, plus CIs with vendor/product/version or CPE
-  attributes: scheduled HTTPS sync of public OVAL/OSV/tracker/updateinfo feeds,
-  NVD CPE product data, and CISA KEV/FIRST EPSS enrichment; package or product
-  version matching with installed/fixed or mapped versions and evidence; a
-  dedicated **Vulnerabilities** tab (By CI and By CVE); unassessed coverage for
-  other CIs; triage statuses audited with per-match history; source status;
-  administrator **Sync now**; and PDF/CSV/JSON reports.
+  AlmaLinux, Rocky Linux, SUSE, openSUSE, Kali, and Fedora agents, plus CIs with
+  vendor/product/version or CPE attributes (including UniFi UDM/Dream Machine
+  and OPNsense aliases): scheduled HTTPS sync of public OVAL/OSV/tracker/
+  updateinfo feeds, NVD CPE product data, and CVE List V5/CISA-ADP,
+  OSV.dev/GitHub Advisory, ENISA EUVD, CISA KEV, and FIRST EPSS enrichment;
+  package or product version matching with installed/fixed or mapped versions
+  and evidence; CWE/SSVC/aliases/EUVD advisory detail; a dedicated
+  **Vulnerabilities** tab (By CI and By CVE); unassessed coverage for other CIs;
+  triage statuses audited with per-match history; source status; administrator
+  **Sync now**; and PDF/CSV/JSON reports.
 - **IP planner** for IPv4 and IPv6: named subnets with CIDR, gateway, VLAN,
   description, and an optional network CI; single addresses and inclusive
   ranges; DHCP pool, DHCP reservation, and static/hard-set assignment modes;
@@ -930,8 +940,9 @@ Authentication state is JSON in `app_meta`; schema v5 added the agent inventory
 tables, schema v6 added reported host facts, schema v7 added the IP planner
 tables, schema v8 added multi-port IP records and the subnet-to-network-CI
 link, schema v9 added vulnerability assessment tables and agent source package
-fields, and schema v10 adds CI product match tables, but user authentication
-state stays in that JSON document.
+fields, schema v10 added CI product match tables, and schema v11 adds advisory
+enrichment fields, lookup caching, and seeded CPE fields, but user
+authentication state stays in that JSON document.
 Sessions are memory-only. The desktop client does not start the server
 automatically, and Windows server support is future work. See
 [`docs/authentication.md`](docs/authentication.md) for architecture, flags,
@@ -970,7 +981,7 @@ Before go-live:
 | Concurrency | All API requests are serialized | A long import, scan operation, or audit verification blocks other users. |
 | Backup | Offline copy only; no online API | Stop the service, copy `.cmdb` + `.meta`, restart. Test restore. |
 | Export | Generic export/save operations are blocked in server mode | Vulnerability reports download through the authenticated `/api/v1/cve/report` endpoint; there is no browser download of inventory or `.drawio` files. |
-| Vulnerabilities | Server pulls public feeds over HTTPS on a schedule (default 6h; `0` disables), including Kali, Fedora, and NVD product matching; matches are in the encrypted database; administrators can trigger **Sync now** | Allow egress to the documented feed hosts or disable sync; review approximation/CPE limitations and update agents for Debian/Kali source-package metadata. |
+| Vulnerabilities | Server pulls public feeds over HTTPS on a schedule (default 6h; `0` disables), including Kali, Fedora, Alma/Rocky/SUSE/openSUSE OSV, NVD product matching, and per-CVE CVE List V5/CISA-ADP/OSV.dev/GitHub/EUVD enrichment; matches are in the encrypted database; administrators can trigger **Sync now** | Allow egress to the documented feed hosts or disable sync; review approximation/CPE limitations, GitHub API rate limits, and update agents for Debian/Kali source-package metadata. |
 | Accounts | First admin + admin-created users, including additional admins; delete and credential reset | Self-delete and deleting the last enabled administrator are blocked; there is no admin demotion after creation. |
 | MFA | TOTP and at least one unused recovery code are required before inventory access | Enroll during first login; the server blocks inventory until both are present. |
 | Passwords | Admin-created/reset passwords are temporary and force a change | The administrator knows the temporary password; the user must replace it before inventory access. |
@@ -1210,26 +1221,32 @@ sync transitions record `imported`, `resolved`, `reopened`, and `reappeared`
 events; a failed sync keeps previous matches and records the source error.
 
 `cmdb-server` pulls and parses public feeds for supported Ubuntu, Debian, Red
-Hat Enterprise Linux, Kali, and Fedora releases; matches CIs with complete
-product/version mappings against NVD CPE data; enriches matching CVEs with CISA
-KEV and FIRST EPSS; and imports normalized results in a transaction. Only
-public feed GETs leave the server; no inventory or CMDB data is uploaded. Phase
-1 matches DEB/RPM package versions and NVD CPE product mappings; Windows and
-unmapped CI platforms remain unassessed. Kali uses the Debian testing (`forky`)
-security tracker as an approximation, Fedora uses stable security updateinfo,
-and NVD uses the community fkie-cad JSON release mirrors rather than the NVD
-API. The default schedule is every 6 hours (`--cve-sync-interval`, 1h–168h; `0`
-disables) with an immediate attempt on startup and administrator **Sync now** in
-server mode. Debian and Kali source-package matching need the updated agent's
-dpkg `Source` fields; NVD product sync uses a full baseline on first run,
-mapping changes, or after six days, and the modified feed otherwise.
+Hat Enterprise Linux, AlmaLinux, Rocky Linux, SUSE, openSUSE, Kali, and Fedora
+releases; matches CIs with complete product/version mappings against NVD CPE
+data (with curated aliases for Ubiquiti UniFi UDM/Dream Machine and OPNsense);
+enriches active matched CVEs from CVE List V5/CISA-ADP, OSV.dev, GitHub
+Advisory Database, and ENISA EUVD; applies CISA KEV and FIRST EPSS; and imports
+normalized results in a transaction. Only public feed GETs and bounded per-CVE
+enrichment lookups leave the server; no inventory or CMDB data is uploaded.
+Phase 1 matches DEB/RPM package versions and NVD CPE product mappings; Windows
+and unmapped CI platforms remain unassessed. Kali uses the Debian testing
+(`forky`) security tracker as an approximation, Fedora uses stable security
+updateinfo, OSV archives cover Alma/Rocky/SUSE/openSUSE, and NVD uses the
+community fkie-cad JSON release mirrors rather than the NVD API. The default
+schedule is every 6 hours (`--cve-sync-interval`, 1h–168h; `0` disables) with an
+immediate attempt on startup and administrator **Sync now** in server mode.
+Debian and Kali source-package matching need the updated agent's dpkg `Source`
+fields; NVD product sync uses a full baseline on first run, mapping changes, or
+after six days, and the modified feed otherwise. Advisory enrichment caches
+results for seven days and processes a bounded batch of active CVEs per sync.
 
-PDF, CSV, and JSON reports include all CIs and active agent/product matches.
-Desktop-local mode saves through the native file dialog; server mode downloads
-through the authenticated `/api/v1/cve/report` endpoint. Reports are plaintext
-and audited. See [`docs/vulnerabilities.md`](docs/vulnerabilities.md) for exact
-feed URLs, egress hosts, product mapping rules, matching approximations, schema
-tables, and report columns.
+PDF, CSV, and JSON reports include all CIs and active agent/product matches;
+CSV/JSON include CWE, aliases, SSVC, EUVD, and enrichment fields. Desktop-local
+mode saves through the native file dialog; server mode downloads through the
+authenticated `/api/v1/cve/report` endpoint. Reports are plaintext and audited.
+See [`docs/vulnerabilities.md`](docs/vulnerabilities.md) for exact feed URLs,
+egress hosts, product mapping/alias rules, matching approximations, enrichment
+behavior, schema tables, and report columns.
 
 ## Import file formats
 
@@ -2045,14 +2062,16 @@ cmdb_tests                       ok
 ```
 
 `cmdb_server_tests` runs the Go unit tests (`auth_test.go`, `server_test.go`,
-`agent_test.go`, `cve_test.go`, `cve_report_test.go`, and
-`cve_sources_test.go`). The CVE tests cover Debian/RPM/CPE version ordering,
-CVSS scoring, OVAL/OSV/Fedora/Kali/NVD parser and matching fixtures, product
-mapping normalization/fingerprinting, target detection, and report format
-validation. The C suite `test_cve` covers feed import, status/history/audit
-behavior, coverage assessment, product mapping attributes and product match
-import/incremental resolution, CSV/JSON/PDF exports, PDF pagination, and the CVE
-API handlers.
+`agent_test.go`, `cve_test.go`, `cve_report_test.go`,
+`cve_sources_test.go`, and `cve_enrich_test.go`). The CVE tests cover
+Debian/RPM/CPE version ordering, CVSS scoring, OVAL/OSV/Fedora/Kali/NVD/CVE List/
+EUVD/GitHub parser and matching fixtures, OSV Alma/Rocky/SUSE/openSUSE matching,
+product mapping normalization/aliases/fingerprinting, target detection, and
+report format validation. The C suite `test_cve` covers feed import, advisory
+enrichment import/merge/cache pending, status/history/audit behavior, coverage
+assessment, product mapping attributes/aliases and product match
+import/incremental resolution, schema v11 migration, CSV/JSON/PDF exports, PDF
+pagination, and the CVE API handlers.
 `cmdb_agent_tests` runs the agent Go tests, including the dpkg/RPM parsers,
 config permissions, HTTP enrollment/report contract, and token/validation logic.
 The development validation also exercised a fresh-database end-to-end flow
@@ -2068,7 +2087,12 @@ status change/history, and PDF/CSV/JSON server report downloads. An expanded
 server-mode integration run also validated Fedora 45 updateinfo matching, Kali
 rolling tracker matching, NVD CPE product matching (full baseline then
 incremental modified feed with the same mapping), product match
-status/history, and PDF/CSV/JSON report downloads. Those HTTP integration flows
+status/history, and PDF/CSV/JSON report downloads. A further server-mode
+integration run validated AlmaLinux OSV matching, the UniFi UDM Dream Machine
+CPE alias, CVE List V5/CISA-ADP, OSV.dev, GitHub Advisory, and ENISA EUVD
+enrichment with source/status counts, enriched advisory detail, and enriched
+CSV/JSON reports. OPNsense CPE aliases and other product mapping cases are
+covered by the C and Go unit tests. Those HTTP integration flows
 are **not yet committed as automated tests**, so this remains a regression
 risk.
 

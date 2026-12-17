@@ -5027,6 +5027,9 @@ function matchHaystack(match) {
     match.source_package,
     match.vendor,
     match.cpe,
+    Array.isArray(match.cwe) ? match.cwe.join(" ") : "",
+    Array.isArray(match.aliases) ? match.aliases.join(" ") : "",
+    match.euvd_id,
     match.fixed_version,
     match.evidence,
     match.source_name,
@@ -5663,6 +5666,75 @@ function renderCveModal() {
     : "Loading advisory description...";
   $("cve-modal-vector").textContent =
     advisory && advisory.cvss_vector ? `Vector: ${advisory.cvss_vector}` : "";
+  const enrichmentBox = $("cve-modal-enrichment");
+  clear(enrichmentBox);
+  if (advisory) {
+    const enrichmentBadges = [];
+    const cwe = Array.isArray(advisory.cwe) ? advisory.cwe.filter(Boolean) : [];
+    for (const item of cwe.slice(0, 8)) {
+      enrichmentBadges.push(el("span", { class: "badge", text: String(item) }));
+    }
+    if (cwe.length > 8) {
+      enrichmentBadges.push(el("span", { class: "badge", text: `+${cwe.length - 8} CWE` }));
+    }
+    const ssvc = advisory.ssvc && typeof advisory.ssvc === "object" ? advisory.ssvc : {};
+    const ssvcLabels = {
+      exploitation: "Exploitation",
+      automatable: "Automatable",
+      technical_impact: "Technical Impact"
+    };
+    for (const key of Object.keys(ssvcLabels)) {
+      if (ssvc[key]) {
+        enrichmentBadges.push(el("span", {
+          class: "badge",
+          text: `SSVC ${ssvcLabels[key]}: ${ssvc[key]}`
+        }));
+      }
+    }
+    if (ssvc.version) {
+      enrichmentBadges.push(el("span", { class: "badge", text: `SSVC ${ssvc.version}` }));
+    }
+    if (enrichmentBadges.length > 0) {
+      enrichmentBox.append(el("div", { class: "badge-row" }, enrichmentBadges));
+    }
+    const aliases = Array.isArray(advisory.aliases)
+      ? advisory.aliases.filter(Boolean)
+      : [];
+    if (aliases.length > 0) {
+      const more = aliases.length > 8 ? ` +${aliases.length - 8} more` : "";
+      enrichmentBox.append(el("div", {
+        class: "hint",
+        text: `Aliases: ${aliases.slice(0, 8).join(", ")}${more}`
+      }));
+    }
+    if (advisory.euvd_id) {
+      enrichmentBox.append(el("div", {
+        class: "hint mono",
+        text: `EUVD: ${advisory.euvd_id}`
+      }));
+    }
+    const enrichment = advisory.enrichment && typeof advisory.enrichment === "object"
+      ? advisory.enrichment
+      : {};
+    const sourceLabels = {
+      "cve-list": "CVE List V5",
+      "cisa-vulnrichment": "CISA Vulnrichment",
+      "osv-dev": "OSV.dev",
+      "github-advisory": "GitHub Advisory",
+      euvd: "ENISA EUVD"
+    };
+    if (Array.isArray(enrichment.sources) && enrichment.sources.length > 0) {
+      enrichmentBox.append(el("div", {
+        class: "hint",
+        text: `Enriched by: ${enrichment.sources
+          .map((source) => sourceLabels[source] || source)
+          .join(", ")}`
+      }));
+    }
+    enrichmentBox.classList.toggle("hidden", enrichmentBox.childNodes.length === 0);
+  } else {
+    enrichmentBox.classList.add("hidden");
+  }
   const refs = $("cve-modal-refs");
   clear(refs);
   if (advisory && Array.isArray(advisory.references)) {

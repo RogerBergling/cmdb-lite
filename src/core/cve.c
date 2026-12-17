@@ -65,6 +65,10 @@ static int cve_valid_status(const char *status) {
           strcmp(status, "resolved") == 0);
 }
 
+static int cve_merge_advisory_references(cmdb_db_t *db, const char *cve_id,
+                                          cJSON *incoming,
+                                          cmdb_error_t *err);
+
 static int cve_audit_status(cmdb_db_t *db, const char *match_id,
                             const char *cve_id, const char *status,
                             const char *note, cmdb_error_t *err) {
@@ -318,10 +322,15 @@ static int cve_advisory_upsert(cmdb_db_t *db, cJSON *root, const char *source_id
   }
   if (sqlite3_prepare_v2(
         cmdb_db_sqlite(db),
-        "UPDATE cve_advisories SET title = ?, description = ?, severity = ?, "
-        "cvss_score = ?, cvss_vector = ?, published = ?, modified = ?, "
-        "kev = ?, epss = ?, references_json = ?, source_id = ?, "
-        "updated_at = ? WHERE cve_id = ?;",
+        "UPDATE cve_advisories SET "
+        "  title = CASE WHEN title <> '' AND title <> cve_id AND "
+        "    enrichment_json LIKE '%\"cve-list\"%' "
+        "    THEN title ELSE ? END, "
+        "  description = CASE WHEN length(?) > length(description) "
+        "    THEN ? ELSE description END, "
+        "  severity = ?, cvss_score = ?, cvss_vector = ?, published = ?, "
+        "  modified = ?, kev = ?, epss = ?, source_id = ?, updated_at = ? "
+        "WHERE cve_id = ?;",
         -1, &stmt, NULL) != SQLITE_OK) {
     free(refs_json);
     cmdb_error_set(err, CMDB_ERR_DATABASE,
@@ -330,25 +339,631 @@ static int cve_advisory_upsert(cmdb_db_t *db, cJSON *root, const char *source_id
   }
   sqlite3_bind_text(stmt, 1, title, -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(stmt, 2, description, -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt, 3, severity, -1, SQLITE_TRANSIENT);
-  sqlite3_bind_double(stmt, 4, cvss_score);
-  sqlite3_bind_text(stmt, 5, cvss_vector, -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt, 6, published, -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt, 7, modified, -1, SQLITE_TRANSIENT);
-  sqlite3_bind_int(stmt, 8, kev);
-  sqlite3_bind_double(stmt, 9, epss);
-  sqlite3_bind_text(stmt, 10, stored_refs, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 3, description, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 4, severity, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_double(stmt, 5, cvss_score);
+  sqlite3_bind_text(stmt, 6, cvss_vector, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 7, published, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 8, modified, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_int(stmt, 9, kev);
+  sqlite3_bind_double(stmt, 10, epss);
   sqlite3_bind_text(stmt, 11, source_id, -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(stmt, 12, now, -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(stmt, 13, cve_id, -1, SQLITE_TRANSIENT);
   rc = sqlite3_step(stmt);
   sqlite3_finalize(stmt);
-  free(refs_json);
   if (rc != SQLITE_DONE) {
+    free(refs_json);
     cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot update CVE advisory");
     return -1;
   }
+  if (cve_merge_advisory_references(db, cve_id, refs, err) != 0) {
+    free(refs_json);
+    return -1;
+  }
+  free(refs_json);
   return 0;
+}
+
+static int cve_row_exists(cmdb_db_t *db, const char *sql, const char *id,
+                          cmdb_error_t *err);
+
+static char *cve_sql_dup_text(sqlite3_stmt *stmt, int column,
+                              const char *fallback) {
+  const char *text = (const char *)sqlite3_column_text(stmt, column);
+  if (text == NULL) {
+    text = fallback;
+  }
+  return cmdb_strdup(text);
+}
+
+static int cve_merge_string_array(const char *existing_json,
+                                  cJSON *incoming, size_t max_items,
+                                  size_t max_bytes, char **out,
+                                  cmdb_error_t *err) {
+  cJSON *array = NULL;
+  cJSON *item;
+  char *json;
+
+  if (existing_json != NULL && existing_json[0] != '\0') {
+    array = cJSON_Parse(existing_json);
+  }
+  if (array == NULL || !cJSON_IsArray(array)) {
+    cJSON_Delete(array);
+    array = cJSON_CreateArray();
+  }
+  if (array == NULL) {
+    cmdb_error_set(err, CMDB_ERR_INTERNAL,
+                   "Cannot allocate CVE enrichment array");
+    return -1;
+  }
+  if (incoming != NULL && cJSON_IsArray(incoming)) {
+    cJSON_ArrayForEach(item, incoming) {
+      int duplicate = 0;
+      cJSON *existing;
+      cJSON *copy;
+      if (!cJSON_IsString(item) || item->valuestring == NULL ||
+          item->valuestring[0] == '\0') {
+        continue;
+      }
+      cJSON_ArrayForEach(existing, array) {
+        if (cJSON_IsString(existing) && existing->valuestring != NULL &&
+            strcmp(existing->valuestring, item->valuestring) == 0) {
+          duplicate = 1;
+          break;
+        }
+      }
+      if (duplicate) {
+        continue;
+      }
+      copy = cJSON_CreateString(item->valuestring);
+      if (copy != NULL && !cJSON_AddItemToArray(array, copy)) {
+        cJSON_Delete(copy);
+      }
+    }
+  }
+  while (cJSON_GetArraySize(array) > (int)max_items) {
+    cJSON_DeleteItemFromArray(array, cJSON_GetArraySize(array) - 1);
+  }
+  json = cJSON_PrintUnformatted(array);
+  while (json != NULL && strlen(json) > max_bytes &&
+         cJSON_GetArraySize(array) > 0) {
+    cJSON_DeleteItemFromArray(array, cJSON_GetArraySize(array) - 1);
+    free(json);
+    json = cJSON_PrintUnformatted(array);
+  }
+  cJSON_Delete(array);
+  if (json == NULL || strlen(json) > max_bytes ||
+      !cmdb_utf8_valid(json, strlen(json))) {
+    free(json);
+    cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                   "CVE enrichment array is too long or invalid");
+    return -1;
+  }
+  *out = json;
+  return 0;
+}
+
+static int cve_merge_object_json(const char *existing_json, cJSON *incoming,
+                                 const char *source_id, size_t max_bytes,
+                                 char **out, cmdb_error_t *err) {
+  cJSON *object = NULL;
+  cJSON *child;
+  char *json;
+
+  if (existing_json != NULL && existing_json[0] != '\0') {
+    object = cJSON_Parse(existing_json);
+  }
+  if (object == NULL || !cJSON_IsObject(object)) {
+    cJSON_Delete(object);
+    object = cJSON_CreateObject();
+  }
+  if (object == NULL) {
+    cmdb_error_set(err, CMDB_ERR_INTERNAL,
+                   "Cannot allocate CVE enrichment object");
+    return -1;
+  }
+  if (incoming != NULL && cJSON_IsObject(incoming)) {
+    cJSON_ArrayForEach(child, incoming) {
+      cJSON *copy;
+      if (child->string == NULL) {
+        continue;
+      }
+      copy = cJSON_Duplicate(child, 1);
+      if (copy == NULL) {
+        continue;
+      }
+      if (cJSON_GetObjectItemCaseSensitive(object, child->string) != NULL) {
+        if (!cJSON_ReplaceItemInObjectCaseSensitive(object, child->string,
+                                                    copy)) {
+          cJSON_Delete(copy);
+        }
+      } else if (!cJSON_AddItemToObject(object, child->string, copy)) {
+        cJSON_Delete(copy);
+      }
+    }
+  }
+  if (source_id != NULL && source_id[0] != '\0') {
+    cJSON *sources = cJSON_GetObjectItemCaseSensitive(object, "sources");
+    if (sources == NULL || !cJSON_IsArray(sources)) {
+      cJSON_DeleteItemFromObjectCaseSensitive(object, "sources");
+      sources = cJSON_CreateArray();
+      if (sources != NULL && !cJSON_AddItemToObject(object, "sources", sources)) {
+        cJSON_Delete(sources);
+        sources = NULL;
+      }
+    }
+    if (sources != NULL && cJSON_IsArray(sources)) {
+      int found = 0;
+      cJSON *entry;
+      cJSON_ArrayForEach(entry, sources) {
+        if (cJSON_IsString(entry) && entry->valuestring != NULL &&
+            strcmp(entry->valuestring, source_id) == 0) {
+          found = 1;
+          break;
+        }
+      }
+      if (!found && cJSON_GetArraySize(sources) < 32) {
+        cJSON *copy = cJSON_CreateString(source_id);
+        if (copy != NULL && !cJSON_AddItemToArray(sources, copy)) {
+          cJSON_Delete(copy);
+        }
+      }
+    }
+  }
+  json = cJSON_PrintUnformatted(object);
+  cJSON_Delete(object);
+  if (json == NULL || strlen(json) > max_bytes ||
+      !cmdb_utf8_valid(json, strlen(json))) {
+    free(json);
+    cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                   "CVE enrichment object is too long or invalid");
+    return -1;
+  }
+  *out = json;
+  return 0;
+}
+
+static int cve_merge_references(const char *existing_json, cJSON *incoming,
+                                char **out, cmdb_error_t *err) {
+  cJSON *array = NULL;
+  cJSON *item;
+  char *json;
+
+  if (existing_json != NULL && existing_json[0] != '\0') {
+    array = cJSON_Parse(existing_json);
+  }
+  if (array == NULL || !cJSON_IsArray(array)) {
+    cJSON_Delete(array);
+    array = cJSON_CreateArray();
+  }
+  if (array == NULL) {
+    cmdb_error_set(err, CMDB_ERR_INTERNAL,
+                   "Cannot allocate CVE reference array");
+    return -1;
+  }
+  if (incoming != NULL && cJSON_IsArray(incoming)) {
+    cJSON_ArrayForEach(item, incoming) {
+      cJSON *url_item;
+      cJSON *existing;
+      int duplicate = 0;
+      cJSON *copy;
+      const char *url;
+      if (!cJSON_IsObject(item)) {
+        continue;
+      }
+      url_item = cJSON_GetObjectItemCaseSensitive(item, "url");
+      if (url_item == NULL || !cJSON_IsString(url_item) ||
+          url_item->valuestring == NULL || url_item->valuestring[0] == '\0' ||
+          strlen(url_item->valuestring) > 1024) {
+        continue;
+      }
+      url = url_item->valuestring;
+      cJSON_ArrayForEach(existing, array) {
+        cJSON *existing_url = cJSON_GetObjectItemCaseSensitive(existing, "url");
+        if (existing_url != NULL && cJSON_IsString(existing_url) &&
+            existing_url->valuestring != NULL &&
+            strcmp(existing_url->valuestring, url) == 0) {
+          duplicate = 1;
+          break;
+        }
+      }
+      if (duplicate || cJSON_GetArraySize(array) >= 50) {
+        continue;
+      }
+      copy = cJSON_Duplicate(item, 1);
+      if (copy != NULL && !cJSON_AddItemToArray(array, copy)) {
+        cJSON_Delete(copy);
+      }
+    }
+  }
+  json = cJSON_PrintUnformatted(array);
+  cJSON_Delete(array);
+  if (json == NULL || strlen(json) > CVE_IMPORT_FIELD_MAX ||
+      !cmdb_utf8_valid(json, strlen(json))) {
+    free(json);
+    cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                   "CVE reference list is too long or invalid");
+    return -1;
+  }
+  *out = json;
+  return 0;
+}
+
+static int cve_merge_advisory_references(cmdb_db_t *db, const char *cve_id,
+                                          cJSON *incoming, cmdb_error_t *err) {
+  sqlite3_stmt *stmt = NULL;
+  char *existing = NULL;
+  char *merged = NULL;
+  int rc;
+
+  if (incoming == NULL || !cJSON_IsArray(incoming)) {
+    return 0;
+  }
+  if (sqlite3_prepare_v2(
+        cmdb_db_sqlite(db),
+        "SELECT references_json FROM cve_advisories WHERE cve_id = ?;", -1,
+        &stmt, NULL) != SQLITE_OK) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot prepare CVE reference merge lookup");
+    return -1;
+  }
+  sqlite3_bind_text(stmt, 1, cve_id, -1, SQLITE_TRANSIENT);
+  rc = sqlite3_step(stmt);
+  if (rc == SQLITE_ROW) {
+    existing = cve_sql_dup_text(stmt, 0, "[]");
+  }
+  sqlite3_finalize(stmt);
+  stmt = NULL;
+  if (rc != SQLITE_ROW || existing == NULL) {
+    free(existing);
+    if (rc == SQLITE_DONE) {
+      return 0;
+    }
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot read CVE references for merge");
+    return -1;
+  }
+  if (cve_merge_references(existing, incoming, &merged, err) != 0) {
+    free(existing);
+    return -1;
+  }
+  free(existing);
+  if (sqlite3_prepare_v2(
+        cmdb_db_sqlite(db),
+        "UPDATE cve_advisories SET references_json = ? WHERE cve_id = ?;", -1,
+        &stmt, NULL) != SQLITE_OK) {
+    free(merged);
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot prepare CVE reference merge update");
+    return -1;
+  }
+  sqlite3_bind_text(stmt, 1, merged, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 2, cve_id, -1, SQLITE_TRANSIENT);
+  rc = sqlite3_step(stmt);
+  sqlite3_finalize(stmt);
+  free(merged);
+  if (rc != SQLITE_DONE) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot update merged CVE references");
+    return -1;
+  }
+  return 0;
+}
+
+static int cve_enrichment_cache_upsert(cmdb_db_t *db, const char *cve_id,
+                                       const char *source_id,
+                                       const char *status, const char *now,
+                                       cmdb_error_t *err) {
+  sqlite3_stmt *stmt = NULL;
+  int rc;
+
+  if (sqlite3_prepare_v2(
+        cmdb_db_sqlite(db),
+        "INSERT INTO cve_enrichment(cve_id, source_id, status, fetched_at) "
+        "VALUES(?, ?, ?, ?) "
+        "ON CONFLICT(cve_id, source_id) DO UPDATE SET "
+        "  status = excluded.status, fetched_at = excluded.fetched_at;",
+        -1, &stmt, NULL) != SQLITE_OK) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot prepare CVE enrichment cache update");
+    return -1;
+  }
+  sqlite3_bind_text(stmt, 1, cve_id, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 2, source_id, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 3, status, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 4, now, -1, SQLITE_TRANSIENT);
+  rc = sqlite3_step(stmt);
+  sqlite3_finalize(stmt);
+  if (rc != SQLITE_DONE) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot update CVE enrichment cache");
+    return -1;
+  }
+  return 0;
+}
+
+static int cve_enrichment_upsert(cmdb_db_t *db, cJSON *root,
+                                 const char *source_id, const char *now,
+                                 cmdb_error_t *err) {
+  const char *cve_id = cve_json_str(root, "cve_id");
+  const char *status = cve_json_str(root, "status");
+  const char *in_title = cve_json_str(root, "title");
+  const char *in_description = cve_json_str(root, "description");
+  const char *in_severity = cve_json_str(root, "severity");
+  const char *in_vector = cve_json_str(root, "cvss_vector");
+  const char *in_published = cve_json_str(root, "published");
+  const char *in_modified = cve_json_str(root, "modified");
+  const char *in_euvd_id = cve_json_str(root, "euvd_id");
+  double in_score = cve_json_num(root, "cvss_score", 0);
+  cJSON *in_refs = cJSON_GetObjectItemCaseSensitive(root, "references");
+  cJSON *in_cwe = cJSON_GetObjectItemCaseSensitive(root, "cwe");
+  cJSON *in_ssvc = cJSON_GetObjectItemCaseSensitive(root, "ssvc");
+  cJSON *in_aliases = cJSON_GetObjectItemCaseSensitive(root, "aliases");
+  cJSON *in_enrichment = cJSON_GetObjectItemCaseSensitive(root, "enrichment");
+  sqlite3_stmt *stmt = NULL;
+  int exists;
+  int rc;
+  char *e_title = NULL;
+  char *e_description = NULL;
+  char *e_severity = NULL;
+  double e_score = 0;
+  char *e_vector = NULL;
+  char *e_published = NULL;
+  char *e_modified = NULL;
+  char *e_refs = NULL;
+  char *e_cwe = NULL;
+  char *e_ssvc = NULL;
+  char *e_aliases = NULL;
+  char *e_euvd = NULL;
+  char *e_enrichment = NULL;
+  char *m_title = NULL;
+  char *m_description = NULL;
+  char *m_severity = NULL;
+  double m_score = 0;
+  char *m_vector = NULL;
+  char *m_published = NULL;
+  char *m_modified = NULL;
+  char *m_refs = NULL;
+  char *m_cwe = NULL;
+  char *m_ssvc = NULL;
+  char *m_aliases = NULL;
+  char *m_euvd = NULL;
+  char *m_enrichment = NULL;
+  const char *chosen_title;
+  const char *chosen_description;
+  const char *chosen_severity;
+  const char *chosen_vector;
+  const char *chosen_published;
+  const char *chosen_modified;
+  const char *chosen_euvd;
+
+  if (cve_id[0] == '\0' || !cve_valid_text(cve_id, 63)) {
+    cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                   "Invalid CVE enrichment record");
+    return -1;
+  }
+  if (status[0] == '\0') {
+    status = "ok";
+  }
+  if (strcmp(status, "ok") != 0 && strcmp(status, "not_found") != 0) {
+    cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                   "Invalid CVE enrichment status");
+    return -1;
+  }
+  if (!cve_valid_text(in_title, 511) ||
+      !cve_valid_text(in_description, CVE_IMPORT_FIELD_MAX) ||
+      !cve_valid_text(in_severity, 15) ||
+      !cve_valid_text(in_vector, 255) ||
+      !cve_valid_text(in_published, 31) ||
+      !cve_valid_text(in_modified, 31) ||
+      !cve_valid_text(in_euvd_id, 63)) {
+    cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                   "Invalid CVE enrichment field");
+    return -1;
+  }
+  exists = cve_row_exists(db,
+                          "SELECT 1 FROM cve_advisories WHERE cve_id = ?;",
+                          cve_id, err);
+  if (exists <= 0) {
+    return exists == 0 ? 0 : -1;
+  }
+  if (strcmp(status, "not_found") == 0) {
+    return cve_enrichment_cache_upsert(db, cve_id, source_id, status, now,
+                                       err);
+  }
+  if (sqlite3_prepare_v2(
+        cmdb_db_sqlite(db),
+        "SELECT title, description, severity, cvss_score, cvss_vector, "
+        "       published, modified, references_json, cwe_json, ssvc_json, "
+        "       aliases_json, euvd_id, enrichment_json "
+        "FROM cve_advisories WHERE cve_id = ?;",
+        -1, &stmt, NULL) != SQLITE_OK) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot prepare CVE enrichment lookup");
+    return -1;
+  }
+  sqlite3_bind_text(stmt, 1, cve_id, -1, SQLITE_TRANSIENT);
+  rc = sqlite3_step(stmt);
+  if (rc != SQLITE_ROW) {
+    sqlite3_finalize(stmt);
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot read CVE advisory for enrichment");
+    return -1;
+  }
+  e_title = cve_sql_dup_text(stmt, 0, "");
+  e_description = cve_sql_dup_text(stmt, 1, "");
+  e_severity = cve_sql_dup_text(stmt, 2, "unknown");
+  e_score = sqlite3_column_double(stmt, 3);
+  e_vector = cve_sql_dup_text(stmt, 4, "");
+  e_published = cve_sql_dup_text(stmt, 5, "");
+  e_modified = cve_sql_dup_text(stmt, 6, "");
+  e_refs = cve_sql_dup_text(stmt, 7, "[]");
+  e_cwe = cve_sql_dup_text(stmt, 8, "[]");
+  e_ssvc = cve_sql_dup_text(stmt, 9, "{}");
+  e_aliases = cve_sql_dup_text(stmt, 10, "[]");
+  e_euvd = cve_sql_dup_text(stmt, 11, "");
+  e_enrichment = cve_sql_dup_text(stmt, 12, "{}");
+  sqlite3_finalize(stmt);
+  stmt = NULL;
+  if (e_title == NULL || e_description == NULL || e_severity == NULL ||
+      e_vector == NULL || e_published == NULL || e_modified == NULL ||
+      e_refs == NULL || e_cwe == NULL || e_ssvc == NULL ||
+      e_aliases == NULL || e_euvd == NULL || e_enrichment == NULL) {
+    cmdb_error_set(err, CMDB_ERR_INTERNAL,
+                   "Cannot allocate CVE enrichment merge");
+    goto fail;
+  }
+
+  if (in_title[0] != '\0' &&
+      (strcmp(source_id, "cve-list") == 0 || e_title[0] == '\0' ||
+       strcmp(e_title, cve_id) == 0 ||
+       (strcmp(source_id, "osv-dev") == 0 && strlen(e_title) >= 80 &&
+        strlen(in_title) < strlen(e_title) && strlen(in_title) >= 8))) {
+    chosen_title = in_title;
+  } else {
+    chosen_title = e_title;
+  }
+  chosen_description = in_description[0] != '\0' &&
+                           strlen(in_description) > strlen(e_description)
+                         ? in_description
+                         : e_description;
+  chosen_severity = (e_severity[0] == '\0' ||
+                     strcmp(e_severity, "unknown") == 0) &&
+                        in_severity[0] != '\0'
+                      ? in_severity
+                      : e_severity;
+  m_score = e_score == 0 && in_score > 0 ? in_score : e_score;
+  chosen_vector = e_vector[0] == '\0' && in_vector[0] != '\0'
+                    ? in_vector
+                    : e_vector;
+  chosen_published = e_published[0] == '\0' && in_published[0] != '\0'
+                       ? in_published
+                       : e_published;
+  chosen_modified = in_modified[0] != '\0' &&
+                        (e_modified[0] == '\0' ||
+                         strcmp(in_modified, e_modified) > 0)
+                      ? in_modified
+                      : e_modified;
+  chosen_euvd = in_euvd_id[0] != '\0' ? in_euvd_id : e_euvd;
+
+  m_title = cmdb_strdup(chosen_title != NULL ? chosen_title : "");
+  m_description = cmdb_strdup(chosen_description != NULL ? chosen_description
+                                                         : "");
+  m_severity = cmdb_strdup(chosen_severity != NULL ? chosen_severity
+                                                   : "unknown");
+  m_vector = cmdb_strdup(chosen_vector != NULL ? chosen_vector : "");
+  m_published = cmdb_strdup(chosen_published != NULL ? chosen_published : "");
+  m_modified = cmdb_strdup(chosen_modified != NULL ? chosen_modified : "");
+  m_euvd = cmdb_strdup(chosen_euvd != NULL ? chosen_euvd : "");
+  if (m_title == NULL || m_description == NULL || m_severity == NULL ||
+      m_vector == NULL || m_published == NULL || m_modified == NULL ||
+      m_euvd == NULL) {
+    cmdb_error_set(err, CMDB_ERR_INTERNAL,
+                   "Cannot allocate enriched CVE fields");
+    goto fail;
+  }
+  if (cve_merge_references(e_refs, in_refs, &m_refs, err) != 0 ||
+      cve_merge_string_array(e_cwe, in_cwe, 50, 4096, &m_cwe, err) != 0 ||
+      cve_merge_string_array(e_aliases, in_aliases, 50, 8192, &m_aliases,
+                             err) != 0 ||
+      cve_merge_object_json(e_ssvc, in_ssvc, NULL, 4096, &m_ssvc, err) != 0 ||
+      cve_merge_object_json(e_enrichment, in_enrichment, source_id, 16384,
+                            &m_enrichment, err) != 0) {
+    goto fail;
+  }
+  if (sqlite3_prepare_v2(
+        cmdb_db_sqlite(db),
+        "UPDATE cve_advisories SET title = ?, description = ?, "
+        "  severity = ?, cvss_score = ?, cvss_vector = ?, published = ?, "
+        "  modified = ?, references_json = ?, cwe_json = ?, ssvc_json = ?, "
+        "  aliases_json = ?, euvd_id = ?, enrichment_json = ?, "
+        "  updated_at = ? "
+        "WHERE cve_id = ?;",
+        -1, &stmt, NULL) != SQLITE_OK) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot prepare CVE enrichment update");
+    goto fail;
+  }
+  sqlite3_bind_text(stmt, 1, m_title, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 2, m_description, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 3, m_severity, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_double(stmt, 4, m_score);
+  sqlite3_bind_text(stmt, 5, m_vector, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 6, m_published, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 7, m_modified, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 8, m_refs, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 9, m_cwe, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 10, m_ssvc, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 11, m_aliases, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 12, m_euvd, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 13, m_enrichment, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 14, now, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 15, cve_id, -1, SQLITE_TRANSIENT);
+  rc = sqlite3_step(stmt);
+  sqlite3_finalize(stmt);
+  stmt = NULL;
+  if (rc != SQLITE_DONE) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot update CVE advisory enrichment");
+    goto fail;
+  }
+  if (cve_enrichment_cache_upsert(db, cve_id, source_id, "ok", now, err) != 0) {
+    goto fail;
+  }
+  free(e_title);
+  free(e_description);
+  free(e_severity);
+  free(e_vector);
+  free(e_published);
+  free(e_modified);
+  free(e_refs);
+  free(e_cwe);
+  free(e_ssvc);
+  free(e_aliases);
+  free(e_euvd);
+  free(e_enrichment);
+  free(m_title);
+  free(m_description);
+  free(m_severity);
+  free(m_vector);
+  free(m_published);
+  free(m_modified);
+  free(m_refs);
+  free(m_cwe);
+  free(m_ssvc);
+  free(m_aliases);
+  free(m_euvd);
+  free(m_enrichment);
+  return 0;
+
+fail:
+  sqlite3_finalize(stmt);
+  free(e_title);
+  free(e_description);
+  free(e_severity);
+  free(e_vector);
+  free(e_published);
+  free(e_modified);
+  free(e_refs);
+  free(e_cwe);
+  free(e_ssvc);
+  free(e_aliases);
+  free(e_euvd);
+  free(e_enrichment);
+  free(m_title);
+  free(m_description);
+  free(m_severity);
+  free(m_vector);
+  free(m_published);
+  free(m_modified);
+  free(m_refs);
+  free(m_cwe);
+  free(m_ssvc);
+  free(m_aliases);
+  free(m_euvd);
+  free(m_enrichment);
+  return -1;
 }
 
 static int cve_row_exists(cmdb_db_t *db, const char *sql, const char *id,
@@ -986,6 +1601,15 @@ int cmdb_cve_import_file(cmdb_db_t *db, const char *path, cmdb_error_t *err) {
         cJSON_Delete(root);
         goto fail;
       }
+    } else if (strcmp(type, "enrichment") == 0) {
+      if (!meta_seen || !accept_records) {
+        cJSON_Delete(root);
+        continue;
+      }
+      if (cve_enrichment_upsert(db, root, source_id, now, err) != 0) {
+        cJSON_Delete(root);
+        goto fail;
+      }
     } else if (strcmp(type, "match") == 0) {
       char match_id[37];
       if (!meta_seen || !accept_records) {
@@ -1201,7 +1825,9 @@ int cmdb_cve_matches_list(cmdb_db_t *db, int include_inactive,
     "       m.package_name, m.package_version, m.package_source, "
     "       m.source_package, m.fixed_version, m.confidence, m.evidence, "
     "       m.status, m.active, m.note, m.first_seen_at, m.last_seen_at, "
-    "       m.updated_at, '' AS vendor, '' AS cpe "
+    "       m.updated_at, '' AS vendor, '' AS cpe, "
+    "       a.cwe_json, a.aliases_json, a.ssvc_json, a.euvd_id, "
+    "       a.enrichment_json "
     "FROM cve_matches m "
     "JOIN cve_advisories a ON a.cve_id = m.cve_id "
     "LEFT JOIN cve_sources s ON s.id = m.source_id "
@@ -1219,7 +1845,9 @@ int cmdb_cve_matches_list(cmdb_db_t *db, int include_inactive,
     "       pm.product_name, pm.product_version, 'cpe', '', '', "
     "       pm.confidence, pm.evidence, pm.status, pm.active, pm.note, "
     "       pm.first_seen_at, pm.last_seen_at, pm.updated_at, "
-    "       pm.product_vendor AS vendor, pm.cpe_criteria AS cpe "
+    "       pm.product_vendor AS vendor, pm.cpe_criteria AS cpe, "
+    "       a.cwe_json, a.aliases_json, a.ssvc_json, a.euvd_id, "
+    "       a.enrichment_json "
     "FROM cve_product_matches pm "
     "JOIN cve_advisories a ON a.cve_id = pm.cve_id "
     "LEFT JOIN cve_sources s ON s.id = pm.source_id "
@@ -1293,6 +1921,13 @@ int cmdb_cve_matches_list(cmdb_db_t *db, int include_inactive,
                             31);
     (void)cve_copy_sql_text(item->vendor, sizeof(item->vendor), stmt, 32);
     (void)cve_copy_sql_text(item->cpe, sizeof(item->cpe), stmt, 33);
+    (void)cve_copy_sql_text(item->cwe_json, sizeof(item->cwe_json), stmt, 34);
+    (void)cve_copy_sql_text(item->aliases_json, sizeof(item->aliases_json),
+                            stmt, 35);
+    (void)cve_copy_sql_text(item->ssvc_json, sizeof(item->ssvc_json), stmt, 36);
+    (void)cve_copy_sql_text(item->euvd_id, sizeof(item->euvd_id), stmt, 37);
+    (void)cve_copy_sql_text(item->enrichment_json,
+                            sizeof(item->enrichment_json), stmt, 38);
   }
   sqlite3_finalize(stmt);
   if (rc != SQLITE_DONE) {
@@ -1323,6 +1958,7 @@ int cmdb_cve_advisory_get(cmdb_db_t *db, const char *cve_id,
         cmdb_db_sqlite(db),
         "SELECT cve_id, title, description, severity, cvss_score, "
         "       cvss_vector, published, modified, kev, epss, references_json, "
+        "       cwe_json, ssvc_json, aliases_json, euvd_id, enrichment_json, "
         "       source_id, updated_at "
         "FROM cve_advisories WHERE cve_id = ?;",
         -1, &stmt, NULL) != SQLITE_OK) {
@@ -1342,8 +1978,7 @@ int cmdb_cve_advisory_get(cmdb_db_t *db, const char *cve_id,
   }
   (void)cve_copy_sql_text(out->cve_id, sizeof(out->cve_id), stmt, 0);
   (void)cve_copy_sql_text(out->title, sizeof(out->title), stmt, 1);
-  out->description = cmdb_strdup(
-    (const char *)sqlite3_column_text(stmt, 2));
+  out->description = cve_sql_dup_text(stmt, 2, "");
   (void)cve_copy_sql_text(out->severity, sizeof(out->severity), stmt, 3);
   out->cvss_score = sqlite3_column_double(stmt, 4);
   (void)cve_copy_sql_text(out->cvss_vector, sizeof(out->cvss_vector), stmt, 5);
@@ -1351,12 +1986,18 @@ int cmdb_cve_advisory_get(cmdb_db_t *db, const char *cve_id,
   (void)cve_copy_sql_text(out->modified, sizeof(out->modified), stmt, 7);
   out->kev = sqlite3_column_int(stmt, 8);
   out->epss = sqlite3_column_double(stmt, 9);
-  out->references_json = cmdb_strdup(
-    (const char *)sqlite3_column_text(stmt, 10));
-  (void)cve_copy_sql_text(out->source_id, sizeof(out->source_id), stmt, 11);
-  (void)cve_copy_sql_text(out->updated_at, sizeof(out->updated_at), stmt, 12);
+  out->references_json = cve_sql_dup_text(stmt, 10, "[]");
+  out->cwe_json = cve_sql_dup_text(stmt, 11, "[]");
+  out->ssvc_json = cve_sql_dup_text(stmt, 12, "{}");
+  out->aliases_json = cve_sql_dup_text(stmt, 13, "[]");
+  (void)cve_copy_sql_text(out->euvd_id, sizeof(out->euvd_id), stmt, 14);
+  out->enrichment_json = cve_sql_dup_text(stmt, 15, "{}");
+  (void)cve_copy_sql_text(out->source_id, sizeof(out->source_id), stmt, 16);
+  (void)cve_copy_sql_text(out->updated_at, sizeof(out->updated_at), stmt, 17);
   sqlite3_finalize(stmt);
-  if (out->description == NULL || out->references_json == NULL) {
+  if (out->description == NULL || out->references_json == NULL ||
+      out->cwe_json == NULL || out->ssvc_json == NULL ||
+      out->aliases_json == NULL || out->enrichment_json == NULL) {
     cmdb_cve_advisory_free(out);
     cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot allocate CVE advisory");
     return -1;
@@ -1370,8 +2011,91 @@ void cmdb_cve_advisory_free(cmdb_cve_advisory_t *advisory) {
   }
   free(advisory->description);
   free(advisory->references_json);
+  free(advisory->cwe_json);
+  free(advisory->ssvc_json);
+  free(advisory->aliases_json);
+  free(advisory->enrichment_json);
   advisory->description = NULL;
   advisory->references_json = NULL;
+  advisory->cwe_json = NULL;
+  advisory->ssvc_json = NULL;
+  advisory->aliases_json = NULL;
+  advisory->enrichment_json = NULL;
+}
+
+int cmdb_cve_enrichment_pending(cmdb_db_t *db, const char *source_id,
+                                const char *stale_before, size_t limit,
+                                cmdb_cve_enrichment_pending_t **out,
+                                size_t *count, cmdb_error_t *err) {
+  sqlite3_stmt *stmt = NULL;
+  cmdb_cve_enrichment_pending_t *items = NULL;
+  size_t used = 0;
+  size_t capacity = 0;
+  int rc;
+
+  if (db == NULL || source_id == NULL || source_id[0] == '\0' ||
+      !cve_valid_text(source_id, 63) ||
+      !cve_valid_text(stale_before, 31) || limit == 0 ||
+      out == NULL || count == NULL) {
+    cmdb_error_set(err, CMDB_ERR_INVALID_ARGUMENT,
+                   "Invalid CVE enrichment pending arguments");
+    return -1;
+  }
+  *out = NULL;
+  *count = 0;
+  if (sqlite3_prepare_v2(
+        cmdb_db_sqlite(db),
+        "SELECT m.cve_id, COALESCE(e.status, ''), "
+        "       COALESCE(e.fetched_at, '') "
+        "FROM ("
+        "  SELECT cve_id FROM cve_matches WHERE active = 1 "
+        "  UNION "
+        "  SELECT cve_id FROM cve_product_matches WHERE active = 1"
+        ") m "
+        "LEFT JOIN cve_enrichment e "
+        "  ON e.cve_id = m.cve_id AND e.source_id = ? "
+        "WHERE e.fetched_at IS NULL OR "
+        "      (? <> '' AND e.fetched_at <= ?) "
+        "ORDER BY m.cve_id LIMIT ?;",
+        -1, &stmt, NULL) != SQLITE_OK) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot prepare CVE enrichment pending list");
+    return -1;
+  }
+  sqlite3_bind_text(stmt, 1, source_id, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 2, stale_before != NULL ? stale_before : "", -1,
+                    SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 3, stale_before != NULL ? stale_before : "", -1,
+                    SQLITE_TRANSIENT);
+  sqlite3_bind_int64(stmt, 4, (sqlite3_int64)limit);
+  while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+    cmdb_cve_enrichment_pending_t *item;
+    if (used == capacity) {
+      size_t next = capacity == 0 ? 16 : capacity * 2;
+      items = cmdb_realloc(items, next * sizeof(*items));
+      capacity = next;
+    }
+    item = &items[used++];
+    memset(item, 0, sizeof(*item));
+    (void)cve_copy_sql_text(item->cve_id, sizeof(item->cve_id), stmt, 0);
+    (void)cve_copy_sql_text(item->status, sizeof(item->status), stmt, 1);
+    (void)cve_copy_sql_text(item->fetched_at, sizeof(item->fetched_at), stmt,
+                            2);
+  }
+  sqlite3_finalize(stmt);
+  if (rc != SQLITE_DONE) {
+    free(items);
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot read CVE enrichment pending list");
+    return -1;
+  }
+  *out = items;
+  *count = used;
+  return 0;
+}
+
+void cmdb_cve_enrichment_pending_free(cmdb_cve_enrichment_pending_t *items) {
+  free(items);
 }
 
 int cmdb_cve_match_set_status(cmdb_db_t *db, const char *match_id,
@@ -2092,6 +2816,86 @@ typedef struct {
   char description[384];
 } cve_product_mapping_t;
 
+static int cve_product_alias_match(const char *value, const char *const *aliases) {
+  size_t i;
+  for (i = 0; aliases[i] != NULL; i++) {
+    if (strcmp(value, aliases[i]) == 0) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void cve_apply_product_alias(int vendor_explicit, int product_explicit,
+                                    char *vendor, size_t vendor_size,
+                                    char *product, size_t product_size) {
+  static const char *const ubiquiti_vendors[] = {
+    "ubiquiti", "ubiquiti_networks", "ubiquiti_inc", "unifi", NULL
+  };
+  static const char *const opnsense_vendors[] = {
+    "deciso", "deciso_systems", "opensense", NULL
+  };
+  static const char *const udm_aliases[] = {
+    "unifi_dream_machine", "unifi_udm", "unifi_udm_dream_machine", "udm",
+    "dream_machine", "unifi_dream_machine_router", "unifi_dream_machine_udm",
+    "unifi_dream_machine_firmware", NULL
+  };
+  static const char *const udm_pro_aliases[] = {
+    "unifi_dream_machine_pro", "unifi_udm_pro", "udm_pro", "udm-pro",
+    "unifi_dream_machine_pro_firmware", NULL
+  };
+  static const char *const udm_pro_max_aliases[] = {
+    "unifi_dream_machine_pro_max", "unifi_udm_pro_max", "udm_pro_max",
+    "udm-pro-max", "unifi_dream_machine_pro_max_firmware", NULL
+  };
+  static const char *const udm_beast_aliases[] = {
+    "unifi_dream_machine_beast", "unifi_udm_beast", "udm_beast", "udm-beast",
+    "unifi_dream_machine_beast_firmware", NULL
+  };
+  static const char *const udm_se_aliases[] = {
+    "unifi_dream_machine_special_edition", "unifi_udm_se",
+    "unifi_dream_machine_se", "udm_se", "udm-se",
+    "unifi_dream_machine_special_edition_firmware", NULL
+  };
+  static const char *const opnsense_products[] = {
+    "opensense", "opnsense_firewall", "opnsense_fw", "opnsense_ce", NULL
+  };
+
+  if (!vendor_explicit) {
+    if (cve_product_alias_match(vendor, ubiquiti_vendors)) {
+      (void)cmdb_str_copy(vendor, vendor_size, "ui");
+    } else if (cve_product_alias_match(vendor, opnsense_vendors)) {
+      (void)cmdb_str_copy(vendor, vendor_size, "opnsense");
+    }
+  }
+  if (product_explicit) {
+    return;
+  }
+  if (strcmp(vendor, "ui") == 0) {
+    if (cve_product_alias_match(product, udm_pro_max_aliases)) {
+      (void)cmdb_str_copy(product, product_size,
+                          "unifi_dream_machine_pro_max_firmware");
+    } else if (cve_product_alias_match(product, udm_pro_aliases)) {
+      (void)cmdb_str_copy(product, product_size,
+                          "unifi_dream_machine_pro_firmware");
+    } else if (cve_product_alias_match(product, udm_beast_aliases)) {
+      (void)cmdb_str_copy(product, product_size,
+                          "unifi_dream_machine_beast_firmware");
+    } else if (cve_product_alias_match(product, udm_se_aliases)) {
+      (void)cmdb_str_copy(product, product_size,
+                          "unifi_dream_machine_special_edition_firmware");
+    } else if (cve_product_alias_match(product, udm_aliases)) {
+      (void)cmdb_str_copy(product, product_size,
+                          "unifi_dream_machine_firmware");
+    }
+  } else if (strcmp(vendor, "opnsense") == 0) {
+    if (strcmp(product, "opnsense") == 0 ||
+        cve_product_alias_match(product, opnsense_products)) {
+      (void)cmdb_str_copy(product, product_size, "opnsense");
+    }
+  }
+}
+
 static void cve_ci_product_mapping(const cmdb_ci_t *ci,
                                    cve_product_mapping_t *mapping) {
   const char *cpe = cve_ci_attr(ci, "cpe");
@@ -2115,6 +2919,8 @@ static void cve_ci_product_mapping(const cmdb_ci_t *ci,
   char product_text[CMDB_CVE_CPE_LEN];
   char version_text[CMDB_CVE_CPE_LEN];
   int has_any;
+  int vendor_explicit;
+  int product_explicit;
 
   memset(mapping, 0, sizeof(*mapping));
   has_any = cpe[0] != '\0' || cpe_vendor[0] != '\0' ||
@@ -2142,6 +2948,8 @@ static void cve_ci_product_mapping(const cmdb_ci_t *ci,
   if (strcmp(parsed_version, "*") == 0 || strcmp(parsed_version, "-") == 0) {
     parsed_version[0] = '\0';
   }
+  vendor_explicit = cpe_vendor[0] != '\0' || parsed_vendor[0] != '\0';
+  product_explicit = cpe_product[0] != '\0' || parsed_product[0] != '\0';
   raw_vendor = cve_first_text(cpe_vendor, parsed_vendor, vendor, "", "");
   raw_product = cve_first_text(cpe_product, parsed_product, product, model,
                                engine);
@@ -2160,6 +2968,9 @@ static void cve_ci_product_mapping(const cmdb_ci_t *ci,
   cve_trim_copy(raw_version, version_text, sizeof(version_text));
   cve_slug_copy(vendor_text, mapping->vendor, sizeof(mapping->vendor));
   cve_slug_copy(product_text, mapping->product, sizeof(mapping->product));
+  cve_apply_product_alias(vendor_explicit, product_explicit, mapping->vendor,
+                          sizeof(mapping->vendor), mapping->product,
+                          sizeof(mapping->product));
   (void)cmdb_str_copy(mapping->version, sizeof(mapping->version),
                       version_text);
   if (mapping->vendor[0] != '\0' && mapping->product[0] != '\0' &&

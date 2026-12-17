@@ -1,10 +1,14 @@
 # Data model
 
 The database is a single SQLCipher file. All tables live in the same encrypted
-file. Schema version 10 is created and migrated by `src/core/schema.c`.
+file. Schema version 11 is created and migrated by `src/core/schema.c`.
 
-Schema v10 adds CI product matching tables (`cve_product_matches` and
-`cve_product_match_events`). Schema v9 added vulnerability assessment tables
+Schema v11 adds advisory enrichment columns (`cwe_json`, `ssvc_json`,
+`aliases_json`, `euvd_id`, `enrichment_json`), the `cve_enrichment` lookup cache
+table, and seeded `cpe`, `cpe_vendor`, `cpe_product`, and `cpe_version` fields on
+Router, Switch, and Firewall CI types. Schema v10 added CI product matching
+tables (`cve_product_matches` and `cve_product_match_events`). Schema v9 added
+vulnerability assessment tables
 (`cve_sources`, `cve_advisories`, `cve_matches`, and `cve_match_events`) and the
 agent `source_package` and `source_version` columns for Debian/Kali
 source-package matching. Schema v8 added multi-port IP service records and an
@@ -22,7 +26,7 @@ Key/value application metadata stored inside the encrypted database.
 
 | Key | Meaning |
 |---|---|
-| `schema_version` | Integer schema version; currently `10`. |
+| `schema_version` | Integer schema version; currently `11`. |
 | `created_at` | Database creation timestamp (UTC). |
 | `app_version` | Application version that created/updated the schema. |
 | `ui.theme` | Optional `system`, `light`, or `dark` preference. |
@@ -173,10 +177,10 @@ UUID and may carry a relationship type; connecting nodes creates a real row in
 
 ## Authentication state
 
-Server-mode accounts do **not** add a schema version. Schema v10 keeps the same
+Server-mode accounts do **not** add a schema version. Schema v11 keeps the same
 `auth.state` JSON document in the existing `app_meta` table (schema v9 added
-vulnerability tables and source-package columns, and schema v10 adds product
-match tables):
+vulnerability tables and source-package columns, schema v10 added product match
+tables, and schema v11 adds advisory enrichment and lookup caching):
 
 | Key | Contents |
 |---|---|
@@ -388,10 +392,10 @@ masks must have contiguous one bits.
 
 ## Vulnerability assessment
 
-Schema v10 stores normalized vulnerability feeds, advisories, package and
-product matches, and match history in the same encrypted database. See
-[`vulnerabilities.md`](vulnerabilities.md) for sources, matching, coverage, and
-status workflow.
+Schema v11 stores normalized vulnerability feeds, advisories, package and
+product matches, match history, and advisory enrichment in the same encrypted
+database. See [`vulnerabilities.md`](vulnerabilities.md) for sources, matching,
+coverage, enrichment, and status workflow.
 
 ### `cve_sources`
 
@@ -399,12 +403,12 @@ Latest status for each normalized feed source.
 
 | Column | Type | Notes |
 |---|---|---|
-| `id` | TEXT | Primary key, for example `ubuntu:24.04`, `debian:bookworm`, `redhat:9`, `kali:rolling`, `fedora:45`, `nvd-cpe`, `cisa-kev`, `first-epss`. |
-| `name`, `kind`, `url` | TEXT | Display metadata, source kind (`ubuntu-oval`, `debian-oval`, `redhat-osv`, `debian-tracker-kali`, `fedora-updateinfo`, `nvd-cpe`, `kev`, `epss`), and public HTTPS feed URL. |
+| `id` | TEXT | Primary key, for example `ubuntu:24.04`, `debian:bookworm`, `redhat:9`, `almalinux:9`, `rocky:9`, `suse:15.3`, `opensuse:15.6`, `kali:rolling`, `fedora:45`, `nvd-cpe`, `cve-list`, `cisa-vulnrichment`, `osv-dev`, `github-advisory`, `euvd`, `cisa-kev`, `first-epss`. |
+| `name`, `kind`, `url` | TEXT | Display metadata, source kind (`ubuntu-oval`, `debian-oval`, `redhat-osv`, `almalinux-osv`, `rocky-osv`, `suse-osv`, `opensuse-osv`, `debian-tracker-kali`, `fedora-updateinfo`, `nvd-cpe`, `cvelist-v5`, `cisa-vulnrichment`, `osv-api`, `github-advisory`, `euvd`, `kev`, `epss`), and public HTTPS feed URL. |
 | `status` | TEXT | `ok`, `error`, or an initial value until synced. |
 | `last_error` | TEXT | Bounded failure detail from the latest sync. |
 | `last_sync_at`, `last_modified` | TEXT | Sync timestamp and upstream `Last-Modified` when supplied. |
-| `checksum` | TEXT | SHA-256 of downloaded archive data where computed. For `nvd-cpe`, this stores the SHA-256 fingerprint of the complete CI product mapping set used to decide full versus incremental sync. |
+| `checksum` | TEXT | SHA-256 of downloaded archive data where computed. For `nvd-cpe`, this stores the SHA-256 fingerprint of the complete CI product mapping set used to decide full versus incremental sync. For enrichment sources, `advisory_count` is the number of advisory enrichments applied in the latest pass. |
 | `advisory_count`, `match_count`, `duration_ms` | INTEGER | Latest sync counts and runtime. |
 | `updated_at` | TEXT | ISO 8601 UTC. |
 
@@ -422,7 +426,12 @@ available.
 | `published`, `modified` | TEXT | Upstream timestamps. |
 | `kev` | INTEGER | `0` or `1` from CISA KEV. |
 | `epss` | REAL | FIRST EPSS probability, `0` when unavailable. |
-| `references_json` | TEXT | JSON array of bounded references. |
+| `references_json` | TEXT | JSON array of bounded references; merged from all advisory sources. |
+| `cwe_json` | TEXT | JSON array of CWE IDs (schema v11), merged from CVE List/CISA-ADP/GitHub/OSV enrichment. |
+| `ssvc_json` | TEXT | JSON object of CISA SSVC decision points (`exploitation`, `automatable`, `technical_impact`, version/timestamp), default `{}`. |
+| `aliases_json` | TEXT | JSON array of alternate identifiers such as GHSA/PYSEC aliases, default `[]`. |
+| `euvd_id` | TEXT | ENISA EUVD identifier when mapped, empty otherwise. |
+| `enrichment_json` | TEXT | JSON object retaining provenance (`sources`) and extra bounded metadata such as CISA CPEs/KEV ADP data, EUVD assigner/products, OSV and GitHub details. |
 | `source_id` | TEXT | Feed source that most recently updated the advisory. |
 | `updated_at` | TEXT | ISO 8601 UTC. |
 
@@ -504,6 +513,19 @@ history API merges these rows with `cve_match_events`.
 | `note` | TEXT | Optional analyst note. |
 | `event_type` | TEXT | `imported`, `status`, `resolved`, `reopened`, or `reappeared`. |
 
+### `cve_enrichment`
+
+Per-CVE enrichment lookup cache (schema v11). It lets the server avoid
+re-fetching unchanged per-CVE data on every sync while retrying stale or
+previously failed lookups.
+
+| Column | Type | Notes |
+|---|---|---|
+| `cve_id` | TEXT | FK to `cve_advisories.cve_id`, cascade delete; part of the primary key. |
+| `source_id` | TEXT | Enrichment source ID (`cve-list`, `cisa-vulnrichment`, `osv-dev`, `github-advisory`, `euvd`); part of the primary key. |
+| `status` | TEXT | `ok` when data was found/applied, or `not_found` when the public source had no record. |
+| `fetched_at` | TEXT | ISO 8601 UTC lookup timestamp; rows older than 7 days are refreshed for active matched CVEs. |
+
 ## `audit_log`
 
 | Column | Type | Notes |
@@ -548,6 +570,7 @@ cis     1 ─── n cve_product_matches
 cve_advisories 1 ─── n cve_product_matches
 cve_product_matches 1 ─── n cve_product_match_events
 cve_sources 1 ─── n cve_product_matches
+cve_advisories 1 ─── n cve_enrichment
 ```
 
 ## Multi-user architecture

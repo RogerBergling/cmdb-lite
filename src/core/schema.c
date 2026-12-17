@@ -353,6 +353,11 @@ static const char cve_schema_sql[] =
   "  kev INTEGER NOT NULL DEFAULT 0 CHECK (kev IN (0,1)),\n"
   "  epss REAL NOT NULL DEFAULT 0,\n"
   "  references_json TEXT NOT NULL DEFAULT '[]',\n"
+  "  cwe_json TEXT NOT NULL DEFAULT '[]',\n"
+  "  ssvc_json TEXT NOT NULL DEFAULT '{}',\n"
+  "  aliases_json TEXT NOT NULL DEFAULT '[]',\n"
+  "  euvd_id TEXT NOT NULL DEFAULT '',\n"
+  "  enrichment_json TEXT NOT NULL DEFAULT '{}',\n"
   "  source_id TEXT NOT NULL DEFAULT '',\n"
   "  updated_at TEXT NOT NULL\n"
   ");\n"
@@ -396,6 +401,18 @@ static const char cve_schema_sql[] =
   ");\n"
   "CREATE INDEX IF NOT EXISTS idx_cve_match_events_match\n"
   "  ON cve_match_events(match_id, id);\n";
+
+static const char cve_enrichment_schema_sql[] =
+  "CREATE TABLE IF NOT EXISTS cve_enrichment (\n"
+  "  cve_id TEXT NOT NULL REFERENCES cve_advisories(cve_id) ON DELETE CASCADE,\n"
+  "  source_id TEXT NOT NULL,\n"
+  "  status TEXT NOT NULL DEFAULT 'ok'\n"
+  "    CHECK (status IN ('ok','not_found')),\n"
+  "  fetched_at TEXT NOT NULL,\n"
+  "  PRIMARY KEY (cve_id, source_id)\n"
+  ");\n"
+  "CREATE INDEX IF NOT EXISTS idx_cve_enrichment_source\n"
+  "  ON cve_enrichment(source_id, fetched_at);\n";
 
 static const char cve_product_schema_sql[] =
   "CREATE TABLE IF NOT EXISTS cve_product_matches (\n"
@@ -543,16 +560,28 @@ static const seed_field_t seed_fields[] = {
   {"44444444-4444-4444-8444-444444444444", "model", "Model", "text", 0, 30},
   {"44444444-4444-4444-8444-444444444444", "serial_number", "Serial Number", "text", 0, 40},
   {"44444444-4444-4444-8444-444444444444", "firmware", "Firmware", "text", 0, 50},
+  {"44444444-4444-4444-8444-444444444444", "cpe", "CPE 2.3", "text", 0, 60},
+  {"44444444-4444-4444-8444-444444444444", "cpe_vendor", "CPE Vendor", "text", 0, 70},
+  {"44444444-4444-4444-8444-444444444444", "cpe_product", "CPE Product", "text", 0, 80},
+  {"44444444-4444-4444-8444-444444444444", "cpe_version", "CPE Version", "text", 0, 90},
   {"55555555-5555-4555-8555-555555555555", "management_ip", "Management IP", "text", 0, 10},
   {"55555555-5555-4555-8555-555555555555", "vendor", "Vendor", "text", 0, 20},
   {"55555555-5555-4555-8555-555555555555", "model", "Model", "text", 0, 30},
   {"55555555-5555-4555-8555-555555555555", "serial_number", "Serial Number", "text", 0, 40},
   {"55555555-5555-4555-8555-555555555555", "port_count", "Port Count", "number", 0, 50},
+  {"55555555-5555-4555-8555-555555555555", "cpe", "CPE 2.3", "text", 0, 60},
+  {"55555555-5555-4555-8555-555555555555", "cpe_vendor", "CPE Vendor", "text", 0, 70},
+  {"55555555-5555-4555-8555-555555555555", "cpe_product", "CPE Product", "text", 0, 80},
+  {"55555555-5555-4555-8555-555555555555", "cpe_version", "CPE Version", "text", 0, 90},
   {"66666666-6666-4666-8666-666666666666", "management_ip", "Management IP", "text", 0, 10},
   {"66666666-6666-4666-8666-666666666666", "vendor", "Vendor", "text", 0, 20},
   {"66666666-6666-4666-8666-666666666666", "model", "Model", "text", 0, 30},
   {"66666666-6666-4666-8666-666666666666", "serial_number", "Serial Number", "text", 0, 40},
   {"66666666-6666-4666-8666-666666666666", "ha_role", "HA Role", "text", 0, 50},
+  {"66666666-6666-4666-8666-666666666666", "cpe", "CPE 2.3", "text", 0, 60},
+  {"66666666-6666-4666-8666-666666666666", "cpe_vendor", "CPE Vendor", "text", 0, 70},
+  {"66666666-6666-4666-8666-666666666666", "cpe_product", "CPE Product", "text", 0, 80},
+  {"66666666-6666-4666-8666-666666666666", "cpe_version", "CPE Version", "text", 0, 90},
   {"77777777-7777-4777-8777-777777777777", "url", "URL", "url", 0, 10},
   {"77777777-7777-4777-8777-777777777777", "version", "Version", "text", 0, 20},
   {"77777777-7777-4777-8777-777777777777", "vendor", "Vendor", "text", 0, 30},
@@ -644,6 +673,9 @@ int cmdb_schema_create(cmdb_db_t *db, cmdb_error_t *err) {
   if (cmdb_db_exec(db, cve_schema_sql, err) != 0) {
     return -1;
   }
+  if (cmdb_db_exec(db, cve_enrichment_schema_sql, err) != 0) {
+    return -1;
+  }
   return cmdb_db_exec(db, cve_product_schema_sql, err);
 }
 
@@ -652,6 +684,129 @@ static int schema_migrate_v10(cmdb_db_t *db, cmdb_error_t *err) {
     return -1;
   }
   return 0;
+}
+
+static int schema_table_column_exists(cmdb_db_t *db, const char *table,
+                                      const char *column, int *exists,
+                                      cmdb_error_t *err);
+
+static int schema_migrate_v11_seed_cpe_fields(cmdb_db_t *db,
+                                               cmdb_error_t *err) {
+  static const char *types[] = {
+    "44444444-4444-4444-8444-444444444444", /* Router */
+    "55555555-5555-4555-8555-555555555555", /* Switch */
+    "66666666-6666-4666-8666-666666666666"  /* Firewall */
+  };
+  static const struct {
+    const char *key;
+    const char *label;
+    int sort_order;
+  } fields[] = {
+    {"cpe", "CPE 2.3", 60},
+    {"cpe_vendor", "CPE Vendor", 70},
+    {"cpe_product", "CPE Product", 80},
+    {"cpe_version", "CPE Version", 90}
+  };
+  char now[21];
+  size_t i;
+  size_t j;
+
+  cmdb_iso8601_now(now);
+  for (i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+    for (j = 0; j < sizeof(fields) / sizeof(fields[0]); j++) {
+      sqlite3_stmt *stmt = NULL;
+      char uuid[37];
+      int rc;
+      if (sqlite3_prepare_v2(
+            cmdb_db_sqlite(db),
+            "SELECT 1 FROM ci_type_fields "
+            "WHERE type_id = ? AND field_key = ? COLLATE NOCASE;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        cmdb_error_set(err, CMDB_ERR_DATABASE,
+                       "Cannot prepare CPE field seed check");
+        return -1;
+      }
+      sqlite3_bind_text(stmt, 1, types[i], -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt, 2, fields[j].key, -1, SQLITE_TRANSIENT);
+      rc = sqlite3_step(stmt);
+      sqlite3_finalize(stmt);
+      if (rc == SQLITE_ROW) {
+        continue;
+      }
+      if (rc != SQLITE_DONE) {
+        cmdb_error_set(err, CMDB_ERR_DATABASE,
+                       "Cannot check seeded CPE field");
+        return -1;
+      }
+      if (cmdb_random_uuid(uuid) != 0) {
+        cmdb_error_set(err, CMDB_ERR_INTERNAL,
+                       "Cannot generate CPE field ID");
+        return -1;
+      }
+      if (sqlite3_prepare_v2(
+            cmdb_db_sqlite(db),
+            "INSERT OR IGNORE INTO ci_type_fields"
+            "(id, type_id, field_key, label, field_type, required, "
+            " options_json, sort_order) "
+            "VALUES(?, ?, ?, ?, 'text', 0, '[]', ?);",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        cmdb_error_set(err, CMDB_ERR_DATABASE,
+                       "Cannot prepare CPE field seed insert");
+        return -1;
+      }
+      sqlite3_bind_text(stmt, 1, uuid, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt, 2, types[i], -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt, 3, fields[j].key, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt, 4, fields[j].label, -1, SQLITE_TRANSIENT);
+      sqlite3_bind_int(stmt, 5, fields[j].sort_order);
+      rc = sqlite3_step(stmt);
+      sqlite3_finalize(stmt);
+      if (rc != SQLITE_DONE) {
+        cmdb_error_set(err, CMDB_ERR_DATABASE,
+                       "Cannot seed CPE field");
+        return -1;
+      }
+    }
+  }
+  (void)now;
+  return 0;
+}
+
+static int schema_migrate_v11(cmdb_db_t *db, cmdb_error_t *err) {
+  static const char *columns[] = {
+    "cwe_json", "ssvc_json", "aliases_json", "euvd_id", "enrichment_json"
+  };
+  size_t i;
+
+  for (i = 0; i < sizeof(columns) / sizeof(columns[0]); i++) {
+    int exists = 0;
+    char sql[256];
+    if (schema_table_column_exists(db, "cve_advisories", columns[i],
+                                   &exists, err) != 0) {
+      return -1;
+    }
+    if (exists) {
+      continue;
+    }
+    (void)snprintf(sql, sizeof(sql),
+                   "ALTER TABLE cve_advisories ADD COLUMN %s TEXT NOT NULL "
+                   "DEFAULT %s;",
+                   columns[i],
+                   strcmp(columns[i], "cwe_json") == 0 ||
+                       strcmp(columns[i], "aliases_json") == 0
+                     ? "'[]'"
+                     : (strcmp(columns[i], "ssvc_json") == 0 ||
+                        strcmp(columns[i], "enrichment_json") == 0
+                          ? "'{}'"
+                          : "''"));
+    if (cmdb_db_exec(db, sql, err) != 0) {
+      return -1;
+    }
+  }
+  if (cmdb_db_exec(db, cve_enrichment_schema_sql, err) != 0) {
+    return -1;
+  }
+  return schema_migrate_v11_seed_cpe_fields(db, err);
 }
 
 int cmdb_schema_meta_set(cmdb_db_t *db, const char *key, const char *value,
@@ -1437,6 +1592,12 @@ int cmdb_schema_migrate(cmdb_db_t *db, cmdb_error_t *err) {
   }
   if (version < 10) {
     if (schema_migrate_v10(db, err) != 0) {
+      (void)cmdb_db_rollback(db, NULL);
+      return -1;
+    }
+  }
+  if (version < 11) {
+    if (schema_migrate_v11(db, err) != 0) {
       (void)cmdb_db_rollback(db, NULL);
       return -1;
     }

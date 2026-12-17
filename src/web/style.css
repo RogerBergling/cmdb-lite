@@ -1831,6 +1831,14 @@ html[data-theme="light"] .badge.sev-low { color: #1d4ed8; }
   overflow-wrap: anywhere;
 }
 
+.cve-enrichment {
+  margin: 0.35rem 0 0.55rem;
+  font-size: 0.8rem;
+}
+
+.cve-enrichment .badge-row { margin: 0.2rem 0; }
+.cve-enrichment .hint { margin: 0.15rem 0; overflow-wrap: anywhere; }
+
 .cve-refs {
   display: flex;
   flex-direction: column;

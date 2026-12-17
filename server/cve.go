@@ -434,7 +434,7 @@ func detectCVETarget(agent cveAgent) *cveTarget {
 			Major:    major,
 		}
 	default:
-		return nil
+		return detectOSVExtraTarget(name, version, &agent)
 	}
 }
 
@@ -526,6 +526,27 @@ func (c *cveSync) fetchRedHatOSV(ctx context.Context, url, sourceID, major strin
 	if err := osvMatchAgents(data, sourceID, major, agents, advisories, matches, order); err != nil {
 		return "", "", err
 	}
+	return lastModified, hex.EncodeToString(sum[:]), nil
+}
+
+func (c *cveSync) fetchOSVFeed(ctx context.Context, url, sourceID, kind,
+	major string, agents []cveAgent, advisories map[string]*cveAdvisory,
+	matches map[string]*cveMatch, order *[]string, cache map[string][]byte) (string, string, error) {
+	data, lastModified := cache[url], ""
+	var err error
+	if len(data) == 0 {
+		data, lastModified, err = c.fetchBytes(ctx, url, 128<<20)
+		if err != nil {
+			return "", "", err
+		}
+		cache[url] = data
+	}
+	matcher, label, useBinaries := osvTargetSettings(kind, major)
+	if err := osvMatchArchive(data, sourceID, agents, advisories, matches,
+		order, matcher, label, useBinaries); err != nil {
+		return "", "", err
+	}
+	sum := sha256.Sum256(data)
 	return lastModified, hex.EncodeToString(sum[:]), nil
 }
 
@@ -770,6 +791,11 @@ func (c *cveSync) syncOnce(ctx context.Context) {
 			metaKind = "redhat-osv"
 			lastModified, checksum, err = c.fetchRedHatOSV(ctx, target.URL, sourceID,
 				target.Major, target.Agents, advisories, matches, &order, osvCache)
+		case "almalinux", "rocky", "suse", "opensuse":
+			metaKind = target.Kind + "-osv"
+			lastModified, checksum, err = c.fetchOSVFeed(ctx, target.URL,
+				sourceID, target.Kind, target.Major, target.Agents, advisories,
+				matches, &order, osvCache)
 		}
 		if err != nil {
 			status = "error"
@@ -812,6 +838,9 @@ func (c *cveSync) syncOnce(ctx context.Context) {
 		}
 	}
 	c.syncNVDProducts(ctx, kev, epss)
+	c.syncCVEList(ctx)
+	c.syncOSVEnrichment(ctx)
+	c.syncEUVD(ctx)
 	kevStatus, kevErrText := "ok", ""
 	if kevErr != nil {
 		kevStatus, kevErrText = "error", kevErr.Error()

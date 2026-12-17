@@ -49,7 +49,8 @@ func TestServerRPCAllowlist(t *testing.T) {
 	}
 	blocked := []string{"db.open", "db.status", "app.info", "export.save",
 		"auth.state.get", "settings.get", "agents.enroll", "agents.auth",
-		"agents.report", "cve.import_file", "cve.export_file"}
+		"agents.report", "cve.import_file", "cve.export_file",
+		"cve.enrichment_pending"}
 	for _, method := range blocked {
 		if serverRPCAllowed[method] {
 			t.Fatalf("%s should be blocked", method)

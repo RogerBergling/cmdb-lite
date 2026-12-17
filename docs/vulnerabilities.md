@@ -16,9 +16,17 @@ and CMDB data are never uploaded to a feed provider. Each sync only sends HTTPS
 | Ubuntu Canonical OVAL CVE definitions | `ubuntu:<major.minor>` / `ubuntu-oval` | `https://security-metadata.canonical.com/oval/com.ubuntu.<codename>.cve.oval.xml.bz2` | Binary package version matching for Ubuntu releases (for example `noble` for 24.04). |
 | Debian OVAL definitions | `debian:<codename>` / `debian-oval` | `https://www.debian.org/security/oval/oval-definitions-<codename>.xml.bz2` | Source-package version matching for Debian 10–13 (`buster`, `bullseye`, `bookworm`, `trixie`). |
 | Red Hat OSV static archive | `redhat:<major>` / `redhat-osv` | `https://osv-vulnerabilities.storage.googleapis.com/Red%20Hat/all.zip` | RPM matching for Red Hat Enterprise Linux 8, 9, and 10 packages. |
+| AlmaLinux OSV archive | `almalinux:<major>` / `almalinux-osv` | `https://osv-vulnerabilities.storage.googleapis.com/AlmaLinux/all.zip` | RPM matching for AlmaLinux 8, 9, and 10. |
+| Rocky Linux OSV archive | `rocky:<major>` / `rocky-osv` | `https://osv-vulnerabilities.storage.googleapis.com/Rocky%20Linux/all.zip` | RPM matching for Rocky Linux 8, 9, and 10. |
+| SUSE Linux Enterprise OSV archive | `suse:<major>.<sp>` / `suse-osv` | `https://osv-vulnerabilities.storage.googleapis.com/SUSE/all.zip` | RPM matching for SUSE Linux Enterprise Server/Desktop releases using the OSV ecosystem and binary package versions. |
+| openSUSE OSV archive | `opensuse:<major>.<minor>` or `opensuse:tumbleweed` / `opensuse-osv` | `https://osv-vulnerabilities.storage.googleapis.com/openSUSE/all.zip` | RPM matching for openSUSE Leap and Tumbleweed. |
 | Kali Linux (Debian Security Tracker approximation) | `kali:rolling` / `debian-tracker-kali` | `https://security-tracker.debian.org/tracker/data/json` | Source-package matching for Kali Linux Rolling using Debian testing (`forky`) as an upstream approximation. |
 | Fedora updateinfo | `fedora:<major>` / `fedora-updateinfo` | `https://dl.fedoraproject.org/pub/fedora/linux/updates/<major>/Everything/x86_64/repodata/repomd.xml` | RPM binary package matching for Fedora stable security updates; the server follows the repomd `updateinfo` link to its `.xml.zst` file. |
 | NIST NVD CPE product matching | `nvd-cpe` / `nvd-cpe` | `https://github.com/fkie-cad/nvd-json-data-feeds/releases/latest/download/CVE-all.json.xz` (baseline) and `.../CVE-modified.json.xz` (incremental) | CPE vendor/product/version range matching for CIs with product mapping attributes. |
+| CVE Program CVE List V5 | `cve-list` / `cvelist-v5` | `https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/<year>/<group>/<CVE>.json` | Official CVE Record v5 CNA metadata for active matched CVEs (title, description, CVSS, CWE, references, dates). |
+| CISA Vulnrichment (CISA-ADP) | `cisa-vulnrichment` / `cisa-vulnrichment` | `https://github.com/cisagov/vulnrichment` (consumed from CISA-ADP containers in CVE List V5 records, as CISA recommends) | SSVC decision points, CWE/CVSS enrichment, KEV metadata, and CISA CPEs for matched CVEs. |
+| GitHub Advisory Database | `github-advisory` / `github-advisory` | `https://api.github.com/advisories/<GHSA>` | GHSA details (summary, description, severity, CVSS, CWE, references) for matched CVEs whose OSV record exposes a GHSA alias. |
+| ENISA EU Vulnerability Database (EUVD) | `euvd` / `euvd` | `https://euvdservices.enisa.europa.eu/api/dump/cve-euvd-mapping` and `https://euvdservices.enisa.europa.eu/api/enisaid?id=<EUVD>` | EUVD ID, description, CVSS/EPSS, aliases, references, and product metadata for active matched CVEs. |
 | CISA Known Exploited Vulnerabilities | `cisa-kev` / `kev` | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` | Enrichment flag (`KEV`) for matched CVEs. |
 | FIRST EPSS | `first-epss` / `epss` | `https://epss.cyentia.com/epss_scores-current.csv.gz` | Enrichment score (`EPSS`) for matched CVEs. |
 
@@ -30,9 +38,18 @@ by the community `fkie-cad/nvd-json-data-feeds` GitHub releases. No NVD API key
 or per-CI NVD API query is used.
 
 The CISA KEV and FIRST EPSS feeds are enrichment only. They do not create
-matches by themselves.
+matches by themselves. CVE List V5, CISA Vulnrichment, GitHub Advisory
+Database, and EUVD are advisory enrichment sources keyed by CVE ID; they do
+not create package or product matches by themselves.
 
-### Kali and Fedora approximations
+CVE List V5, GitHub Advisory, and EUVD enrichment use bounded per-CVE lookups
+for CVEs already discovered as active matches from the package/CPE feeds rather
+than downloading multi-hundred-megabyte full CVE corpora. Requests contain only
+CVE identifiers and no inventory, CI, host, or CMDB identifiers. GitHub's
+unauthenticated public API is rate limited; lookups that fail or hit a limit
+remain pending and are retried on the next sync.
+
+### Kali, Fedora, and OSV approximations
 
 - **Kali Linux** mostly tracks Debian testing. The `kali:rolling` source reads
   the Debian Security Tracker JSON and evaluates the `forky` (Debian testing)
@@ -45,6 +62,15 @@ matches by themselves.
   fixed non-source package NVRs (`epoch:version-release`). The repository path
   uses `Everything/x86_64`, while the updateinfo document describes packages for
   all architectures; matches are by package name.
+- **OSV.dev Linux archives:** AlmaLinux, Rocky Linux, SUSE, and openSUSE records
+  are matched by OSV ecosystem and package names using RPM version ordering.
+  SUSE/openSUSE records with `ecosystem_specific.binaries` are matched against
+  the installed binary package names and their per-binary fixed versions.
+  SUSE matching covers the base Server/Desktop release and `-LTSS` suffix
+  variants; SUSE module/container-specific ecosystems are not included.
+  AlmaLinux and Rocky Linux CVE IDs come from OSV `upstream`, `related`, and
+  `aliases` metadata. OSV archive availability and update cadence depend on the
+  upstream OSV.dev storage bucket.
 
 ## Phase 1 scope and coverage
 
@@ -56,9 +82,13 @@ product attributes:
 | Ubuntu 14.04–26.10 releases listed in the server codename map | DEB binary packages | Compares installed DEB versions with the OVAL fixed version. |
 | Debian 10, 11, 12, and 13 | DEB source packages | Uses the dpkg `Source` package and source version. |
 | Red Hat Enterprise Linux 8, 9, and 10 | RPM binary packages | Uses Red Hat OSV ecosystems for the matching major release. |
+| AlmaLinux 8, 9, and 10 | RPM binary packages | Uses OSV `AlmaLinux:<major>` records and RPM version ranges. |
+| Rocky Linux 8, 9, and 10 | RPM binary packages | Uses OSV `Rocky Linux:<major>` records and RPM version ranges. |
+| SUSE Linux Enterprise Server/Desktop with a parsed SP level | RPM binary packages | Uses OSV `SUSE:Linux Enterprise Server <version> SP<level>` or `SUSE:Linux Enterprise Desktop <version> SP<level>` records and per-binary versions when present. |
+| openSUSE Leap and Tumbleweed | RPM binary packages | Uses OSV `openSUSE:Leap <major>.<minor>` or `openSUSE:Tumbleweed` records. |
 | Kali Linux Rolling | DEB source packages | Uses the Debian Security Tracker `forky` suite approximation with the dpkg `Source` package and source version. |
 | Fedora Linux with a numeric major release | RPM binary packages | Uses stable Fedora security `updateinfo` package NVRs. |
-| Any CI with complete product mapping attributes | NVD CPE product matching | Uses `nvd-cpe`; no agent is required. |
+| Any CI with complete product mapping attributes | NVD CPE product matching | Uses `nvd-cpe` plus the CPE aliases below; no agent is required. |
 | Windows and all other platforms without a product mapping | Not supported | Appear as **Unassessed** until a supported feed/mapping or matching rule is available. |
 
 A CI with no active linked agent, no reported package inventory, an
@@ -105,6 +135,29 @@ matched case-insensitively). Mapping is optional and works for any CI type.
   `Product mapping requires vendor, product, and version` unless an agent
   assessment covers it.
 
+### CPE alias catalog
+
+Curated aliases map common vendor/model spellings to the CPE vendor and product
+names used by NVD criteria. Explicit `cpe`, `cpe_vendor`, and `cpe_product`
+attributes are treated as canonical and are not rewritten.
+
+| CI attribute values (normalized slugs) | Resolved CPE vendor / product |
+|---|---|
+| Vendor `Ubiquiti`, `Ubiquiti Networks`, `Ubiquiti Inc`, or `UniFi`; product/model `UniFi UDM Dream Machine`, `UniFi UDM`, `UDM`, `UniFi Dream Machine`, or `Dream Machine` | `ui` / `unifi_dream_machine_firmware` |
+| Same Ubiquiti vendor aliases; product/model `UniFi Dream Machine Pro`, `UDM Pro`, or `UniFi UDM Pro` | `ui` / `unifi_dream_machine_pro_firmware` |
+| Same Ubiquiti vendor aliases; product/model `UniFi Dream Machine Pro Max`, `UDM Pro Max` | `ui` / `unifi_dream_machine_pro_max_firmware` |
+| Same Ubiquiti vendor aliases; product/model `UniFi Dream Machine Beast`, `UDM Beast` | `ui` / `unifi_dream_machine_beast_firmware` |
+| Same Ubiquiti vendor aliases; product/model `UniFi Dream Machine Special Edition`, `UDM SE` | `ui` / `unifi_dream_machine_special_edition_firmware` |
+| Vendor `Deciso`, `Deciso Systems`, or misspelling `OpenSense`; product/model `OPNsense`, `OpenSense`, or `OPNsense Firewall` | `opnsense` / `opnsense` |
+
+For example, a firewall CI with `vendor=Ubiquiti Networks`,
+`model=UniFi UDM Dream Machine`, and `firmware=5.1.11` resolves to
+`ui/unifi_dream_machine_firmware 5.1.11` and matches NVD criteria using that CPE
+vendor/product. Similarly, `vendor=Deciso`, `model=OPNsense`, and
+`version=24.7.1` resolves to `opnsense/opnsense 24.7.1`. The seeded Router,
+Switch, and Firewall CI types include optional `cpe`, `cpe_vendor`,
+`cpe_product`, and `cpe_version` fields for explicit CPE entry.
+
 ### NVD product matching and sync strategy
 
 - Only NVD `cpeMatch` entries with `vulnerable: true` are considered. The
@@ -149,6 +202,48 @@ streams it through xz/JSON parsing, so a first full sync can take a minute or
 more and needs headroom inside the 1 GiB default container limit. The
 incremental feed is roughly 2.2 MB compressed and normally completes quickly.
 
+## Advisory enrichment
+
+After package and product matches are imported, the server enriches active
+matched CVEs from public open sources. Each source group processes up to 100
+pending CVEs per sync and caches outcomes in `cve_enrichment` for 7 days
+(`status=ok` or `status=not_found`). New or stale active CVEs are eligible;
+transient network or API errors are logged, left pending, and retried on the
+next sync. This keeps first-run and incremental work bounded for the target
+inventory size while still converging to full coverage.
+
+- **CVE List V5 + CISA Vulnrichment:** each active CVE record is fetched from
+  the official CVEProject `cvelistV5` repository path derived from its CVE ID.
+  The CNA container supplies official title, description, CVSS, CWE, and
+  references. The CISA-ADP container supplies SSVC decision points
+  (`exploitation`, `automatable`, `technical_impact`, version/timestamp),
+  CISA CWE/CVSS/CPE data, and KEV metadata. CISA recommends consuming its
+  Vulnrichment through the live CVE corpus rather than forking the separate
+  enrichment repository, so `cisa-vulnrichment` is sourced from those ADP
+  containers.
+- **OSV.dev API + GitHub Advisory Database:** `osv-dev` fetches the public
+  aggregated OSV record for each active CVE to supply summary, details, CWE
+  IDs, aliases, references, and modified metadata. GHSA aliases found in that
+  record are used to fetch the corresponding GitHub Advisory Database record
+  from GitHub's public keyless `/advisories/<GHSA>` API for summary,
+  description, severity, CVSS, CWE, and references. GitHub's unauthenticated
+  API is rate limited; failed/limited lookups remain pending for a later sync.
+- **ENISA EUVD:** the server downloads the public EUVD CVE mapping dump and
+  looks up only active matched CVEs that have a mapping. Each lookup supplies
+  EUVD ID, description, CVSS base score/vector, aliases, references, and
+  product metadata. EUVD's EPSS and assigner metadata are retained in
+  enrichment details; FIRST EPSS remains the scoring source for the EPSS
+  column.
+- **Merge behavior:** enrichment never overwrites explicit distro package
+  evidence or analyst status. Official CVE List titles are applied; OSV
+  summaries can improve a generic title; longer descriptions fill missing or
+  shorter summary text; missing severity/CVSS/dates are filled; CWEs, aliases,
+  SSVC fields, EUVD ID, and references are merged with deduplication and
+  bounded lengths. Provenance (`sources`) and extra metadata (CISA CPEs, EUVD
+  assigner, GitHub type/reviewed state, OSV IDs) are stored in
+  `cve_advisories.enrichment_json`. Re-importing the same enrichment is
+  idempotent.
+
 ## Matching behavior
 
 - **Ubuntu OVAL:** collects `dpkginfo_test` package checks and compares the
@@ -170,8 +265,16 @@ incremental feed is roughly 2.2 MB compressed and normally completes quickly.
 - **Red Hat OSV:** reads records from the Red Hat OSV archive, keeps affected
   entries in the `Red Hat:enterprise_linux:<major>` ecosystems, and evaluates
   RPM version ranges against the installed RPM version.
+- **Additional OSV Linux archives:** collects CVE IDs from OSV `id`, `upstream`,
+  `related`, and `aliases`, filters by the exact AlmaLinux/Rocky major,
+  SUSE Server/Desktop ecosystem (including `-LTSS`), or openSUSE Leap/Tumbleweed
+  ecosystem, and evaluates RPM ranges. When a SUSE/openSUSE affected entry has
+  `ecosystem_specific.binaries`, binary package versions and fixed versions
+  take precedence over the source package range.
 - **NVD product mapping:** see the rules above; it compares mapped product
-  vendor/product/version against vulnerable CPE criteria and ranges.
+  vendor/product/version against vulnerable CPE criteria and ranges, including
+  the curated CPE aliases for Ubiquiti UniFi UDM/Dream Machine devices and
+  OPNsense.
 - **No fixed version:** a matching vulnerability without a fixed version
   produces a match with an empty fixed version and medium confidence instead of
   a fabricated fixed package version.
@@ -207,11 +310,12 @@ Open the **Vulnerabilities** tab:
   reason.
 - **By CVE** groups active matches by CVE with severity, CVSS, KEV, EPSS,
   affected hosts/CI, and status counts.
-- Filters cover free-text search (CI, host, vendor, CVE, product/package, CPE),
-  severity, match status, and CI assessment.
+- Filters cover free-text search (CI, host, vendor, CVE, product/package, CPE,
+  CWE, aliases, EUVD ID), severity, match status, and CI assessment.
 - Open a CVE from either view to see the advisory description, CVSS vector,
-  references, package or product matches, vendor/CPE evidence, and status
-  controls.
+  CWE badges, SSVC decision points, aliases (for example GHSA), EUVD ID,
+  enrichment provenance, references, package or product matches, vendor/CPE
+  evidence, and status controls.
 - **Sources** shows each feed's status, last sync time, advisory and match
   counts, duration, and last error.
 - Administrators can click **Sync now** in server mode. The button is hidden
@@ -254,26 +358,32 @@ request sizes, writes a temporary mode-0600 NDJSON file, imports it into the
 encrypted database in one savepoint, and deletes the temporary file. The NVD
 product sync runs at the end of each sync pass, after supported distribution
 feeds, and also runs when there are no supported agent targets but complete
-product mappings exist.
+product mappings exist. The enrichment pass then runs for active matched CVEs
+from CVE List V5/CISA-ADP, OSV.dev/GitHub Advisory, and EUVD.
 
-Feed sync failures are logged and shown in the Sources table. The next scheduled
-run or an administrator **Sync now** retries the feed; there is no exponential
-backoff.
+Feed sync and enrichment failures are logged and shown in the Sources table.
+The next scheduled run or an administrator **Sync now** retries the feed and
+pending enrichment CVEs; there is no exponential backoff. GitHub API and
+per-CVE lookup failures are left pending rather than replacing previously
+imported data.
 
-There is no OpenPGP signature verification or conditional fetch for the
-distribution feeds in Phase 1; NVD product sync alone chooses between its full
-and modified feeds using the mapping fingerprint and six-day refresh rule.
-Transport security relies on HTTPS. Redirects are followed only when they stay
-on HTTPS (at most five). Treat feed availability as external and test the
-deployment's egress policy before enabling scheduled sync in a restricted
-network.
+There is no OpenPGP signature verification, and distribution/OSV archives are
+downloaded in full each sync. NVD product sync chooses between its full and
+modified feeds using the mapping fingerprint and six-day refresh rule, while
+per-CVE enrichment uses a seven-day `cve_enrichment` cache and skips entries
+that are still fresh. Transport security relies on HTTPS. Redirects are
+followed only when they stay on HTTPS (at most five). Treat feed availability
+as external and test the deployment's egress policy before enabling scheduled
+sync in a restricted network.
 
 A full Ubuntu OVAL sync parses the distribution XML in memory and can use
 several hundred MiB of transient memory while matching. The full NVD baseline
 download is about 121 MB compressed and streams roughly 3.5 GB decompressed.
-The default 1 GiB container limit is sufficient for normal use, but avoid
-running the sync alongside other memory-heavy jobs on a constrained host and
-allow headroom if the container limit is lowered.
+The OSV SUSE and openSUSE archives are about 51 MB and 23 MB compressed, the
+EUVD mapping dump about 13 MB, and per-CVE enrichment payloads are bounded and
+small. The default 1 GiB container limit is sufficient for normal use, but
+avoid running the sync alongside other memory-heavy jobs on a constrained host
+and allow headroom if the container limit is lowered.
 
 ### Egress hosts
 
@@ -284,13 +394,18 @@ enabled (or set `--cve-sync-interval=0` / `CMDB_CVE_SYNC_INTERVAL=0`):
 - `www.debian.org`
 - `security-tracker.debian.org`
 - `osv-vulnerabilities.storage.googleapis.com`
+- `api.osv.dev`
 - `dl.fedoraproject.org`
 - `github.com` and its release asset redirect host
   `release-assets.githubusercontent.com`
+- `raw.githubusercontent.com` (CVE List V5 and CISA-ADP records)
+- `api.github.com` (GitHub Advisory Database per-GHSA lookups)
+- `euvdservices.enisa.europa.eu` (EUVD mapping and lookups)
 - `www.cisa.gov`
 - `epss.cyentia.com`
 
-Only public feed files are fetched; no inventory or CMDB data is uploaded.
+Only public feed files and per-CVE enrichment lookups are fetched; no
+inventory or CMDB data is uploaded.
 
 ## Reports
 
@@ -300,12 +415,13 @@ The Vulnerabilities tab exports the current assessment as PDF, CSV, or JSON:
   CVSS, KEV, product/package, installed/mapped version, fixed version, and
   status.
 - **CSV:** one row per active match (agent or product) plus one row for each
-  no-match or unassessed CI. Columns include `vendor` and `cpe` alongside
-  package, source package, fixed version, severity, enrichment, and evidence
-  fields. Cells beginning with spreadsheet formula characters are neutralized.
+  no-match or unassessed CI. Columns include `vendor`, `cpe`, `cwe`, `aliases`,
+  and `euvd_id` alongside package, source package, fixed version, severity,
+  enrichment, and evidence fields. Cells beginning with spreadsheet formula
+  characters are neutralized.
 - **JSON:** summary counts, feed source status, all CIs with assessment,
   reason, product mapping, and agent metadata, and all active matches with
-  advisory/package/vendor/CPE fields.
+  advisory/package/vendor/CPE/CWE/alias/SSVC/EUVD/enrichment fields.
 
 In desktop-local mode the report is saved through the normal file dialog. In
 server mode authenticated users download it from
@@ -315,24 +431,32 @@ format used.
 
 ## Relevant database tables
 
-Schema v10 is current. Schema v9 added the vulnerability tables and the agent
-source-package columns; schema v10 adds the CI product match tables:
+Schema v11 is current. Schema v9 added the vulnerability tables and agent
+source-package columns; v10 added CI product match tables; v11 adds advisory
+enrichment columns (`cwe_json`, `ssvc_json`, `aliases_json`, `euvd_id`,
+`enrichment_json`), the `cve_enrichment` cache table, and seeded CPE fields on
+Router, Switch, and Firewall CI types:
 
 - `cve_sources`, `cve_advisories`, `cve_matches`, `cve_match_events`
 - `cve_product_matches`, `cve_product_match_events`
+- `cve_enrichment` (per-CVE/source cache with `ok` or `not_found` status)
 - `agent_apps.source_package` / `agent_apps.source_version`
 
 See [`data-model.md`](data-model.md) for the full schema.
 
 ## Validation
 
-`tests/test_cve.c` covers NDJSON import, status/audit/history transitions,
-coverage assessment, product mapping attributes, product match import and
-incremental/full stale resolution, CSV/JSON/PDF exports, PDF pagination, and
-error handling. `tests/test_api.c` covers the CVE API and export methods. Server
-Go tests cover Debian/RPM/CPE version ordering, CVSS scoring, OVAL/OSV/Fedora/
-Kali/NVD parser and matching fixtures, target detection, product mapping
-normalization and fingerprinting, and report route validation.
+`tests/test_cve.c` covers NDJSON import, enrichment import/merge and cache
+pending/staleness, status/audit/history transitions, coverage assessment,
+product mapping attributes and CPE aliases (including UniFi UDM/Dream Machine
+and OPNsense), product match import and incremental/full stale resolution,
+CSV/JSON/PDF exports, PDF pagination, schema v11 migration, and error handling.
+`tests/test_api.c` covers the CVE API, enrichment pending method, and export
+methods. Server Go tests cover Debian/RPM/CPE version ordering, CVSS scoring,
+OVAL/OSV/Fedora/Kali/NVD/CVE List/EUVD/GitHub parser and matching fixtures,
+new OSV ecosystem targets (AlmaLinux, Rocky Linux, SUSE, openSUSE), target
+detection, product mapping normalization/aliases/fingerprinting, and report
+route validation.
 
 Optional live Go tests are skipped unless the environment variables are set:
 
@@ -360,6 +484,9 @@ default offline test suite.
   temporary reports inside a private server temporary directory.
 - Feed URLs are fixed HTTPS URLs in `cmdb-server`; no user-supplied URL is
   fetched. Redirects must remain HTTPS and are limited to five hops.
+- Per-CVE enrichment lookups only send CVE IDs already matched from public
+  feeds and keep no CI, host, or inventory identifiers; results are cached and
+  bounded.
 - CVE descriptions, references, package/product names, CPE criteria, and
   evidence are bounded and rendered as text in the UI. External reference links
   are only rendered for `http://` and `https://` URLs.

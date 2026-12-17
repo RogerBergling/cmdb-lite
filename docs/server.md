@@ -262,10 +262,15 @@ following outbound HTTPS hosts must be reachable when sync is enabled:
 - `security-metadata.canonical.com` (Ubuntu OVAL)
 - `www.debian.org` (Debian OVAL)
 - `security-tracker.debian.org` (Kali / Debian Security Tracker JSON)
-- `osv-vulnerabilities.storage.googleapis.com` (Red Hat OSV)
+- `osv-vulnerabilities.storage.googleapis.com` (Red Hat, AlmaLinux, Rocky Linux,
+  SUSE, and openSUSE OSV archives)
+- `api.osv.dev` (OSV.dev CVE enrichment)
 - `dl.fedoraproject.org` (Fedora repomd and updateinfo)
 - `github.com` and its release asset redirect host
   `release-assets.githubusercontent.com` (NVD CVE JSON via fkie-cad releases)
+- `raw.githubusercontent.com` (CVE List V5 and CISA-ADP records)
+- `api.github.com` (GitHub Advisory Database lookups)
+- `euvdservices.enisa.europa.eu` (ENISA EUVD mapping and lookups)
 - `www.cisa.gov` (CISA KEV enrichment)
 - `epss.cyentia.com` (FIRST EPSS enrichment)
 
@@ -277,6 +282,11 @@ uses a full `CVE-all.json.xz` baseline on first sync, mapping changes, recovery
 from errors, or after six days, and `CVE-modified.json.xz` in between when the
 mapping fingerprint is unchanged; see
 [`vulnerabilities.md`](vulnerabilities.md#nvd-product-matching-and-sync-strategy).
+After feed matching, the server runs bounded per-CVE enrichment for active
+matches from CVE List V5/CISA-ADP, OSV.dev, GitHub Advisory Database, and ENISA
+EUVD, caching outcomes in `cve_enrichment` for seven days. Only CVE IDs and
+public lookups leave the server; no inventory or CMDB data is sent. GitHub's
+unauthenticated API rate limit can defer pending lookups to a later sync.
 
 Authenticated users with the normal ready session can call the vulnerability
 RPC methods (`cve.assessments_list`, `cve.sources_list`, `cve.matches_list`,
@@ -462,12 +472,14 @@ procedure or a filesystem snapshot that is consistent with SQLite WAL.
 5. Log in, verify inventory and relationships, and run **Audit verify**.
 6. Keep the previous package and backup until validation is complete.
 
-The schema is currently version 10. Schema migrations are performed by the C core
+The schema is currently version 11. Schema migrations are performed by the C core
 on open and create a pre-migration backup next to the database before migrating;
 the server logs the `db.open` result. Schema v9 added the vulnerability tables
-and agent source-package metadata, and schema v10 adds CI product match tables.
-When upgrading from schema v8 or earlier, upgrade agents as well as the server
-so Debian and Kali hosts report dpkg source-package metadata. Restarting the
+and agent source-package metadata, schema v10 added CI product match tables,
+and schema v11 adds advisory enrichment fields, the `cve_enrichment` cache, and
+seeded CPE fields. When upgrading from schema v8 or earlier, upgrade agents as
+well as the server so Debian and Kali hosts report dpkg source-package
+metadata. Restarting the
 server invalidates all sessions. Rollback means restoring the database pair and
 the previous package; never open a migrated database with an older binary.
 
@@ -499,14 +511,19 @@ the previous package; never open a migrated database with an older binary.
 - Graph traversal is capped at 500 nodes, 5 levels, and 5,000 edges.
 - A CVE feed sync parses OVAL/OSV/XML/JSON data in the `cmdb-server` process; a
   full Ubuntu OVAL sync can use several hundred MiB of transient memory, a Kali
-  tracker fetch reads roughly 100 MB of JSON, and the full NVD baseline is
-  about 121 MB compressed (about 3.5 GB decompressed, streamed). The 1 GiB
-  compose memory limit provides headroom for normal use; allow more memory and
-  time for the first full NVD product sync on a constrained host.
+  tracker fetch reads roughly 100 MB of JSON, OSV SUSE/openSUSE archives are
+  about 51 MB/23 MB compressed, the EUVD mapping dump is about 13 MB, and the
+  full NVD baseline is about 121 MB compressed (about 3.5 GB decompressed,
+  streamed). The 1 GiB compose memory limit provides headroom for normal use;
+  allow more memory and time for the first full NVD product sync on a
+  constrained host.
 - Feed downloads have per-response limits (128 MiB for OVAL/OSV archives,
   160 MiB for the Kali tracker JSON and full NVD feed, 16 MiB for the NVD
   modified feed, 64 MiB for Fedora updateinfo and EPSS, 1 MiB for Fedora
-  repomd, and 16 MiB for KEV) and a 10-minute sync-run deadline.
+  repomd, 32 MiB for the EUVD mapping dump, and 16 MiB for KEV) and a 10-minute
+  sync-run deadline. Per-CVE enrichment lookups are bounded and cached;
+  GitHub's unauthenticated API rate limit can defer pending lookups to a later
+  sync.
 
 ## Hardening checklist
 

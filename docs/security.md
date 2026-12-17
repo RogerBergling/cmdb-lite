@@ -110,11 +110,15 @@ sidecar without its database is useless.
   and re-enroll the host.
 - Incorrect or incomplete upstream vulnerability feeds, parser approximations,
   or mapping mistakes. Kali matching uses the Debian testing tracker as an
-  approximation; Fedora matching relies on updateinfo references; NVD CPE
-  matching ignores CPE `part`/other attributes and Boolean configuration logic;
-  and the assessment is a version-matching aid, not a penetration test or
-  guarantee that a host is unaffected. Feed signatures are not verified, and
-  NVD CPE data comes from the community fkie-cad release mirror of NVD JSON.
+  approximation; Fedora matching relies on updateinfo references; OSV archive
+  coverage/lag depends on OSV.dev; NVD CPE matching ignores CPE `part`/other
+  attributes and Boolean configuration logic; CPE aliases are curated and may
+  not cover every vendor/model spelling; enrichment from CVE List V5, CISA-ADP,
+  GitHub Advisory Database, and ENISA EUVD depends on those public services and
+  may be rate-limited or incomplete. The assessment is a version-matching aid,
+  not a penetration test or guarantee that a host is unaffected. Feed
+  signatures are not verified, and NVD CPE data comes from the community
+  fkie-cad release mirror of NVD JSON.
 - Exposure of plaintext vulnerability reports exported by an operator. Store
   reports like any other plaintext inventory snapshot.
 
@@ -211,9 +215,12 @@ Server-specific requirements and limitations:
   download of inventory or `.drawio` files.
 - The optional vulnerability feed sync worker makes outbound HTTPS GET requests
   to fixed public feed URLs for supported OS releases, distribution trackers,
-  NVD product matching, and enrichment. It does not upload inventory or CMDB
-  data. Disable it with `--cve-sync-interval=0` when outbound egress is not
-  permitted, and allow only the fixed feed hosts listed in
+  OSV archives, NVD product matching, CVE List V5/CISA-ADP, OSV.dev/GitHub
+  Advisory per-CVE enrichment, ENISA EUVD, and KEV/EPSS enrichment. Per-CVE
+  lookups send only CVE identifiers already matched from public feeds, never
+  inventory, CI, or host identifiers. Disable the worker with
+  `--cve-sync-interval=0` when outbound egress is not permitted, and allow only
+  the fixed feed hosts listed in
   [`vulnerabilities.md`](vulnerabilities.md#egress-hosts) when it is enabled.
 
 Desktop-local mode still has no application-level login. Anyone who can open the

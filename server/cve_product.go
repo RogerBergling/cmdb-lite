@@ -148,6 +148,50 @@ func cveCILowerAttributes(ci *cveCI) map[string]string {
 	return attrs
 }
 
+func resolveCPEProductAlias(vendor, product string, vendorExplicit,
+	productExplicit bool) (string, string) {
+	if !vendorExplicit {
+		switch vendor {
+		case "ubiquiti", "ubiquiti_networks", "ubiquiti_inc", "unifi":
+			vendor = "ui"
+		case "deciso", "deciso_systems", "opensense":
+			vendor = "opnsense"
+		}
+	}
+	if productExplicit {
+		return vendor, product
+	}
+	switch vendor {
+	case "ui":
+		switch product {
+		case "unifi_dream_machine_pro_max", "unifi_udm_pro_max",
+			"udm_pro_max", "udm-pro-max",
+			"unifi_dream_machine_pro_max_firmware":
+			product = "unifi_dream_machine_pro_max_firmware"
+		case "unifi_dream_machine_pro", "unifi_udm_pro", "udm_pro", "udm-pro",
+			"unifi_dream_machine_pro_firmware":
+			product = "unifi_dream_machine_pro_firmware"
+		case "unifi_dream_machine_beast", "unifi_udm_beast", "udm_beast",
+			"udm-beast", "unifi_dream_machine_beast_firmware":
+			product = "unifi_dream_machine_beast_firmware"
+		case "unifi_dream_machine_special_edition", "unifi_udm_se",
+			"unifi_dream_machine_se", "udm_se", "udm-se",
+			"unifi_dream_machine_special_edition_firmware":
+			product = "unifi_dream_machine_special_edition_firmware"
+		case "unifi_dream_machine", "unifi_udm", "unifi_udm_dream_machine",
+			"udm", "dream_machine", "unifi_dream_machine_router",
+			"unifi_dream_machine_udm", "unifi_dream_machine_firmware":
+			product = "unifi_dream_machine_firmware"
+		}
+	case "opnsense":
+		switch product {
+		case "opensense", "opnsense_firewall", "opnsense_fw", "opnsense_ce":
+			product = "opnsense"
+		}
+	}
+	return vendor, product
+}
+
 func ciProductMappingFor(ci *cveCI) (cveProductMapping, int, string) {
 	attrs := cveCILowerAttributes(ci)
 	get := func(key string) string {
@@ -184,13 +228,19 @@ func ciProductMappingFor(ci *cveCI) (cveProductMapping, int, string) {
 		}
 		return ""
 	}
+	vendorExplicit := get("cpe_vendor") != "" || parsedVendor != ""
+	productExplicit := get("cpe_product") != "" || parsedProduct != ""
 	vendorRaw := first(get("cpe_vendor"), parsedVendor, get("vendor"))
 	productRaw := first(get("cpe_product"), parsedProduct, get("product"),
 		get("model"), get("engine"), get("technology"))
 	versionRaw := first(get("cpe_version"), parsedVersion, get("version"),
 		get("firmware"))
-	mapping.Vendor = cveLimit(cpeSlugText(vendorRaw), 255)
-	mapping.Product = cveLimit(cpeSlugText(productRaw), 255)
+	vendor := cveLimit(cpeSlugText(vendorRaw), 255)
+	product := cveLimit(cpeSlugText(productRaw), 255)
+	vendor, product = resolveCPEProductAlias(vendor, product, vendorExplicit,
+		productExplicit)
+	mapping.Vendor = cveLimit(vendor, 255)
+	mapping.Product = cveLimit(product, 255)
 	mapping.Version = cveLimit(cpeVersionText(versionRaw), 255)
 	if mapping.Vendor == "" || mapping.Product == "" || mapping.Version == "" {
 		return mapping, 1, "Product mapping requires vendor, product, and version"
