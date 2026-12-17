@@ -59,11 +59,11 @@ Linux package keys are `deb:<package>:<architecture>` and
 record instead of creating a duplicate. Windows updates, hotfixes, system
 components, and child update entries are filtered out.
 
-The source-package fields added in schema v9 support Debian OVAL matching in
-the server's **Vulnerabilities** tab. Update agents on Debian-family hosts so
-the next report carries the dpkg `Source` package and source version; older
-reports remain usable with a binary-package fallback. See
-[`vulnerabilities.md`](vulnerabilities.md).
+The source-package fields added in schema v9 support Debian OVAL and Kali
+Debian-tracker matching in the server's **Vulnerabilities** tab. Update agents
+on Debian-family and Kali hosts so the next report carries the dpkg `Source`
+package and source version; older reports remain usable with a binary-package
+fallback. See [`vulnerabilities.md`](vulnerabilities.md).
 
 Reports are limited to 20,000 applications and 32 MiB per request. Application
 fields are bounded, and control/Unicode format characters are removed or

@@ -91,20 +91,23 @@ static int cve_audit_status(cmdb_db_t *db, const char *match_id,
   return rc;
 }
 
-static int cve_event_insert(cmdb_db_t *db, const char *match_id,
-                            const char *ts, const char *actor,
-                            const char *old_status, const char *new_status,
-                            const char *note, const char *event_type,
-                            cmdb_error_t *err) {
+static int cve_event_insert_impl(cmdb_db_t *db, int product,
+                                 const char *match_id, const char *ts,
+                                 const char *actor, const char *old_status,
+                                 const char *new_status, const char *note,
+                                 const char *event_type, cmdb_error_t *err) {
   sqlite3_stmt *stmt = NULL;
+  const char *sql = product
+    ? "INSERT INTO cve_product_match_events"
+      "(match_id, ts, actor, old_status, new_status, note, event_type) "
+      "VALUES(?, ?, ?, ?, ?, ?, ?);"
+    : "INSERT INTO cve_match_events"
+      "(match_id, ts, actor, old_status, new_status, note, event_type) "
+      "VALUES(?, ?, ?, ?, ?, ?, ?);";
   int rc;
 
-  if (sqlite3_prepare_v2(
-        cmdb_db_sqlite(db),
-        "INSERT INTO cve_match_events"
-        "(match_id, ts, actor, old_status, new_status, note, event_type) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?);",
-        -1, &stmt, NULL) != SQLITE_OK) {
+  if (sqlite3_prepare_v2(cmdb_db_sqlite(db), sql, -1, &stmt, NULL) !=
+      SQLITE_OK) {
     cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot prepare CVE match event");
     return -1;
   }
@@ -125,6 +128,15 @@ static int cve_event_insert(cmdb_db_t *db, const char *match_id,
     return -1;
   }
   return 0;
+}
+
+static int cve_event_insert(cmdb_db_t *db, const char *match_id,
+                            const char *ts, const char *actor,
+                            const char *old_status, const char *new_status,
+                            const char *note, const char *event_type,
+                            cmdb_error_t *err) {
+  return cve_event_insert_impl(db, 0, match_id, ts, actor, old_status,
+                               new_status, note, event_type, err);
 }
 
 static int cve_source_upsert(cmdb_db_t *db, cJSON *root, const char *now,
@@ -560,15 +572,220 @@ static int cve_match_upsert(cmdb_db_t *db, cJSON *root, const char *source_id,
   return 0;
 }
 
+static int cve_product_match_upsert(cmdb_db_t *db, cJSON *root,
+                                    const char *source_id, const char *now,
+                                    char out_id[37], cmdb_error_t *err) {
+  const char *cve_id = cve_json_str(root, "cve_id");
+  const char *ci_id = cve_json_str(root, "ci_id");
+  const char *product_key = cve_json_str(root, "product_key");
+  const char *product_vendor = cve_json_str(root, "product_vendor");
+  const char *product_name = cve_json_str(root, "product_name");
+  const char *product_version = cve_json_str(root, "product_version");
+  const char *cpe_criteria = cve_json_str(root, "cpe_criteria");
+  const char *confidence = cve_json_str(root, "confidence");
+  const char *evidence = cve_json_str(root, "evidence");
+  sqlite3_stmt *stmt = NULL;
+  int exists;
+  int rc;
+
+  out_id[0] = '\0';
+  if (cve_id[0] == '\0' || ci_id[0] == '\0' || product_key[0] == '\0' ||
+      !cmdb_uuid_valid(ci_id)) {
+    cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                   "Invalid CVE product match record");
+    return -1;
+  }
+  if (!cve_valid_text(cve_id, 63) || !cve_valid_text(product_key, 255) ||
+      !cve_valid_text(product_vendor, 255) ||
+      !cve_valid_text(product_name, 255) ||
+      !cve_valid_text(product_version, 255) ||
+      !cve_valid_text(cpe_criteria, 511) ||
+      !cve_valid_text(confidence, 15) ||
+      !cve_valid_text(evidence, 1023)) {
+    cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                   "Invalid CVE product match fields");
+    return -1;
+  }
+  exists = cve_row_exists(db,
+                          "SELECT 1 FROM cve_advisories WHERE cve_id = ?;",
+                          cve_id, err);
+  if (exists <= 0) {
+    if (exists == 0) {
+      cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                     "CVE product match references an unknown advisory");
+    }
+    return -1;
+  }
+  exists = cve_row_exists(db, "SELECT 1 FROM cis WHERE id = ?;", ci_id, err);
+  if (exists < 0) {
+    return -1;
+  }
+  if (exists == 0) {
+    return 0;
+  }
+  if (confidence[0] == '\0') {
+    confidence = "medium";
+  }
+  if (sqlite3_prepare_v2(
+        cmdb_db_sqlite(db),
+        "SELECT id, active, status FROM cve_product_matches "
+        "WHERE cve_id = ? AND source_id = ? AND ci_id = ? AND product_key = ?;",
+        -1, &stmt, NULL) != SQLITE_OK) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot prepare CVE product match lookup");
+    return -1;
+  }
+  sqlite3_bind_text(stmt, 1, cve_id, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 2, source_id, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 3, ci_id, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 4, product_key, -1, SQLITE_TRANSIENT);
+  rc = sqlite3_step(stmt);
+  if (rc == SQLITE_ROW) {
+    char match_id[37];
+    int old_active = sqlite3_column_int(stmt, 1);
+    char status_copy[32];
+    cmdb_str_copy(match_id, sizeof(match_id),
+                  (const char *)sqlite3_column_text(stmt, 0));
+    cmdb_str_copy(status_copy, sizeof(status_copy),
+                  (const char *)sqlite3_column_text(stmt, 2));
+    cmdb_str_copy(out_id, 37, match_id);
+    sqlite3_finalize(stmt);
+    stmt = NULL;
+    if (sqlite3_prepare_v2(
+          cmdb_db_sqlite(db),
+          "UPDATE cve_product_matches SET product_vendor = ?, "
+          "product_name = ?, product_version = ?, cpe_criteria = ?, "
+          "confidence = ?, evidence = ?, active = 1, last_seen_at = ?, "
+          "updated_at = ? WHERE id = ?;",
+          -1, &stmt, NULL) != SQLITE_OK) {
+      cmdb_error_set(err, CMDB_ERR_DATABASE,
+                     "Cannot prepare CVE product match update");
+      return -1;
+    }
+    sqlite3_bind_text(stmt, 1, product_vendor, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, product_name, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 3, product_version, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 4, cpe_criteria, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 5, confidence, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 6, evidence, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 7, now, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 8, now, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 9, match_id, -1, SQLITE_TRANSIENT);
+    rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+      cmdb_error_set(err, CMDB_ERR_DATABASE,
+                     "Cannot update CVE product match");
+      return -1;
+    }
+    if (old_active == 0) {
+      if (strcmp(status_copy, "resolved") == 0) {
+        if (sqlite3_prepare_v2(
+              cmdb_db_sqlite(db),
+              "UPDATE cve_product_matches SET status = 'open', updated_at = ? "
+              "WHERE id = ?;",
+              -1, &stmt, NULL) != SQLITE_OK) {
+          cmdb_error_set(err, CMDB_ERR_DATABASE,
+                         "Cannot prepare CVE product match reopen");
+          return -1;
+        }
+        sqlite3_bind_text(stmt, 1, now, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 2, match_id, -1, SQLITE_TRANSIENT);
+        rc = sqlite3_step(stmt);
+        sqlite3_finalize(stmt);
+        if (rc != SQLITE_DONE) {
+          cmdb_error_set(err, CMDB_ERR_DATABASE,
+                         "Cannot reopen CVE product match");
+          return -1;
+        }
+        if (cve_event_insert_impl(db, 1, match_id, now, "system:cve-sync",
+                                  "resolved", "open", "", "reopened",
+                                  err) != 0) {
+          return -1;
+        }
+      } else if (cve_event_insert_impl(db, 1, match_id, now,
+                                       "system:cve-sync", status_copy,
+                                       status_copy, "", "reappeared",
+                                       err) != 0) {
+        return -1;
+      }
+    }
+    return 0;
+  }
+  if (rc != SQLITE_DONE) {
+    sqlite3_finalize(stmt);
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot lookup CVE product match");
+    return -1;
+  }
+  sqlite3_finalize(stmt);
+  stmt = NULL;
+  {
+    char id[37];
+    if (cmdb_random_uuid(id) != 0) {
+      cmdb_error_set(err, CMDB_ERR_INTERNAL,
+                     "Cannot generate CVE product match ID");
+      return -1;
+    }
+    if (sqlite3_prepare_v2(
+          cmdb_db_sqlite(db),
+          "INSERT INTO cve_product_matches"
+          "(id, cve_id, source_id, ci_id, product_key, product_vendor, "
+          " product_name, product_version, cpe_criteria, confidence, "
+          " evidence, status, active, note, first_seen_at, last_seen_at, "
+          " updated_at) "
+          "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, '', ?, ?, ?);",
+          -1, &stmt, NULL) != SQLITE_OK) {
+      cmdb_error_set(err, CMDB_ERR_DATABASE,
+                     "Cannot prepare CVE product match insert");
+      return -1;
+    }
+    sqlite3_bind_text(stmt, 1, id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, cve_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 3, source_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 4, ci_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 5, product_key, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 6, product_vendor, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 7, product_name, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 8, product_version, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 9, cpe_criteria, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 10, confidence, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 11, evidence, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 12, now, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 13, now, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 14, now, -1, SQLITE_TRANSIENT);
+    rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+      cmdb_error_set(err, CMDB_ERR_DATABASE,
+                     "Cannot insert CVE product match");
+      return -1;
+    }
+    if (cve_event_insert_impl(db, 1, id, now, "system:cve-sync", "", "open",
+                              "", "imported", err) != 0) {
+      return -1;
+    }
+    cmdb_str_copy(out_id, 37, id);
+  }
+  return 0;
+}
+
 static int cve_id_compare(const void *left, const void *right) {
   return strcmp((const char *)left, (const char *)right);
 }
 
-static int cve_resolve_stale_matches(cmdb_db_t *db, const char *source_id,
+static int cve_resolve_stale_matches(cmdb_db_t *db, int product,
+                                     const char *source_id,
+                                     const char *now,
+                                     char (*scope)[CMDB_CVE_ID_LEN],
+                                     size_t scope_count, int use_scope,
                                      char (*seen)[37], size_t seen_count,
-                                     const char *now, cmdb_error_t *err) {
+                                     cmdb_error_t *err) {
   sqlite3_stmt *select = NULL;
   sqlite3_stmt *update = NULL;
+  const char *matches_table = product ? "cve_product_matches" : "cve_matches";
+  char select_sql[256];
+  char update_sql[384];
   char (*stale_ids)[37] = NULL;
   char (*stale_status)[32] = NULL;
   size_t stale_count = 0;
@@ -579,11 +796,15 @@ static int cve_resolve_stale_matches(cmdb_db_t *db, const char *source_id,
   if (seen_count > 1) {
     qsort(seen, seen_count, sizeof(*seen), cve_id_compare);
   }
-  if (sqlite3_prepare_v2(
-        cmdb_db_sqlite(db),
-        "SELECT id, status FROM cve_matches "
-        "WHERE source_id = ? AND active = 1;",
-        -1, &select, NULL) != SQLITE_OK) {
+  if (use_scope && scope_count > 1) {
+    qsort(scope, scope_count, sizeof(*scope), cve_id_compare);
+  }
+  (void)snprintf(select_sql, sizeof(select_sql),
+                 "SELECT id, cve_id, status FROM %s "
+                 "WHERE source_id = ? AND active = 1;",
+                 matches_table);
+  if (sqlite3_prepare_v2(cmdb_db_sqlite(db), select_sql, -1, &select,
+                         NULL) != SQLITE_OK) {
     cmdb_error_set(err, CMDB_ERR_DATABASE,
                    "Cannot prepare CVE match refresh");
     return -1;
@@ -591,15 +812,24 @@ static int cve_resolve_stale_matches(cmdb_db_t *db, const char *source_id,
   sqlite3_bind_text(select, 1, source_id, -1, SQLITE_TRANSIENT);
   while ((rc = sqlite3_step(select)) == SQLITE_ROW) {
     char id[37];
+    char cve_id[CMDB_CVE_ID_LEN];
     char status[32];
     cmdb_str_copy(id, sizeof(id),
                   (const char *)sqlite3_column_text(select, 0));
+    cmdb_str_copy(cve_id, sizeof(cve_id),
+                  (const char *)sqlite3_column_text(select, 1));
+    if (use_scope &&
+        (scope_count == 0 ||
+         bsearch(cve_id, scope, scope_count, sizeof(*scope),
+                 cve_id_compare) == NULL)) {
+      continue;
+    }
     if (seen_count > 0 &&
         bsearch(id, seen, seen_count, sizeof(*seen), cve_id_compare) != NULL) {
       continue;
     }
     cmdb_str_copy(status, sizeof(status),
-                  (const char *)sqlite3_column_text(select, 1));
+                  (const char *)sqlite3_column_text(select, 2));
     if (stale_count == stale_capacity) {
       size_t next = stale_capacity == 0 ? 16 : stale_capacity * 2;
       stale_ids = cmdb_realloc(stale_ids, next * sizeof(*stale_ids));
@@ -621,14 +851,15 @@ static int cve_resolve_stale_matches(cmdb_db_t *db, const char *source_id,
   if (stale_count == 0) {
     return 0;
   }
-  if (sqlite3_prepare_v2(
-        cmdb_db_sqlite(db),
-        "UPDATE cve_matches SET active = 0, "
-        "  status = CASE WHEN status IN ('open', 'acknowledged') "
-        "                THEN 'resolved' ELSE status END, "
-        "  updated_at = ? "
-        "WHERE id = ?;",
-        -1, &update, NULL) != SQLITE_OK) {
+  (void)snprintf(update_sql, sizeof(update_sql),
+                 "UPDATE %s SET active = 0, "
+                 "  status = CASE WHEN status IN ('open', 'acknowledged') "
+                 "                THEN 'resolved' ELSE status END, "
+                 "  updated_at = ? "
+                 "WHERE id = ?;",
+                 matches_table);
+  if (sqlite3_prepare_v2(cmdb_db_sqlite(db), update_sql, -1, &update,
+                         NULL) != SQLITE_OK) {
     cmdb_error_set(err, CMDB_ERR_DATABASE,
                    "Cannot prepare stale CVE match update");
     goto fail;
@@ -646,9 +877,9 @@ static int cve_resolve_stale_matches(cmdb_db_t *db, const char *source_id,
       goto fail;
     }
     if (was_open &&
-        cve_event_insert(db, stale_ids[i], now, "system:cve-sync",
-                         stale_status[i], "resolved", "No longer matched",
-                         "resolved", err) != 0) {
+        cve_event_insert_impl(db, product, stale_ids[i], now,
+                              "system:cve-sync", stale_status[i], "resolved",
+                              "No longer matched", "resolved", err) != 0) {
       goto fail;
     }
   }
@@ -672,7 +903,11 @@ int cmdb_cve_import_file(cmdb_db_t *db, const char *path, cmdb_error_t *err) {
   char (*seen_ids)[37] = NULL;
   size_t seen_count = 0;
   size_t seen_capacity = 0;
-  int replace_matches = 0;
+  char (*scope_ids)[CMDB_CVE_ID_LEN] = NULL;
+  size_t scope_count = 0;
+  size_t scope_capacity = 0;
+  int accept_records = 0;
+  int incremental = 0;
   int meta_seen = 0;
   int rc = -1;
   char now[21];
@@ -738,11 +973,12 @@ int cmdb_cve_import_file(cmdb_db_t *db, const char *path, cmdb_error_t *err) {
                        "Cannot allocate CVE source ID");
         goto fail;
       }
-      replace_matches =
+      accept_records =
         strcmp(cve_json_str(root, "status"), "ok") == 0 ? 1 : 0;
+      incremental = cve_json_bool(root, "incremental", 0);
       meta_seen = 1;
     } else if (strcmp(type, "advisory") == 0) {
-      if (!meta_seen || !replace_matches) {
+      if (!meta_seen || !accept_records) {
         cJSON_Delete(root);
         continue;
       }
@@ -752,7 +988,7 @@ int cmdb_cve_import_file(cmdb_db_t *db, const char *path, cmdb_error_t *err) {
       }
     } else if (strcmp(type, "match") == 0) {
       char match_id[37];
-      if (!meta_seen || !replace_matches) {
+      if (!meta_seen || !accept_records) {
         cJSON_Delete(root);
         continue;
       }
@@ -769,6 +1005,46 @@ int cmdb_cve_import_file(cmdb_db_t *db, const char *path, cmdb_error_t *err) {
         (void)cmdb_str_copy(seen_ids[seen_count], 37, match_id);
         seen_count++;
       }
+    } else if (strcmp(type, "product_match") == 0) {
+      char match_id[37];
+      if (!meta_seen || !accept_records) {
+        cJSON_Delete(root);
+        continue;
+      }
+      if (cve_product_match_upsert(db, root, source_id, now, match_id,
+                                   err) != 0) {
+        cJSON_Delete(root);
+        goto fail;
+      }
+      if (match_id[0] != '\0') {
+        if (seen_count == seen_capacity) {
+          size_t next = seen_capacity == 0 ? 64 : seen_capacity * 2;
+          seen_ids = cmdb_realloc(seen_ids, next * sizeof(*seen_ids));
+          seen_capacity = next;
+        }
+        (void)cmdb_str_copy(seen_ids[seen_count], 37, match_id);
+        seen_count++;
+      }
+    } else if (strcmp(type, "scope") == 0) {
+      const char *scope_cve = cve_json_str(root, "cve_id");
+      if (!meta_seen || !incremental || !accept_records) {
+        cJSON_Delete(root);
+        continue;
+      }
+      if (scope_cve[0] == '\0' || !cve_valid_text(scope_cve, 63)) {
+        cJSON_Delete(root);
+        cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                       "CVE incremental scope has an invalid CVE ID");
+        goto fail;
+      }
+      if (scope_count == scope_capacity) {
+        size_t next = scope_capacity == 0 ? 64 : scope_capacity * 2;
+        scope_ids = cmdb_realloc(scope_ids, next * sizeof(*scope_ids));
+        scope_capacity = next;
+      }
+      (void)cmdb_str_copy(scope_ids[scope_count], CMDB_CVE_ID_LEN,
+                          scope_cve);
+      scope_count++;
     } else {
       cJSON_Delete(root);
       cmdb_error_set(err, CMDB_ERR_VALIDATION,
@@ -786,10 +1062,16 @@ int cmdb_cve_import_file(cmdb_db_t *db, const char *path, cmdb_error_t *err) {
                    "CVE feed is missing a meta record");
     goto fail;
   }
-  if (replace_matches &&
-      cve_resolve_stale_matches(db, source_id, seen_ids, seen_count, now,
-                                err) != 0) {
-    goto fail;
+  if (accept_records) {
+    int use_scope = incremental ? 1 : 0;
+    if (cve_resolve_stale_matches(db, 0, source_id, now, scope_ids,
+                                  scope_count, use_scope, seen_ids,
+                                  seen_count, err) != 0 ||
+        cve_resolve_stale_matches(db, 1, source_id, now, scope_ids,
+                                  scope_count, use_scope, seen_ids,
+                                  seen_count, err) != 0) {
+      goto fail;
+    }
   }
   if (cmdb_db_savepoint_release(db, CVE_SAVEPOINT, err) != 0) {
     goto fail;
@@ -800,6 +1082,7 @@ int cmdb_cve_import_file(cmdb_db_t *db, const char *path, cmdb_error_t *err) {
 fail:
   (void)cmdb_db_savepoint_rollback(db, CVE_SAVEPOINT, NULL);
 out:
+  free(scope_ids);
   free(seen_ids);
   free(source_id);
   free(line);
@@ -891,7 +1174,8 @@ int cmdb_cve_matches_list(cmdb_db_t *db, int include_inactive,
                           cmdb_error_t *err) {
   sqlite3_stmt *stmt = NULL;
   cmdb_cve_match_t *items = NULL;
-  char sql[4096];
+  char sql[8192];
+  const char *where = include_inactive ? "" : "WHERE active = 1 ";
   size_t used = 0;
   size_t capacity = 0;
   int rc;
@@ -905,15 +1189,19 @@ int cmdb_cve_matches_list(cmdb_db_t *db, int include_inactive,
   *count = 0;
   (void)snprintf(
     sql, sizeof(sql),
+    "SELECT * FROM ("
     "SELECT m.id, m.cve_id, a.title, a.severity, a.cvss_score, "
     "       a.cvss_vector, a.published, a.modified, a.kev, a.epss, "
-    "       m.source_id, COALESCE(s.name, ''), m.agent_id, "
-    "       COALESCE(ag.display_name, ''), COALESCE(ag.hostname, ''), "
-    "       COALESCE(ag.ci_id, ''), COALESCE(c.name, ''), "
-    "       COALESCE(t.name, ''), m.app_key, m.package_name, "
-    "       m.package_version, m.package_source, m.source_package, "
-    "       m.fixed_version, m.confidence, m.evidence, m.status, m.active, "
-    "       m.note, m.first_seen_at, m.last_seen_at, m.updated_at "
+    "       m.source_id, COALESCE(s.name, '') AS source_name, "
+    "       m.agent_id, COALESCE(ag.display_name, '') AS agent_display_name, "
+    "       COALESCE(ag.hostname, '') AS hostname, "
+    "       COALESCE(ag.ci_id, '') AS ci_id, "
+    "       COALESCE(c.name, '') AS ci_name, "
+    "       COALESCE(t.name, '') AS ci_type_name, m.app_key, "
+    "       m.package_name, m.package_version, m.package_source, "
+    "       m.source_package, m.fixed_version, m.confidence, m.evidence, "
+    "       m.status, m.active, m.note, m.first_seen_at, m.last_seen_at, "
+    "       m.updated_at, '' AS vendor, '' AS cpe "
     "FROM cve_matches m "
     "JOIN cve_advisories a ON a.cve_id = m.cve_id "
     "LEFT JOIN cve_sources s ON s.id = m.source_id "
@@ -921,10 +1209,27 @@ int cmdb_cve_matches_list(cmdb_db_t *db, int include_inactive,
     "LEFT JOIN cis c ON c.id = ag.ci_id "
     "LEFT JOIN ci_types t ON t.id = c.type_id "
     "%s"
-    "ORDER BY (m.active = 1) DESC, (m.status = 'open') DESC, "
-    "         a.cvss_score DESC, a.cve_id, ag.display_name COLLATE NOCASE, "
-    "         m.package_name COLLATE NOCASE;",
-    include_inactive ? "" : "WHERE m.active = 1 ");
+    "UNION ALL "
+    "SELECT pm.id, pm.cve_id, a.title, a.severity, a.cvss_score, "
+    "       a.cvss_vector, a.published, a.modified, a.kev, a.epss, "
+    "       pm.source_id, COALESCE(s.name, '') AS source_name, "
+    "       '' AS agent_id, '' AS agent_display_name, '' AS hostname, "
+    "       pm.ci_id, COALESCE(c.name, '') AS ci_name, "
+    "       COALESCE(t.name, '') AS ci_type_name, pm.product_key, "
+    "       pm.product_name, pm.product_version, 'cpe', '', '', "
+    "       pm.confidence, pm.evidence, pm.status, pm.active, pm.note, "
+    "       pm.first_seen_at, pm.last_seen_at, pm.updated_at, "
+    "       pm.product_vendor AS vendor, pm.cpe_criteria AS cpe "
+    "FROM cve_product_matches pm "
+    "JOIN cve_advisories a ON a.cve_id = pm.cve_id "
+    "LEFT JOIN cve_sources s ON s.id = pm.source_id "
+    "LEFT JOIN cis c ON c.id = pm.ci_id "
+    "LEFT JOIN ci_types t ON t.id = c.type_id "
+    "%s"
+    ") ORDER BY active DESC, (status = 'open') DESC, cvss_score DESC, "
+    "         cve_id, agent_display_name COLLATE NOCASE, "
+    "         ci_name COLLATE NOCASE, package_name COLLATE NOCASE;",
+    where, where);
   if (sqlite3_prepare_v2(cmdb_db_sqlite(db), sql, -1, &stmt, NULL) !=
       SQLITE_OK) {
     cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot prepare CVE match list");
@@ -986,6 +1291,8 @@ int cmdb_cve_matches_list(cmdb_db_t *db, int include_inactive,
                             stmt, 30);
     (void)cve_copy_sql_text(item->updated_at, sizeof(item->updated_at), stmt,
                             31);
+    (void)cve_copy_sql_text(item->vendor, sizeof(item->vendor), stmt, 32);
+    (void)cve_copy_sql_text(item->cpe, sizeof(item->cpe), stmt, 33);
   }
   sqlite3_finalize(stmt);
   if (rc != SQLITE_DONE) {
@@ -1074,6 +1381,8 @@ int cmdb_cve_match_set_status(cmdb_db_t *db, const char *match_id,
   char old_status[32];
   char cve_id[CMDB_CVE_ID_LEN];
   char now[21];
+  int product = 0;
+  int found = 0;
   int rc;
 
   if (db == NULL || match_id == NULL || !cmdb_uuid_valid(match_id) ||
@@ -1099,10 +1408,37 @@ int cmdb_cve_match_set_status(cmdb_db_t *db, const char *match_id,
                   (const char *)sqlite3_column_text(stmt, 0));
     cmdb_str_copy(old_status, sizeof(old_status),
                   (const char *)sqlite3_column_text(stmt, 1));
+    found = 1;
   }
   sqlite3_finalize(stmt);
   stmt = NULL;
-  if (rc != SQLITE_ROW) {
+  if (!found) {
+    if (rc != SQLITE_DONE) {
+      cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot read CVE match");
+      goto fail;
+    }
+    if (sqlite3_prepare_v2(
+          cmdb_db_sqlite(db),
+          "SELECT cve_id, status FROM cve_product_matches WHERE id = ?;", -1,
+          &stmt, NULL) != SQLITE_OK) {
+      cmdb_error_set(err, CMDB_ERR_DATABASE,
+                     "Cannot prepare CVE product match lookup");
+      goto fail;
+    }
+    sqlite3_bind_text(stmt, 1, match_id, -1, SQLITE_TRANSIENT);
+    rc = sqlite3_step(stmt);
+    if (rc == SQLITE_ROW) {
+      cmdb_str_copy(cve_id, sizeof(cve_id),
+                    (const char *)sqlite3_column_text(stmt, 0));
+      cmdb_str_copy(old_status, sizeof(old_status),
+                    (const char *)sqlite3_column_text(stmt, 1));
+      found = 1;
+      product = 1;
+    }
+    sqlite3_finalize(stmt);
+    stmt = NULL;
+  }
+  if (!found) {
     if (rc == SQLITE_DONE) {
       cmdb_error_set(err, CMDB_ERR_NOT_FOUND, "CVE match not found");
     } else {
@@ -1112,8 +1448,11 @@ int cmdb_cve_match_set_status(cmdb_db_t *db, const char *match_id,
   }
   if (sqlite3_prepare_v2(
         cmdb_db_sqlite(db),
-        "UPDATE cve_matches SET status = ?, note = ?, updated_at = ? "
-        "WHERE id = ?;",
+        product
+          ? "UPDATE cve_product_matches SET status = ?, note = ?, "
+            "updated_at = ? WHERE id = ?;"
+          : "UPDATE cve_matches SET status = ?, note = ?, updated_at = ? "
+            "WHERE id = ?;",
         -1, &stmt, NULL) != SQLITE_OK) {
     cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot prepare CVE match update");
     goto fail;
@@ -1129,8 +1468,9 @@ int cmdb_cve_match_set_status(cmdb_db_t *db, const char *match_id,
     cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot update CVE match");
     goto fail;
   }
-  if (cve_event_insert(db, match_id, now, cmdb_audit_actor(), old_status,
-                       status, note != NULL ? note : "", "status", err) != 0 ||
+  if (cve_event_insert_impl(db, product, match_id, now, cmdb_audit_actor(),
+                            old_status, status,
+                            note != NULL ? note : "", "status", err) != 0 ||
       cve_audit_status(db, match_id, cve_id, status, note, err) != 0) {
     goto fail;
   }
@@ -1168,7 +1508,12 @@ int cmdb_cve_match_events(cmdb_db_t *db, const char *match_id,
         cmdb_db_sqlite(db),
         "SELECT id, match_id, ts, actor, old_status, new_status, note, "
         "       event_type "
-        "FROM cve_match_events WHERE match_id = ? ORDER BY id;",
+        "FROM cve_match_events WHERE match_id = ?1 "
+        "UNION ALL "
+        "SELECT id, match_id, ts, actor, old_status, new_status, note, "
+        "       event_type "
+        "FROM cve_product_match_events WHERE match_id = ?1 "
+        "ORDER BY ts, id;",
         -1, &stmt, NULL) != SQLITE_OK) {
     cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot prepare CVE match events");
     return -1;
@@ -1318,7 +1663,14 @@ static int cve_platform_for_agent(const char *os_name, const char *os_version,
                         sizeof(platform->package_source), "deb");
     return 1;
   }
-  if (strstr(lower, "debian") != NULL && strstr(lower, "kali") == NULL) {
+  if (strstr(lower, "kali") != NULL) {
+    (void)cmdb_str_copy(platform->source_id, sizeof(platform->source_id),
+                        "kali:rolling");
+    (void)cmdb_str_copy(platform->package_source,
+                        sizeof(platform->package_source), "deb");
+    return 1;
+  }
+  if (strstr(lower, "debian") != NULL) {
     len = strcspn(version, ".");
     if (len >= sizeof(major)) {
       len = sizeof(major) - 1;
@@ -1333,6 +1685,24 @@ static int cve_platform_for_agent(const char *os_name, const char *os_version,
                    "debian:%s", codename);
     (void)cmdb_str_copy(platform->package_source,
                         sizeof(platform->package_source), "deb");
+    return 1;
+  }
+  if (strstr(lower, "fedora") != NULL) {
+    len = strcspn(version, ".");
+    if (len == 0 || len >= sizeof(major)) {
+      return 0;
+    }
+    memcpy(major, version, len);
+    major[len] = '\0';
+    for (size_t i = 0; i < len; i++) {
+      if (major[i] < '0' || major[i] > '9') {
+        return 0;
+      }
+    }
+    (void)snprintf(platform->source_id, sizeof(platform->source_id),
+                   "fedora:%s", major);
+    (void)cmdb_str_copy(platform->package_source,
+                        sizeof(platform->package_source), "rpm");
     return 1;
   }
   if (strstr(lower, "red hat") != NULL || strstr(lower, "redhat") != NULL ||
@@ -1513,6 +1883,294 @@ static int cve_ci_match_count(cmdb_db_t *db, const char *ci_id, size_t *count,
   return 0;
 }
 
+static int cve_ci_product_match_count(cmdb_db_t *db, const char *ci_id,
+                                      size_t *count, cmdb_error_t *err) {
+  sqlite3_stmt *stmt = NULL;
+  int rc;
+
+  *count = 0;
+  if (sqlite3_prepare_v2(
+        cmdb_db_sqlite(db),
+        "SELECT COUNT(*) FROM cve_product_matches "
+        "WHERE active = 1 AND ci_id = ?;",
+        -1, &stmt, NULL) != SQLITE_OK) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot prepare CI product match count");
+    return -1;
+  }
+  sqlite3_bind_text(stmt, 1, ci_id, -1, SQLITE_TRANSIENT);
+  rc = sqlite3_step(stmt);
+  if (rc == SQLITE_ROW) {
+    *count = (size_t)sqlite3_column_int64(stmt, 0);
+  }
+  sqlite3_finalize(stmt);
+  if (rc != SQLITE_ROW) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot read CI product match count");
+    return -1;
+  }
+  return 0;
+}
+
+static int cve_ascii_char_equal(char a, char b) {
+  if (a >= 'A' && a <= 'Z') {
+    a = (char)(a - 'A' + 'a');
+  }
+  if (b >= 'A' && b <= 'Z') {
+    b = (char)(b - 'A' + 'a');
+  }
+  return a == b;
+}
+
+static int cve_ascii_equal(const char *a, const char *b) {
+  if (a == NULL || b == NULL) {
+    return a == b;
+  }
+  while (*a != '\0' && *b != '\0') {
+    if (!cve_ascii_char_equal(*a, *b)) {
+      return 0;
+    }
+    a++;
+    b++;
+  }
+  return *a == '\0' && *b == '\0';
+}
+
+static const char *cve_ci_attr(const cmdb_ci_t *ci, const char *key) {
+  size_t i;
+
+  for (i = 0; i < ci->attr_count; i++) {
+    if (cve_ascii_equal(ci->attrs[i].key, key)) {
+      return ci->attrs[i].value;
+    }
+  }
+  return "";
+}
+
+static const char *cve_first_text(const char *a, const char *b,
+                                  const char *c, const char *d,
+                                  const char *e) {
+  if (a != NULL && a[0] != '\0') {
+    return a;
+  }
+  if (b != NULL && b[0] != '\0') {
+    return b;
+  }
+  if (c != NULL && c[0] != '\0') {
+    return c;
+  }
+  if (d != NULL && d[0] != '\0') {
+    return d;
+  }
+  if (e != NULL && e[0] != '\0') {
+    return e;
+  }
+  return "";
+}
+
+static void cve_trim_copy(const char *src, char *dst, size_t dst_size) {
+  size_t start = 0;
+  size_t end;
+  size_t len;
+
+  if (dst_size == 0) {
+    return;
+  }
+  if (src == NULL) {
+    src = "";
+  }
+  while (src[start] != '\0' &&
+         (src[start] == ' ' || src[start] == '\t' ||
+          src[start] == '\r' || src[start] == '\n')) {
+    start++;
+  }
+  end = strlen(src);
+  while (end > start &&
+         (src[end - 1] == ' ' || src[end - 1] == '\t' ||
+          src[end - 1] == '\r' || src[end - 1] == '\n')) {
+    end--;
+  }
+  len = end - start;
+  if (len >= dst_size) {
+    len = dst_size - 1;
+  }
+  memcpy(dst, src + start, len);
+  dst[len] = '\0';
+}
+
+static void cve_slug_copy(const char *src, char *dst, size_t dst_size) {
+  size_t in = 0;
+  size_t out = 0;
+  int last_underscore = 0;
+
+  if (dst_size == 0) {
+    return;
+  }
+  dst[0] = '\0';
+  if (src == NULL) {
+    return;
+  }
+  for (; src[in] != '\0' && out + 1 < dst_size; in++) {
+    unsigned char c = (unsigned char)src[in];
+    if (c >= 'A' && c <= 'Z') {
+      c = (unsigned char)(c - 'A' + 'a');
+    }
+    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+        c == '.' || c == '-' || c == '+') {
+      dst[out++] = (char)c;
+      last_underscore = 0;
+    } else if (!last_underscore && out > 0) {
+      dst[out++] = '_';
+      last_underscore = 1;
+    }
+  }
+  while (out > 0 && dst[out - 1] == '_') {
+    out--;
+  }
+  dst[out] = '\0';
+}
+
+static void cve_cpe_field_escape_strip(const char *src, char *dst,
+                                       size_t dst_size) {
+  size_t in = 0;
+  size_t out = 0;
+
+  if (dst_size == 0) {
+    return;
+  }
+  dst[0] = '\0';
+  if (src == NULL) {
+    return;
+  }
+  while (src[in] != '\0' && out + 1 < dst_size) {
+    if (src[in] == '\\' && src[in + 1] != '\0') {
+      in++;
+    }
+    dst[out++] = src[in++];
+  }
+  dst[out] = '\0';
+}
+
+static int cve_cpe_split(const char *value, char fields[][CMDB_CVE_CPE_LEN],
+                         size_t max_fields) {
+  size_t field = 0;
+  size_t out = 0;
+  size_t in = 0;
+
+  if (value == NULL || max_fields == 0) {
+    return 0;
+  }
+  fields[0][0] = '\0';
+  while (value[in] != '\0') {
+    char c = value[in++];
+    if (c == '\\' && value[in] != '\0') {
+      c = value[in++];
+    } else if (c == ':') {
+      fields[field][out] = '\0';
+      field++;
+      out = 0;
+      if (field >= max_fields) {
+        return (int)field;
+      }
+      fields[field][0] = '\0';
+      continue;
+    }
+    if (out + 1 < CMDB_CVE_CPE_LEN) {
+      fields[field][out++] = c;
+      fields[field][out] = '\0';
+    }
+  }
+  fields[field][out] = '\0';
+  return (int)(field + 1);
+}
+
+typedef struct {
+  int state; /* 0 none, 1 partial, 2 valid */
+  char vendor[256];
+  char product[256];
+  char version[256];
+  char description[384];
+} cve_product_mapping_t;
+
+static void cve_ci_product_mapping(const cmdb_ci_t *ci,
+                                   cve_product_mapping_t *mapping) {
+  const char *cpe = cve_ci_attr(ci, "cpe");
+  const char *cpe_vendor = cve_ci_attr(ci, "cpe_vendor");
+  const char *cpe_product = cve_ci_attr(ci, "cpe_product");
+  const char *cpe_version = cve_ci_attr(ci, "cpe_version");
+  const char *vendor = cve_ci_attr(ci, "vendor");
+  const char *product = cve_ci_attr(ci, "product");
+  const char *model = cve_ci_attr(ci, "model");
+  const char *engine = cve_ci_attr(ci, "engine");
+  const char *technology = cve_ci_attr(ci, "technology");
+  const char *version = cve_ci_attr(ci, "version");
+  const char *firmware = cve_ci_attr(ci, "firmware");
+  char parsed_vendor[CMDB_CVE_CPE_LEN] = "";
+  char parsed_product[CMDB_CVE_CPE_LEN] = "";
+  char parsed_version[CMDB_CVE_CPE_LEN] = "";
+  const char *raw_vendor;
+  const char *raw_product;
+  const char *raw_version;
+  char vendor_text[CMDB_CVE_CPE_LEN];
+  char product_text[CMDB_CVE_CPE_LEN];
+  char version_text[CMDB_CVE_CPE_LEN];
+  int has_any;
+
+  memset(mapping, 0, sizeof(*mapping));
+  has_any = cpe[0] != '\0' || cpe_vendor[0] != '\0' ||
+            cpe_product[0] != '\0' || cpe_version[0] != '\0' ||
+            vendor[0] != '\0' || product[0] != '\0' || model[0] != '\0' ||
+            engine[0] != '\0' || technology[0] != '\0' ||
+            version[0] != '\0' || firmware[0] != '\0';
+  if (!has_any) {
+    return;
+  }
+  mapping->state = 1;
+  if (cpe[0] != '\0') {
+    char fields[16][CMDB_CVE_CPE_LEN];
+    int count = cve_cpe_split(cpe, fields, 16);
+    if (count >= 6 && strcmp(fields[0], "cpe") == 0 &&
+        strcmp(fields[1], "2.3") == 0) {
+      cve_cpe_field_escape_strip(fields[3], parsed_vendor,
+                                 sizeof(parsed_vendor));
+      cve_cpe_field_escape_strip(fields[4], parsed_product,
+                                 sizeof(parsed_product));
+      cve_cpe_field_escape_strip(fields[5], parsed_version,
+                                 sizeof(parsed_version));
+    }
+  }
+  if (strcmp(parsed_version, "*") == 0 || strcmp(parsed_version, "-") == 0) {
+    parsed_version[0] = '\0';
+  }
+  raw_vendor = cve_first_text(cpe_vendor, parsed_vendor, vendor, "", "");
+  raw_product = cve_first_text(cpe_product, parsed_product, product, model,
+                               engine);
+  if (raw_product[0] == '\0') {
+    raw_product = technology;
+  }
+  raw_version = cve_first_text(cpe_version, parsed_version, version, firmware,
+                               "");
+  cve_trim_copy(raw_vendor, vendor_text, sizeof(vendor_text));
+  cve_trim_copy(raw_product, product_text, sizeof(product_text));
+  if (raw_version[0] == 'v' || raw_version[0] == 'V') {
+    if (raw_version[1] >= '0' && raw_version[1] <= '9') {
+      raw_version++;
+    }
+  }
+  cve_trim_copy(raw_version, version_text, sizeof(version_text));
+  cve_slug_copy(vendor_text, mapping->vendor, sizeof(mapping->vendor));
+  cve_slug_copy(product_text, mapping->product, sizeof(mapping->product));
+  (void)cmdb_str_copy(mapping->version, sizeof(mapping->version),
+                      version_text);
+  if (mapping->vendor[0] != '\0' && mapping->product[0] != '\0' &&
+      mapping->version[0] != '\0') {
+    mapping->state = 2;
+    (void)snprintf(mapping->description, sizeof(mapping->description),
+                   "%.120s/%.120s %.100s", mapping->vendor, mapping->product,
+                   mapping->version);
+  }
+}
+
 static void cve_copy_agent_fields(cmdb_cve_ci_assessment_t *item,
                                   const cve_agent_row_t *agent) {
   if (agent == NULL) {
@@ -1534,10 +2192,19 @@ static int cve_assess_ci(cmdb_db_t *db, const cmdb_ci_t *ci,
   cve_agent_row_t *agents = NULL;
   size_t agent_count = 0;
   size_t i;
-  size_t match_count = 0;
+  size_t agent_match_count = 0;
+  size_t product_match_count = 0;
+  size_t total_match_count = 0;
   size_t selected = 0;
+  int agent_has_agent = 0;
+  int agent_assessed = 0;
   int reason_set = 0;
-  char reason[256];
+  int product_assessed = 0;
+  char agent_reason[256];
+  char product_reason[256];
+  char source_status[CMDB_CVE_STATUS_LEN];
+  int source_found = 0;
+  cve_product_mapping_t mapping;
 
   (void)cmdb_str_copy(item->ci_id, sizeof(item->ci_id), ci->id);
   (void)cmdb_str_copy(item->ci_name, sizeof(item->ci_name), ci->name);
@@ -1546,81 +2213,143 @@ static int cve_assess_ci(cmdb_db_t *db, const cmdb_ci_t *ci,
   (void)cmdb_str_copy(item->environment, sizeof(item->environment),
                       ci->environment);
   (void)cmdb_str_copy(item->status, sizeof(item->status), ci->status);
-  reason[0] = '\0';
-  if (cve_ci_match_count(db, ci->id, &match_count, err) != 0) {
+  agent_reason[0] = '\0';
+  product_reason[0] = '\0';
+  cve_ci_product_mapping(ci, &mapping);
+  if (mapping.state == 2) {
+    (void)cmdb_str_copy(item->product_mapping, sizeof(item->product_mapping),
+                        mapping.description);
+  }
+  if (cve_ci_match_count(db, ci->id, &agent_match_count, err) != 0 ||
+      cve_ci_product_match_count(db, ci->id, &product_match_count, err) != 0) {
     return -1;
   }
-  item->match_count = match_count;
+  total_match_count = agent_match_count + product_match_count;
+  item->match_count = total_match_count;
   if (cve_ci_agents(db, ci->id, &agents, &agent_count, err) != 0) {
     return -1;
   }
-  if (match_count > 0) {
-    (void)cmdb_str_copy(item->assessment, sizeof(item->assessment),
-                        "affected");
+  agent_has_agent = agent_count > 0;
+  if (agent_match_count > 0) {
+    agent_assessed = 1;
     if (agent_count > 0) {
       cve_copy_agent_fields(item, &agents[0]);
     }
-    free(agents);
-    return 0;
-  }
-  if (agent_count == 0) {
-    (void)cmdb_str_copy(item->assessment, sizeof(item->assessment),
-                        "unassessed");
-    (void)cmdb_str_copy(item->reason, sizeof(item->reason),
+  } else if (agent_count == 0) {
+    (void)cmdb_str_copy(agent_reason, sizeof(agent_reason),
                         "No active agent software inventory");
-    free(agents);
+  } else {
+    for (i = 0; i < agent_count; i++) {
+      cve_platform_t platform;
+      size_t total_apps = 0;
+      size_t matching_apps = 0;
+      int found = 0;
+      const char *failure = NULL;
+
+      if (!cve_platform_for_agent(agents[i].os_name, agents[i].os_version,
+                                  &platform)) {
+        failure = "Unsupported platform for automated matching";
+      } else if (cve_agent_app_stats(db, agents[i].id, platform.package_source,
+                                     &total_apps, &matching_apps, err) != 0) {
+        free(agents);
+        return -1;
+      } else if (total_apps == 0) {
+        failure = "No software inventory reported yet";
+      } else if (matching_apps == 0) {
+        failure = "No supported package inventory reported";
+      } else if (cve_source_status(db, platform.source_id, source_status,
+                                   sizeof(source_status), &found, err) != 0) {
+        free(agents);
+        return -1;
+      } else if (!found) {
+        failure = "No vulnerability feed synced for this platform";
+      } else if (strcmp(source_status, "ok") != 0) {
+        failure = "Vulnerability feed sync failed for this platform";
+      }
+      if (failure != NULL) {
+        if (!reason_set) {
+          reason_set = 1;
+          selected = i;
+          (void)cmdb_str_copy(agent_reason, sizeof(agent_reason), failure);
+        }
+        continue;
+      }
+      agent_assessed = 1;
+      (void)cmdb_str_copy(agent_reason, sizeof(agent_reason),
+                          "No matching CVEs in synced sources");
+      cve_copy_agent_fields(item, &agents[i]);
+      break;
+    }
+    if (!agent_assessed && !reason_set) {
+      (void)cmdb_str_copy(agent_reason, sizeof(agent_reason),
+                          "Unsupported platform for automated matching");
+    }
+    if (!agent_assessed) {
+      cve_copy_agent_fields(item, &agents[selected]);
+    }
+  }
+  if (mapping.state == 2) {
+    if (product_match_count > 0) {
+      product_assessed = 1;
+      (void)snprintf(product_reason, sizeof(product_reason),
+                     "Product mapping: %.180s", mapping.description);
+    } else if (cve_source_status(db, "nvd-cpe", source_status,
+                                 sizeof(source_status), &source_found,
+                                 err) != 0) {
+      free(agents);
+      return -1;
+    } else if (!source_found) {
+      (void)cmdb_str_copy(product_reason, sizeof(product_reason),
+                          "No vulnerability feed synced for this product");
+    } else if (strcmp(source_status, "ok") != 0) {
+      (void)cmdb_str_copy(product_reason, sizeof(product_reason),
+                          "Vulnerability feed sync failed for this product");
+    } else {
+      product_assessed = 1;
+      (void)snprintf(product_reason, sizeof(product_reason),
+                     "No matching CVEs for product mapping %.150s",
+                     mapping.description);
+    }
+  } else if (mapping.state == 1) {
+    (void)cmdb_str_copy(product_reason, sizeof(product_reason),
+                        "Product mapping requires vendor, product, and version");
+  }
+  free(agents);
+  if (total_match_count > 0) {
+    (void)cmdb_str_copy(item->assessment, sizeof(item->assessment),
+                        "affected");
+    if (product_match_count > 0 && agent_match_count == 0) {
+      if (mapping.state == 2) {
+        (void)snprintf(item->reason, sizeof(item->reason),
+                       "Product mapping: %.180s", mapping.description);
+      } else {
+        (void)cmdb_str_copy(item->reason, sizeof(item->reason),
+                            "Product mapping match");
+      }
+    }
     return 0;
   }
-  for (i = 0; i < agent_count; i++) {
-    cve_platform_t platform;
-    size_t total_apps = 0;
-    size_t matching_apps = 0;
-    int found = 0;
-    char source_status[CMDB_CVE_STATUS_LEN];
-    const char *failure = NULL;
-
-    if (!cve_platform_for_agent(agents[i].os_name, agents[i].os_version,
-                                &platform)) {
-      failure = "Unsupported platform for automated matching";
-    } else if (cve_agent_app_stats(db, agents[i].id, platform.package_source,
-                                   &total_apps, &matching_apps, err) != 0) {
-      free(agents);
-      return -1;
-    } else if (total_apps == 0) {
-      failure = "No software inventory reported yet";
-    } else if (matching_apps == 0) {
-      failure = "No supported package inventory reported";
-    } else if (cve_source_status(db, platform.source_id, source_status,
-                                 sizeof(source_status), &found, err) != 0) {
-      free(agents);
-      return -1;
-    } else if (!found) {
-      failure = "No vulnerability feed synced for this platform";
-    } else if (strcmp(source_status, "ok") != 0) {
-      failure = "Vulnerability feed sync failed for this platform";
-    }
-    if (failure != NULL) {
-      if (!reason_set) {
-        reason_set = 1;
-        selected = i;
-        (void)cmdb_str_copy(reason, sizeof(reason), failure);
-      }
-      continue;
-    }
+  if (agent_assessed) {
     (void)cmdb_str_copy(item->assessment, sizeof(item->assessment),
                         "no_matches");
-    (void)cmdb_str_copy(item->reason, sizeof(item->reason),
-                        "No matching CVEs in synced sources");
-    cve_copy_agent_fields(item, &agents[i]);
-    free(agents);
+    (void)cmdb_str_copy(item->reason, sizeof(item->reason), agent_reason);
     return 0;
   }
-  (void)cmdb_str_copy(item->assessment, sizeof(item->assessment), "unassessed");
-  (void)cmdb_str_copy(item->reason, sizeof(item->reason),
-                      reason_set ? reason
-                                 : "Unsupported platform for automated matching");
-  cve_copy_agent_fields(item, &agents[selected]);
-  free(agents);
+  if (product_assessed) {
+    (void)cmdb_str_copy(item->assessment, sizeof(item->assessment),
+                        "no_matches");
+    (void)cmdb_str_copy(item->reason, sizeof(item->reason), product_reason);
+    return 0;
+  }
+  (void)cmdb_str_copy(item->assessment, sizeof(item->assessment),
+                      "unassessed");
+  if (mapping.state == 2 && product_reason[0] != '\0') {
+    (void)cmdb_str_copy(item->reason, sizeof(item->reason), product_reason);
+  } else if (mapping.state == 1 && !agent_has_agent) {
+    (void)cmdb_str_copy(item->reason, sizeof(item->reason), product_reason);
+  } else {
+    (void)cmdb_str_copy(item->reason, sizeof(item->reason), agent_reason);
+  }
   return 0;
 }
 
@@ -1649,6 +2378,7 @@ int cmdb_cve_assessments_list(cmdb_db_t *db,
     memset(&filter, 0, sizeof(filter));
     filter.limit = CMDB_MAX_LIST_LIMIT;
     filter.offset = offset;
+    filter.include_attrs = 1;
     if (cmdb_ci_list(db, &filter, &cis, &ci_count, &total, err) != 0) {
       free(items);
       return -1;

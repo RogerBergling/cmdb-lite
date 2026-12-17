@@ -254,21 +254,29 @@ administrator.
 ## Vulnerability feed sync and reports
 
 `cmdb-server` pulls public vulnerability feeds over HTTPS for the platforms it
-finds among active linked agents. It does not upload inventory or agent data;
-requests are `GET`s for the fixed public feed URLs documented in
-[`vulnerabilities.md`](vulnerabilities.md). The following outbound HTTPS hosts
-must be reachable when sync is enabled:
+finds among active linked agents and for complete CI product mappings. It does
+not upload inventory or agent data; requests are `GET`s for the fixed public
+feed URLs documented in [`vulnerabilities.md`](vulnerabilities.md). The
+following outbound HTTPS hosts must be reachable when sync is enabled:
 
 - `security-metadata.canonical.com` (Ubuntu OVAL)
 - `www.debian.org` (Debian OVAL)
+- `security-tracker.debian.org` (Kali / Debian Security Tracker JSON)
 - `osv-vulnerabilities.storage.googleapis.com` (Red Hat OSV)
+- `dl.fedoraproject.org` (Fedora repomd and updateinfo)
+- `github.com` and its release asset redirect host
+  `release-assets.githubusercontent.com` (NVD CVE JSON via fkie-cad releases)
 - `www.cisa.gov` (CISA KEV enrichment)
 - `epss.cyentia.com` (FIRST EPSS enrichment)
 
 The sync worker runs immediately when the server starts and then every
 `--cve-sync-interval` (default `6h`). Set `--cve-sync-interval=0` to disable
 automatic sync and the manual action. Incomplete or failed syncs record the
-error in `cve_sources` and keep previously imported matches.
+error in `cve_sources` and keep previously imported matches. Product mapping
+uses a full `CVE-all.json.xz` baseline on first sync, mapping changes, recovery
+from errors, or after six days, and `CVE-modified.json.xz` in between when the
+mapping fingerprint is unchanged; see
+[`vulnerabilities.md`](vulnerabilities.md#nvd-product-matching-and-sync-strategy).
 
 Authenticated users with the normal ready session can call the vulnerability
 RPC methods (`cve.assessments_list`, `cve.sources_list`, `cve.matches_list`,
@@ -454,13 +462,14 @@ procedure or a filesystem snapshot that is consistent with SQLite WAL.
 5. Log in, verify inventory and relationships, and run **Audit verify**.
 6. Keep the previous package and backup until validation is complete.
 
-The schema is currently version 9. Schema migrations are performed by the C core
+The schema is currently version 10. Schema migrations are performed by the C core
 on open and create a pre-migration backup next to the database before migrating;
-the server logs the `db.open` result. Upgrade agents as well as the server when
-moving to schema v9 so Debian hosts report dpkg source-package metadata.
-Restarting the server invalidates all sessions. Rollback means restoring the
-database pair and the previous package; never open a migrated database with an
-older binary.
+the server logs the `db.open` result. Schema v9 added the vulnerability tables
+and agent source-package metadata, and schema v10 adds CI product match tables.
+When upgrading from schema v8 or earlier, upgrade agents as well as the server
+so Debian and Kali hosts report dpkg source-package metadata. Restarting the
+server invalidates all sessions. Rollback means restoring the database pair and
+the previous package; never open a migrated database with an older binary.
 
 ## Monitoring, logs, and availability
 
@@ -488,11 +497,16 @@ older binary.
 - The audit log grows without automatic retention.
 - Imports are capped at 20 MiB / 10,000 rows. API requests are capped at 64 MiB.
 - Graph traversal is capped at 500 nodes, 5 levels, and 5,000 edges.
-- A CVE feed sync parses OVAL/OSV data in the `cmdb-server` process; a full
-  Ubuntu OVAL sync can use several hundred MiB of transient memory. The 1 GiB
-  compose memory limit provides headroom; plan larger feeds accordingly.
-- Feed downloads have per-response limits (128 MiB for OVAL/OSV archives, 64 MiB
-  EPSS, 16 MiB KEV) and a 10-minute overall sync timeout.
+- A CVE feed sync parses OVAL/OSV/XML/JSON data in the `cmdb-server` process; a
+  full Ubuntu OVAL sync can use several hundred MiB of transient memory, a Kali
+  tracker fetch reads roughly 100 MB of JSON, and the full NVD baseline is
+  about 121 MB compressed (about 3.5 GB decompressed, streamed). The 1 GiB
+  compose memory limit provides headroom for normal use; allow more memory and
+  time for the first full NVD product sync on a constrained host.
+- Feed downloads have per-response limits (128 MiB for OVAL/OSV archives,
+  160 MiB for the Kali tracker JSON and full NVD feed, 16 MiB for the NVD
+  modified feed, 64 MiB for Fedora updateinfo and EPSS, 1 MiB for Fedora
+  repomd, and 16 MiB for KEV) and a 10-minute sync-run deadline.
 
 ## Hardening checklist
 

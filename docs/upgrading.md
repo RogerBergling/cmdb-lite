@@ -44,8 +44,10 @@ wrong.
 
 ## Database compatibility
 
-The current source tree uses schema version 9. A v8 database opens with a
-migration that adds the vulnerability assessment tables (`cve_sources`,
+The current source tree uses schema version 10. A v9 database opens with a
+migration that adds the CI product match tables (`cve_product_matches` and
+`cve_product_match_events`). A v8 database first receives the v9 migration and
+then v10; v9 adds the vulnerability assessment tables (`cve_sources`,
 `cve_advisories`, `cve_matches`, and `cve_match_events`) and the agent
 `source_package` and `source_version` columns. Existing inventory,
 relationships, diagrams, scan, authentication, agent, IP plan, CVE, and audit
@@ -54,15 +56,19 @@ opening.
 
 Existing agent application rows receive empty `source_package` and
 `source_version` values. Update `cmdb-agent` and let hosts report again so
-Debian source-package matching has the dpkg `Source` values; until then existing
-rows fall back to the binary package name and version.
+Debian and Kali source-package matching has the dpkg `Source` values; until then
+existing rows fall back to the binary package name and version. The v10 product
+match tables are empty until the next NVD product sync runs for CIs with
+complete product mapping attributes.
 
-A v7 database first receives the v8 migration, then the v9 changes. Schema v8
-adds multi-port IP service records (`ip_address_ports`) and an optional network
-CI link on subnets. The v8 migration copies each existing non-zero IP `port`
-value into the new `ip_address_ports` table and clears the legacy column.
+A v7 database first receives the v8 migration, then the v9 and v10 changes
+(v10 adds `cve_product_matches` and `cve_product_match_events`; v9 adds the
+vulnerability tables and agent source-package fields). Schema v8 adds multi-port
+IP service records (`ip_address_ports`) and an optional network CI link on
+subnets. The v8 migration copies each existing non-zero IP `port` value into
+the new `ip_address_ports` table and clears the legacy column.
 
-A v6 database first receives the v7 IP planner tables, then v8 and v9. A v5
+A v6 database first receives the v7 IP planner tables, then v8, v9, and v10. A v5
 database also receives the v6 agent host-fact migration. The v6 migration adds
 the agent IP address, serial number, CPU, memory, and kernel fields, and adds a
 `kernel_version` attribute to the seeded Linux Server, Windows Server, and
@@ -84,7 +90,7 @@ Backups already include `auth.state` and the agent tables; no additional
 authentication file is needed. Opening a server-managed database in local
 desktop mode bypasses application logins.
 
-Existing databases open on schema v9. Do not open the upgraded database with an
+Existing databases open on schema v10. Do not open the upgraded database with an
 older application; restore the pre-upgrade backup pair to roll back.
 
 v0.6.0 migrates the schema from version 3 to version 4. It adds relationship

@@ -5023,7 +5023,10 @@ function matchHaystack(match) {
     match.hostname,
     match.package_name,
     match.package_version,
+    match.package_source,
     match.source_package,
+    match.vendor,
+    match.cpe,
     match.fixed_version,
     match.evidence,
     match.source_name,
@@ -5190,8 +5193,8 @@ function buildCveMatchTable(matches, options = {}) {
     headCells.push(el("th", { text: "Agent / host" }));
   }
   headCells.push(
-    el("th", { text: "Package" }),
-    el("th", { text: "Installed" }),
+    el("th", { text: "Product / package" }),
+    el("th", { text: "Installed / mapped" }),
     el("th", { text: "Fixed" }),
     el("th", { text: "Confidence" }),
     el("th", { text: "Status" })
@@ -5222,16 +5225,25 @@ function buildCveMatchTable(matches, options = {}) {
           : null
       ]));
     }
+    const productMatch = match.package_source === "cpe" || Boolean(match.cpe);
     const packageNote = [
-      match.package_source,
-      match.source_package && match.source_package !== match.package_name
+      productMatch && match.vendor ? match.vendor : "",
+      productMatch ? "CPE product mapping" : match.package_source,
+      !productMatch && match.source_package && match.source_package !== match.package_name
         ? `source ${match.source_package}`
         : ""
     ].filter(Boolean).join(" \u00b7 ");
     cells.push(
       el("td", {}, [
         el("strong", { text: match.package_name || "\u2014" }),
-        packageNote ? el("div", { class: "muted small-text", text: packageNote }) : null
+        packageNote ? el("div", { class: "muted small-text", text: packageNote }) : null,
+        match.cpe
+          ? el("div", {
+            class: "muted small-text mono",
+            text: match.cpe,
+            title: match.cpe
+          })
+          : null
       ]),
       el("td", { class: "mono", text: match.package_version || "\u2014" }),
       el("td", { class: "mono", text: match.fixed_version || "No fixed version" }),
@@ -5250,6 +5262,9 @@ function buildCveMatchTable(matches, options = {}) {
 function buildCveCiCard(ci, matches) {
   const assessment = assessmentKey(ci.assessment);
   const subBits = [ci.type_name, ci.environment, ci.status].filter(Boolean);
+  if (ci.product_mapping) {
+    subBits.push(`Product mapping: ${ci.product_mapping}`);
+  }
   const agentBits = [];
   if (ci.agent_display_name) {
     agentBits.push(ci.agent_display_name);
@@ -5391,7 +5406,7 @@ function buildCveCveRow(group, matches, statusCounts) {
     .map((match) => match.ci_name || match.agent_display_name || match.hostname)
     .filter(Boolean)));
   const hostCell = el("td", {}, [
-    el("strong", { text: `${hostNames.length} host${hostNames.length === 1 ? "" : "s"}` }),
+    el("strong", { text: `${hostNames.length} target${hostNames.length === 1 ? "" : "s"}` }),
     hostNames.length
       ? el("div", {
         class: "muted small-text",
@@ -5514,6 +5529,10 @@ function renderCveHistory(container, events) {
 
 function buildCveMatchCard(match) {
   const statusBadgeHost = el("span", {}, matchStatusBadge(match.status));
+  const isProduct = match.package_source === "cpe" || Boolean(match.cpe);
+  const subjectBits = isProduct
+    ? [match.vendor, match.package_name].filter(Boolean).join("/")
+    : (match.package_name || "\u2014");
   const head = el("div", { class: "cve-match-head" }, [
     el("div", {}, [
       el("strong", { text: match.ci_name || match.agent_display_name || match.hostname || "Unlinked agent" }),
@@ -5530,23 +5549,29 @@ function buildCveMatchCard(match) {
     ]),
     statusBadgeHost
   ]);
-  const grid = el("div", { class: "cve-match-grid" }, [
+  const gridItems = [
     el("span", {}, [
-      "Package: ",
-      el("strong", { text: match.package_name || "\u2014" }),
+      `${isProduct ? "Product" : "Package"}: `,
+      el("strong", { text: subjectBits || "\u2014" }),
       ` ${match.package_version || ""}`
-    ]),
+    ])
+  ];
+  if (isProduct && match.cpe) {
+    gridItems.push(el("span", { class: "mono", text: `CPE: ${match.cpe}` }));
+  }
+  gridItems.push(
     el("span", { text: `Fixed version: ${match.fixed_version || "not listed"}` }),
     el("span", { text: `Confidence: ${match.confidence || "\u2014"}` }),
     el("span", { text: `Source: ${match.source_name || match.source_id || "\u2014"}` }),
     el("span", { text: `Detected: ${formatAgentTime(match.first_seen_at)}` }),
     el("span", { text: `Last seen: ${formatAgentTime(match.last_seen_at)}` })
-  ]);
+  );
+  const grid = el("div", { class: "cve-match-grid" }, gridItems);
   const card = el("div", { class: "cve-match-card" }, [head, grid]);
   if (match.evidence) {
     card.append(el("p", { class: "cve-match-evidence", text: match.evidence }));
   }
-  const statusSelect = el("select", { "aria-label": `Status for ${match.package_name}` });
+  const statusSelect = el("select", { "aria-label": `Status for ${subjectBits || "match"}` });
   for (const value of ["open", "acknowledged", "false_positive", "ignored", "resolved"]) {
     statusSelect.append(el("option", { value, text: CVE_STATUS_LABELS[value] }));
   }

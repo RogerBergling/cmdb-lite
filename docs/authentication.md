@@ -154,9 +154,10 @@ Installed layout:
 Authentication state is **not** a typed SQL table set. Schema v5 added the
 application-inventory agent tables, schema v6 added reported host facts, schema
 v7 added the IP planner tables, schema v8 added multi-port IP records and the
-network-CI link, and schema v9 added vulnerability assessment tables and agent
-source package fields, but user accounts remain one JSON document in the
-existing `app_meta` table under the key `auth.state`:
+network-CI link, schema v9 added vulnerability assessment tables and agent
+source package fields, and schema v10 adds CI product match tables, but user
+accounts remain one JSON document in the existing `app_meta` table under the key
+`auth.state`:
 
 ```json
 {

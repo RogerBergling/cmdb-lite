@@ -4492,6 +4492,8 @@ static cJSON *cve_match_to_json(const cmdb_cve_match_t *match) {
   cJSON_AddStringToObject(obj, "package_version", match->package_version);
   cJSON_AddStringToObject(obj, "package_source", match->package_source);
   cJSON_AddStringToObject(obj, "source_package", match->source_package);
+  cJSON_AddStringToObject(obj, "vendor", match->vendor);
+  cJSON_AddStringToObject(obj, "cpe", match->cpe);
   cJSON_AddStringToObject(obj, "fixed_version", match->fixed_version);
   cJSON_AddStringToObject(obj, "confidence", match->confidence);
   cJSON_AddStringToObject(obj, "evidence", match->evidence);
@@ -4731,6 +4733,7 @@ static cJSON *cve_assessment_to_json(const cmdb_cve_ci_assessment_t *item) {
   cJSON_AddStringToObject(obj, "os_name", item->os_name);
   cJSON_AddStringToObject(obj, "os_version", item->os_version);
   cJSON_AddStringToObject(obj, "last_report_at", item->last_report_at);
+  cJSON_AddStringToObject(obj, "product_mapping", item->product_mapping);
   cJSON_AddNumberToObject(obj, "match_count", (double)item->match_count);
   return obj;
 }

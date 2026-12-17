@@ -84,10 +84,10 @@ sidecar without its database is useless.
 - Duplicate agent records after re-enrollment, because the machine ID is matched
   and the existing record is reused.
 - Malformed public vulnerability feeds causing unbounded storage or script
-  execution: downloads are HTTPS GETs to fixed URLs with response size limits,
-  parsed values are bounded, persisted through prepared statements, and rendered
-  with DOM text nodes. External advisory links are only rendered for HTTP(S)
-  URLs.
+  execution: downloads are HTTPS GETs to fixed URLs (redirects limited to five
+  HTTPS hops) with response size limits, parsed values are bounded, persisted
+  through prepared statements, and rendered with DOM text nodes. External
+  advisory links are only rendered for HTTP(S) URLs.
 
 ### Not protected against
 
@@ -108,9 +108,13 @@ sidecar without its database is useless.
   false application inventory for that host. Reports are self-asserted.
 - Theft of an agent token from a host by root/Administrator or malware. Revoke
   and re-enroll the host.
-- Incorrect or incomplete upstream vulnerability feeds. The assessment is a
-  package-version matching aid, not a penetration test or guarantee that a host
-  is unaffected, and Phase 1 does not verify feed signatures.
+- Incorrect or incomplete upstream vulnerability feeds, parser approximations,
+  or mapping mistakes. Kali matching uses the Debian testing tracker as an
+  approximation; Fedora matching relies on updateinfo references; NVD CPE
+  matching ignores CPE `part`/other attributes and Boolean configuration logic;
+  and the assessment is a version-matching aid, not a penetration test or
+  guarantee that a host is unaffected. Feed signatures are not verified, and
+  NVD CPE data comes from the community fkie-cad release mirror of NVD JSON.
 - Exposure of plaintext vulnerability reports exported by an operator. Store
   reports like any other plaintext inventory snapshot.
 
@@ -206,9 +210,11 @@ Server-specific requirements and limitations:
   vulnerability report endpoint (`pdf`, `csv`, or `json`); there is no browser
   download of inventory or `.drawio` files.
 - The optional vulnerability feed sync worker makes outbound HTTPS GET requests
-  to fixed public feed URLs for supported OS releases and enrichment. It does
-  not upload inventory or CMDB data. Disable it with `--cve-sync-interval=0` when
-  outbound egress is not permitted.
+  to fixed public feed URLs for supported OS releases, distribution trackers,
+  NVD product matching, and enrichment. It does not upload inventory or CMDB
+  data. Disable it with `--cve-sync-interval=0` when outbound egress is not
+  permitted, and allow only the fixed feed hosts listed in
+  [`vulnerabilities.md`](vulnerabilities.md#egress-hosts) when it is enabled.
 
 Desktop-local mode still has no application-level login. Anyone who can open the
 database file and knows the passphrase has full access. Opening a server-managed

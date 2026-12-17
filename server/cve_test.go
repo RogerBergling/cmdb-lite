@@ -376,7 +376,13 @@ func TestDetectCVETarget(t *testing.T) {
 			t.Errorf("detectCVETarget(%+v) = %+v, want %s/%s", test.agent, got, test.sourceID, test.kind)
 		}
 	}
-	if got := detectCVETarget(cveAgent{OSName: "Fedora Linux 43", OSVersion: "43", Apps: []cveApp{{Source: "rpm"}}}); got != nil {
-		t.Errorf("Fedora should be unsupported in this phase, got %+v", got)
+	if got := detectCVETarget(cveAgent{OSName: "Fedora Linux 43", OSVersion: "43", Apps: []cveApp{{Source: "rpm"}}}); got == nil || got.SourceID != "fedora:43" || got.Kind != "fedora" {
+		t.Errorf("Fedora target = %+v, want fedora:43", got)
+	}
+	if got := detectCVETarget(cveAgent{OSName: "Kali GNU/Linux Rolling", OSVersion: "2026.3", Apps: []cveApp{{Source: "deb"}}}); got == nil || got.SourceID != "kali:rolling" || got.Kind != "kali" {
+		t.Errorf("Kali target = %+v, want kali:rolling", got)
+	}
+	if got := detectCVETarget(cveAgent{OSName: "Windows Server 2022", OSVersion: "2022", Apps: []cveApp{{Source: "windows"}}}); got != nil {
+		t.Errorf("Windows should remain unsupported, got %+v", got)
 	}
 }

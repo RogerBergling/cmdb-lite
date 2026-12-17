@@ -1129,9 +1129,9 @@ static int export_cve_csv(cmdb_db_t *db, const char *path,
     &buffer,
     "ci_id,ci_name,ci_type,assessment,reason,agent,hostname,os_name,"
     "os_version,package_name,package_version,package_source,"
-    "source_package,fixed_version,cve_id,severity,cvss_score,kev,epss,"
-    "status,confidence,source_name,evidence,first_seen_at,last_seen_at,"
-    "note\n");
+    "source_package,vendor,cpe,fixed_version,cve_id,severity,cvss_score,"
+    "kev,epss,status,confidence,source_name,evidence,first_seen_at,"
+    "last_seen_at,note\n");
   for (i = 0; i < row_count; i++) {
     const cve_report_row_t *row = &rows[i];
     const cmdb_cve_match_t *match = row->match;
@@ -1169,6 +1169,10 @@ static int export_cve_csv(cmdb_db_t *db, const char *path,
     export_csv_value(&buffer, match != NULL ? match->package_source : "");
     export_csv_end(&buffer, 0);
     export_csv_value(&buffer, match != NULL ? match->source_package : "");
+    export_csv_end(&buffer, 0);
+    export_csv_value(&buffer, match != NULL ? match->vendor : "");
+    export_csv_end(&buffer, 0);
+    export_csv_value(&buffer, match != NULL ? match->cpe : "");
     export_csv_end(&buffer, 0);
     export_csv_value(&buffer, match != NULL ? match->fixed_version : "");
     export_csv_end(&buffer, 0);
@@ -1234,6 +1238,8 @@ static cJSON *export_cve_match_json(const cmdb_cve_match_t *match) {
   cJSON_AddStringToObject(item, "package_version", match->package_version);
   cJSON_AddStringToObject(item, "package_source", match->package_source);
   cJSON_AddStringToObject(item, "source_package", match->source_package);
+  cJSON_AddStringToObject(item, "vendor", match->vendor);
+  cJSON_AddStringToObject(item, "cpe", match->cpe);
   cJSON_AddStringToObject(item, "fixed_version", match->fixed_version);
   cJSON_AddStringToObject(item, "app_key", match->app_key);
   cJSON_AddStringToObject(item, "source_id", match->source_id);
@@ -1335,6 +1341,7 @@ static int export_cve_json(cmdb_db_t *db, const char *path,
     cJSON_AddStringToObject(item, "status", ci->status);
     cJSON_AddStringToObject(item, "assessment", ci->assessment);
     cJSON_AddStringToObject(item, "reason", ci->reason);
+    cJSON_AddStringToObject(item, "product_mapping", ci->product_mapping);
     cJSON_AddNumberToObject(item, "match_count", (double)ci->match_count);
     if (ci->agent_id[0] != '\0') {
       agent = cJSON_CreateObject();

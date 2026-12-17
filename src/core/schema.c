@@ -397,6 +397,47 @@ static const char cve_schema_sql[] =
   "CREATE INDEX IF NOT EXISTS idx_cve_match_events_match\n"
   "  ON cve_match_events(match_id, id);\n";
 
+static const char cve_product_schema_sql[] =
+  "CREATE TABLE IF NOT EXISTS cve_product_matches (\n"
+  "  id TEXT PRIMARY KEY NOT NULL,\n"
+  "  cve_id TEXT NOT NULL REFERENCES cve_advisories(cve_id) ON DELETE CASCADE,\n"
+  "  source_id TEXT NOT NULL DEFAULT '',\n"
+  "  ci_id TEXT NOT NULL REFERENCES cis(id) ON DELETE CASCADE,\n"
+  "  product_key TEXT NOT NULL,\n"
+  "  product_vendor TEXT NOT NULL DEFAULT '',\n"
+  "  product_name TEXT NOT NULL DEFAULT '',\n"
+  "  product_version TEXT NOT NULL DEFAULT '',\n"
+  "  cpe_criteria TEXT NOT NULL DEFAULT '',\n"
+  "  confidence TEXT NOT NULL DEFAULT 'medium',\n"
+  "  evidence TEXT NOT NULL DEFAULT '',\n"
+  "  status TEXT NOT NULL DEFAULT 'open'\n"
+  "    CHECK (status IN ('open','acknowledged','false_positive','ignored','resolved')),\n"
+  "  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),\n"
+  "  note TEXT NOT NULL DEFAULT '',\n"
+  "  first_seen_at TEXT NOT NULL,\n"
+  "  last_seen_at TEXT NOT NULL,\n"
+  "  updated_at TEXT NOT NULL,\n"
+  "  UNIQUE(cve_id, source_id, ci_id, product_key)\n"
+  ");\n"
+  "CREATE INDEX IF NOT EXISTS idx_cve_product_matches_ci\n"
+  "  ON cve_product_matches(ci_id, active);\n"
+  "CREATE INDEX IF NOT EXISTS idx_cve_product_matches_cve\n"
+  "  ON cve_product_matches(cve_id);\n"
+  "CREATE INDEX IF NOT EXISTS idx_cve_product_matches_source\n"
+  "  ON cve_product_matches(source_id);\n"
+  "CREATE TABLE IF NOT EXISTS cve_product_match_events (\n"
+  "  id INTEGER PRIMARY KEY AUTOINCREMENT,\n"
+  "  match_id TEXT NOT NULL REFERENCES cve_product_matches(id) ON DELETE CASCADE,\n"
+  "  ts TEXT NOT NULL,\n"
+  "  actor TEXT NOT NULL DEFAULT '',\n"
+  "  old_status TEXT NOT NULL DEFAULT '',\n"
+  "  new_status TEXT NOT NULL DEFAULT '',\n"
+  "  note TEXT NOT NULL DEFAULT '',\n"
+  "  event_type TEXT NOT NULL DEFAULT ''\n"
+  ");\n"
+  "CREATE INDEX IF NOT EXISTS idx_cve_product_events_match\n"
+  "  ON cve_product_match_events(match_id, id);\n";
+
 typedef struct {
   const char *id;
   const char *name;
@@ -600,7 +641,17 @@ int cmdb_schema_create(cmdb_db_t *db, cmdb_error_t *err) {
   if (cmdb_db_exec(db, ipam_schema_sql, err) != 0) {
     return -1;
   }
-  return cmdb_db_exec(db, cve_schema_sql, err);
+  if (cmdb_db_exec(db, cve_schema_sql, err) != 0) {
+    return -1;
+  }
+  return cmdb_db_exec(db, cve_product_schema_sql, err);
+}
+
+static int schema_migrate_v10(cmdb_db_t *db, cmdb_error_t *err) {
+  if (cmdb_db_exec(db, cve_product_schema_sql, err) != 0) {
+    return -1;
+  }
+  return 0;
 }
 
 int cmdb_schema_meta_set(cmdb_db_t *db, const char *key, const char *value,
@@ -1380,6 +1431,12 @@ int cmdb_schema_migrate(cmdb_db_t *db, cmdb_error_t *err) {
   }
   if (version < 9) {
     if (schema_migrate_v9(db, err) != 0) {
+      (void)cmdb_db_rollback(db, NULL);
+      return -1;
+    }
+  }
+  if (version < 10) {
+    if (schema_migrate_v10(db, err) != 0) {
       (void)cmdb_db_rollback(db, NULL);
       return -1;
     }

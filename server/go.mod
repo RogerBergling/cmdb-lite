@@ -4,7 +4,9 @@ go 1.22
 
 require (
 	github.com/go-webauthn/webauthn v0.10.2
+	github.com/klauspost/compress v1.18.0
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
+	github.com/ulikunitz/xz v0.5.18
 	golang.org/x/crypto v0.31.0
 	golang.org/x/term v0.27.0
 )

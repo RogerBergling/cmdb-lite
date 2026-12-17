@@ -69,6 +69,26 @@ cJSON, webview, GTK/WebKitGTK, and—for the Flatpak—nmap and libpcap.
 - The module is fetched by `go build`; its license text is available in the Go
   module cache and should be included in redistributions of the Go binaries.
 
+### github.com/ulikunitz/xz v0.5.18
+
+- Location: fetched by `go build` for `cmdb-server`
+- License: BSD-3-Clause
+- Copyright: Ulrich Kunitz and contributors (2014–2022)
+- Purpose: pure-Go xz decompression of the public NVD CVE 2.0 JSON release
+  feeds (`CVE-all.json.xz` and `CVE-modified.json.xz`).
+- The module is fetched by `go build`; its license text is available in the Go
+  module cache and should be included in redistributions of the server binary.
+
+### github.com/klauspost/compress v1.18.0
+
+- Location: fetched by `go build` for `cmdb-server`
+- License: BSD-3-Clause
+- Copyright: The Go Authors and Klaus Post
+- Purpose: pure-Go zstd decompression of Fedora `updateinfo` repository
+  metadata (`.xml.zst`) containing CVE security advisories.
+- The module is fetched by `go build`; its license text is available in the Go
+  module cache and should be included in redistributions of the server binary.
+
 ### github.com/skip2/go-qrcode
 
 - License: MIT

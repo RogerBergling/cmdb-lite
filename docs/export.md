@@ -15,9 +15,9 @@ endpoint instead of opening a local file dialog.
 | Full snapshot — JSON | CIs with attributes, relationships, timestamps, and the full IP plan. |
 | IP plan — CSV | One row per subnet/address or range with gateway, VLAN, network CI, assignment mode, CI, ports, hostname, and description. |
 | IP plan — JSON | Nested subnets with addresses, port arrays, and CI links. |
-| Vulnerability report — PDF | Simple landscape A4 table: CI, assessment, CVE, severity, CVSS, KEV, package, installed/fixed version, and status. |
-| Vulnerability report — CSV | One row per active match plus one no-match/unassessed coverage row per CI. |
-| Vulnerability report — JSON | Summary counts, feed/source status, all CIs with assessment and agent metadata, and all active matches with advisory/package details. |
+| Vulnerability report — PDF | Simple landscape A4 table: CI, assessment, CVE, severity, CVSS, KEV, product/package, installed/mapped, fixed version, and status. |
+| Vulnerability report — CSV | One row per active agent or product match plus one no-match/unassessed coverage row per CI, including `vendor` and `cpe` columns. |
+| Vulnerability report — JSON | Summary counts, feed/source status, all CIs with assessment, product mapping, and agent metadata, and all active matches with advisory/package/vendor/CPE details. |
 | HIBP Linux hosts — CSV | Linux CIs in the column layout used by HIBP host import. See [`hibp.md`](hibp.md). |
 
 Vulnerability reports cover every CI and the current active matches; see

@@ -211,6 +211,495 @@ static void test_cve_pdf_pagination(const char *dir) {
   (void)remove(pdf_path);
 }
 
+static int cve_write_product_feed(const char *path, const char *ci_id,
+                                  int include_match, int incremental,
+                                  const char *status,
+                                  const char *error_text) {
+  FILE *file = fopen(path, "wb");
+  int rc = 0;
+
+  if (file == NULL) {
+    return -1;
+  }
+  if (fprintf(
+        file,
+        "{\"type\":\"meta\",\"source_id\":\"nvd-cpe\","
+        "\"name\":\"NIST NVD CPE product matching\",\"kind\":\"nvd-cpe\","
+        "\"url\":\"https://github.com/fkie-cad/nvd-json-data-feeds/"
+        "releases/latest/download/CVE-all.json.xz\",\"status\":\"%s\","
+        "\"error\":\"%s\",\"synced_at\":\"2026-12-17T10:00:00Z\","
+        "\"last_modified\":\"Thu, 17 Dec 2026 10:00:00 GMT\","
+        "\"checksum\":\"product-fingerprint\",\"advisory_count\":1,"
+        "\"match_count\":%d,\"duration_ms\":120,\"incremental\":%s}\n",
+        status, error_text != NULL ? error_text : "",
+        include_match ? 1 : 0, incremental ? "true" : "false") < 0) {
+    rc = -1;
+  }
+  if (rc == 0 && strcmp(status, "ok") == 0) {
+    if (incremental &&
+        fprintf(file,
+                "{\"type\":\"scope\",\"cve_id\":\"CVE-2024-8888\"}\n") < 0) {
+      rc = -1;
+    }
+    if (rc == 0 &&
+        fprintf(
+          file,
+          "{\"type\":\"advisory\",\"cve_id\":\"CVE-2024-8888\","
+          "\"title\":\"NVD product test\","
+          "\"description\":\"Product mapping vulnerability.\","
+          "\"severity\":\"high\",\"cvss_score\":7.5,"
+          "\"cvss_vector\":\"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/"
+          "A:H\",\"published\":\"2026-03-01T00:00:00Z\","
+          "\"modified\":\"2026-03-02T00:00:00Z\",\"kev\":true,"
+          "\"epss\":0.25,\"references\":[{\"type\":\"REFERENCE\","
+          "\"url\":\"https://example.test/advisory\"}],"
+          "\"source_id\":\"nvd-cpe\"}\n") < 0) {
+      rc = -1;
+    }
+    if (rc == 0 && include_match && ci_id != NULL &&
+        fprintf(
+          file,
+          "{\"type\":\"product_match\",\"cve_id\":\"CVE-2024-8888\","
+          "\"ci_id\":\"%s\","
+          "\"product_key\":\"acme_networks:edge_1000:1.2.3\","
+          "\"product_vendor\":\"acme_networks\","
+          "\"product_name\":\"edge_1000\",\"product_version\":\"1.2.3\","
+          "\"cpe_criteria\":\"cpe:2.3:o:acme_networks:edge_1000:*:*:*:*:*:"
+          "*:*:*\",\"confidence\":\"high\","
+          "\"evidence\":\"NVD CPE match: mapped version 1.2.3 < 1.3.0\","
+          "\"source_id\":\"nvd-cpe\"}\n",
+          ci_id) < 0) {
+      rc = -1;
+    }
+  }
+  if (fclose(file) != 0) {
+    rc = -1;
+  }
+  return rc;
+}
+
+static int cve_create_ci_attrs(cmdb_db_t *db, const char *type_name,
+                               const char *name, const char *vendor,
+                               const char *model, const char *firmware,
+                               char out_id[37]) {
+  cmdb_ci_type_t type;
+  cmdb_ci_input_t input;
+  cmdb_attr_input_t attrs[3];
+  cmdb_error_t err;
+  size_t count = 0;
+
+  cmdb_error_clear(&err);
+  if (cmdb_types_find_by_name(db, type_name, &type, &err) != 0) {
+    return -1;
+  }
+  if (vendor != NULL && vendor[0] != '\0') {
+    attrs[count].key = "vendor";
+    attrs[count].value = vendor;
+    count++;
+  }
+  if (model != NULL && model[0] != '\0') {
+    attrs[count].key = "model";
+    attrs[count].value = model;
+    count++;
+  }
+  if (firmware != NULL && firmware[0] != '\0') {
+    attrs[count].key = "firmware";
+    attrs[count].value = firmware;
+    count++;
+  }
+  memset(&input, 0, sizeof(input));
+  input.name = name;
+  input.type_id = type.id;
+  input.attrs = attrs;
+  input.attr_count = count;
+  return cmdb_ci_create(db, &input, out_id, &err);
+}
+
+static int cve_create_typed_ci(cmdb_db_t *db, const char *type_name,
+                               const char *name,
+                               const cmdb_attr_input_t *attrs,
+                               size_t attr_count, char out_id[37]) {
+  cmdb_ci_type_t type;
+  cmdb_ci_input_t input;
+  cmdb_error_t err;
+
+  cmdb_error_clear(&err);
+  if (cmdb_types_find_by_name(db, type_name, &type, &err) != 0) {
+    return -1;
+  }
+  memset(&input, 0, sizeof(input));
+  input.name = name;
+  input.type_id = type.id;
+  input.attrs = attrs;
+  input.attr_count = attr_count;
+  return cmdb_ci_create(db, &input, out_id, &err);
+}
+
+static void test_cve_cpe_mapping(const char *dir) {
+  char db_path[4096];
+  char cpe_id[37];
+  char override_id[37];
+  char partial_id[37];
+  cmdb_db_t *db;
+  cmdb_error_t err;
+  cmdb_cve_ci_assessment_t *assessments = NULL;
+  size_t assessment_count = 0;
+  const cmdb_cve_ci_assessment_t *item;
+  const cmdb_attr_input_t cpe_attrs[] = {
+    {"cpe", "cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*"},
+    {"version", "v2.4.50"}
+  };
+  const cmdb_attr_input_t override_attrs[] = {
+    {"vendor", "ignored"}, {"product", "ignored"},
+    {"cpe_vendor", "Acme Networks"}, {"cpe_product", "Edge 1000"},
+    {"cpe_version", "v1.2.3"}
+  };
+  const cmdb_attr_input_t partial_attrs[] = {{"vendor", "Acme"}};
+
+  db = test_create_db(dir, "cve-cpe.cmdb", db_path, sizeof(db_path));
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT(cve_create_typed_ci(db, "Firewall", "CPE Firewall", cpe_attrs,
+                                  sizeof(cpe_attrs) / sizeof(cpe_attrs[0]),
+                                  cpe_id) == 0);
+  TEST_ASSERT(cve_create_typed_ci(
+                db, "Firewall", "Override Firewall", override_attrs,
+                sizeof(override_attrs) / sizeof(override_attrs[0]),
+                override_id) == 0);
+  TEST_ASSERT(cve_create_typed_ci(
+                db, "Firewall", "Partial Firewall", partial_attrs,
+                sizeof(partial_attrs) / sizeof(partial_attrs[0]),
+                partial_id) == 0);
+
+  TEST_ASSERT(cmdb_cve_assessments_list(db, &assessments,
+                                        &assessment_count, &err) == 0);
+  TEST_ASSERT(assessment_count == 3);
+  item = cve_find_assessment(assessments, assessment_count, cpe_id);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->product_mapping,
+                       "apache/http_server 2.4.50") == 0);
+    TEST_ASSERT(strcmp(item->assessment, "unassessed") == 0);
+    TEST_ASSERT(strcmp(item->reason,
+                       "No vulnerability feed synced for this product") == 0);
+  }
+  item = cve_find_assessment(assessments, assessment_count, override_id);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->product_mapping,
+                       "acme_networks/edge_1000 1.2.3") == 0);
+  }
+  item = cve_find_assessment(assessments, assessment_count, partial_id);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(item->product_mapping[0] == '\0');
+    TEST_ASSERT(strcmp(item->reason,
+                       "Product mapping requires vendor, product, and "
+                       "version") == 0);
+  }
+  cmdb_cve_assessments_free(assessments);
+  cmdb_db_close(db);
+  test_cleanup_db(dir, "cve-cpe.cmdb");
+}
+
+static void test_cve_products(const char *dir) {
+  char db_path[4096];
+  char feed_path[4096];
+  char csv_path[4096];
+  char json_path[4096];
+  char pdf_path[4096];
+  char firewall_id[37];
+  char partial_id[37];
+  char clean_id[37];
+  cmdb_db_t *db;
+  cmdb_error_t err;
+  cmdb_cve_source_t *sources = NULL;
+  size_t source_count = 0;
+  cmdb_cve_match_t *matches = NULL;
+  size_t match_count = 0;
+  cmdb_cve_ci_assessment_t *assessments = NULL;
+  size_t assessment_count = 0;
+  const cmdb_cve_ci_assessment_t *item;
+  cmdb_cve_advisory_t advisory;
+  cmdb_cve_event_t *events = NULL;
+  size_t event_count = 0;
+  char match_id[37];
+  int valid = 0;
+
+  db = test_create_db(dir, "cve-products.cmdb", db_path, sizeof(db_path));
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT(cve_create_ci_attrs(db, "Firewall", "Product Firewall",
+                                  "Acme Networks", "Edge 1000", "v1.2.3",
+                                  firewall_id) == 0);
+  TEST_ASSERT(cve_create_ci_attrs(db, "Switch", "Partial Product", "Acme",
+                                  "Switch", NULL, partial_id) == 0);
+  TEST_ASSERT(cve_create_ci_attrs(db, "Firewall", "Clean Product",
+                                  "Clean Vendor", "Clean", "2.0",
+                                  clean_id) == 0);
+  test_path(feed_path, sizeof(feed_path), dir, "product-feed.ndjson");
+
+  TEST_ASSERT(cmdb_cve_assessments_list(db, &assessments,
+                                        &assessment_count, &err) == 0);
+  TEST_ASSERT(assessment_count == 3);
+  item = cve_find_assessment(assessments, assessment_count, firewall_id);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->assessment, "unassessed") == 0);
+    TEST_ASSERT(strcmp(item->reason,
+                       "No vulnerability feed synced for this product") == 0);
+    TEST_ASSERT(strcmp(item->product_mapping,
+                       "acme_networks/edge_1000 1.2.3") == 0);
+  }
+  item = cve_find_assessment(assessments, assessment_count, partial_id);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->assessment, "unassessed") == 0);
+    TEST_ASSERT(strcmp(item->reason,
+                       "Product mapping requires vendor, product, and "
+                       "version") == 0);
+  }
+  item = cve_find_assessment(assessments, assessment_count, clean_id);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->reason,
+                       "No vulnerability feed synced for this product") == 0);
+  }
+  cmdb_cve_assessments_free(assessments);
+  assessments = NULL;
+
+  TEST_ASSERT(cve_write_product_feed(feed_path, firewall_id, 1, 0, "ok",
+                                     NULL) == 0);
+  cmdb_error_clear(&err);
+  TEST_ASSERT_MSG(cmdb_cve_import_file(db, feed_path, &err) == 0, err.message);
+
+  TEST_ASSERT(cmdb_cve_sources_list(db, &sources, &source_count, &err) == 0);
+  TEST_ASSERT(source_count == 1);
+  if (source_count == 1) {
+    TEST_ASSERT(strcmp(sources[0].id, "nvd-cpe") == 0);
+    TEST_ASSERT(strcmp(sources[0].status, "ok") == 0);
+    TEST_ASSERT(strcmp(sources[0].checksum, "product-fingerprint") == 0);
+    TEST_ASSERT(sources[0].advisory_count == 1);
+    TEST_ASSERT(sources[0].match_count == 1);
+  }
+  cmdb_cve_sources_free(sources);
+  sources = NULL;
+
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 1);
+  if (match_count == 1) {
+    TEST_ASSERT(cmdb_uuid_valid(matches[0].id));
+    (void)cmdb_str_copy(match_id, sizeof(match_id), matches[0].id);
+    TEST_ASSERT(strcmp(matches[0].cve_id, "CVE-2024-8888") == 0);
+    TEST_ASSERT(strcmp(matches[0].title, "NVD product test") == 0);
+    TEST_ASSERT(strcmp(matches[0].severity, "high") == 0);
+    TEST_ASSERT(matches[0].cvss_score > 7.49 && matches[0].cvss_score < 7.51);
+    TEST_ASSERT(matches[0].kev == 1);
+    TEST_ASSERT(matches[0].epss > 0.249 && matches[0].epss < 0.251);
+    TEST_ASSERT(strcmp(matches[0].source_id, "nvd-cpe") == 0);
+    TEST_ASSERT(strcmp(matches[0].source_name,
+                       "NIST NVD CPE product matching") == 0);
+    TEST_ASSERT(matches[0].agent_id[0] == '\0');
+    TEST_ASSERT(matches[0].agent_display_name[0] == '\0');
+    TEST_ASSERT(strcmp(matches[0].ci_id, firewall_id) == 0);
+    TEST_ASSERT(strcmp(matches[0].ci_name, "Product Firewall") == 0);
+    TEST_ASSERT(strcmp(matches[0].ci_type_name, "Firewall") == 0);
+    TEST_ASSERT(strcmp(matches[0].app_key,
+                       "acme_networks:edge_1000:1.2.3") == 0);
+    TEST_ASSERT(strcmp(matches[0].package_name, "edge_1000") == 0);
+    TEST_ASSERT(strcmp(matches[0].package_version, "1.2.3") == 0);
+    TEST_ASSERT(strcmp(matches[0].package_source, "cpe") == 0);
+    TEST_ASSERT(strcmp(matches[0].vendor, "acme_networks") == 0);
+    TEST_ASSERT(strstr(matches[0].cpe, "cpe:2.3:o:acme_networks:edge_1000") !=
+                NULL);
+    TEST_ASSERT(matches[0].fixed_version[0] == '\0');
+    TEST_ASSERT(strcmp(matches[0].confidence, "high") == 0);
+    TEST_ASSERT(strstr(matches[0].evidence, "NVD CPE match") != NULL);
+    TEST_ASSERT(strcmp(matches[0].status, "open") == 0);
+    TEST_ASSERT(matches[0].active == 1);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  TEST_ASSERT(cmdb_cve_advisory_get(db, "CVE-2024-8888", &advisory, &err) ==
+              0);
+  TEST_ASSERT(strcmp(advisory.title, "NVD product test") == 0);
+  TEST_ASSERT(strcmp(advisory.description,
+                     "Product mapping vulnerability.") == 0);
+  TEST_ASSERT(strcmp(advisory.severity, "high") == 0);
+  cmdb_cve_advisory_free(&advisory);
+
+  TEST_ASSERT(cmdb_cve_assessments_list(db, &assessments,
+                                        &assessment_count, &err) == 0);
+  TEST_ASSERT(assessment_count == 3);
+  item = cve_find_assessment(assessments, assessment_count, firewall_id);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->assessment, "affected") == 0);
+    TEST_ASSERT(item->match_count == 1);
+    TEST_ASSERT(strcmp(item->reason,
+                       "Product mapping: acme_networks/edge_1000 1.2.3") ==
+                0);
+    TEST_ASSERT(item->agent_id[0] == '\0');
+  }
+  item = cve_find_assessment(assessments, assessment_count, clean_id);
+  TEST_ASSERT(item != NULL);
+  if (item != NULL) {
+    TEST_ASSERT(strcmp(item->assessment, "no_matches") == 0);
+    TEST_ASSERT(strcmp(item->reason,
+                       "No matching CVEs for product mapping "
+                       "clean_vendor/clean 2.0") == 0);
+  }
+  cmdb_cve_assessments_free(assessments);
+  assessments = NULL;
+
+  TEST_ASSERT(cmdb_cve_match_events(db, match_id, &events, &event_count,
+                                    &err) == 0);
+  TEST_ASSERT(event_count == 1);
+  if (event_count == 1) {
+    TEST_ASSERT(strcmp(events[0].event_type, "imported") == 0);
+  }
+  cmdb_cve_events_free(events);
+  events = NULL;
+
+  cmdb_audit_set_actor("product-analyst");
+  TEST_ASSERT(cmdb_cve_match_set_status(db, match_id, "acknowledged",
+                                        "Product triaged", &err) == 0);
+  TEST_ASSERT(cmdb_audit_verify(db, &valid, &err) == 0 && valid == 1);
+  TEST_ASSERT(cmdb_cve_match_events(db, match_id, &events, &event_count,
+                                    &err) == 0);
+  TEST_ASSERT(event_count == 2);
+  if (event_count == 2) {
+    TEST_ASSERT(strcmp(events[1].event_type, "status") == 0);
+    TEST_ASSERT(strcmp(events[1].actor, "product-analyst") == 0);
+    TEST_ASSERT(strcmp(events[1].old_status, "open") == 0);
+    TEST_ASSERT(strcmp(events[1].new_status, "acknowledged") == 0);
+    TEST_ASSERT(strcmp(events[1].note, "Product triaged") == 0);
+  }
+  cmdb_cve_events_free(events);
+  events = NULL;
+
+  /* Full re-import must not duplicate history or clear analyst status. */
+  TEST_ASSERT(cve_write_product_feed(feed_path, firewall_id, 1, 0, "ok",
+                                     NULL) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+  TEST_ASSERT(cmdb_cve_match_events(db, match_id, &events, &event_count,
+                                    &err) == 0);
+  TEST_ASSERT(event_count == 2);
+  cmdb_cve_events_free(events);
+  events = NULL;
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 1);
+  TEST_ASSERT(strcmp(matches[0].status, "acknowledged") == 0);
+  TEST_ASSERT(strcmp(matches[0].note, "Product triaged") == 0);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  /* Incremental scope replacement resolves only the changed CVE's match. */
+  TEST_ASSERT(cve_write_product_feed(feed_path, firewall_id, 0, 1, "ok",
+                                     NULL) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 0);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(cmdb_cve_matches_list(db, 1, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 1);
+  TEST_ASSERT(matches[0].active == 0);
+  TEST_ASSERT(strcmp(matches[0].status, "resolved") == 0);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(cmdb_cve_match_events(db, match_id, &events, &event_count,
+                                    &err) == 0);
+  TEST_ASSERT(event_count == 3);
+  if (event_count == 3) {
+    TEST_ASSERT(strcmp(events[2].event_type, "resolved") == 0);
+    TEST_ASSERT(strcmp(events[2].old_status, "acknowledged") == 0);
+    TEST_ASSERT(strcmp(events[2].new_status, "resolved") == 0);
+  }
+  cmdb_cve_events_free(events);
+  events = NULL;
+
+  TEST_ASSERT(cve_write_product_feed(feed_path, firewall_id, 1, 1, "ok",
+                                     NULL) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 1);
+  TEST_ASSERT(strcmp(matches[0].status, "open") == 0);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(cmdb_cve_match_events(db, match_id, &events, &event_count,
+                                    &err) == 0);
+  TEST_ASSERT(event_count == 4);
+  if (event_count == 4) {
+    TEST_ASSERT(strcmp(events[3].event_type, "reopened") == 0);
+    TEST_ASSERT(strcmp(events[3].old_status, "resolved") == 0);
+    TEST_ASSERT(strcmp(events[3].new_status, "open") == 0);
+  }
+  cmdb_cve_events_free(events);
+  events = NULL;
+
+  test_path(csv_path, sizeof(csv_path), dir, "product-report.csv");
+  test_path(json_path, sizeof(json_path), dir, "product-report.json");
+  test_path(pdf_path, sizeof(pdf_path), dir, "product-report.pdf");
+  TEST_ASSERT(cmdb_export_save(db, CMDB_EXPORT_CVE_CSV, csv_path, &err) == 0);
+  TEST_ASSERT(test_file_contains(csv_path, "Product Firewall"));
+  TEST_ASSERT(test_file_contains(csv_path,
+                                 "cpe,,acme_networks,"
+                                 "cpe:2.3:o:acme_networks:edge_1000"));
+  TEST_ASSERT(test_file_contains(csv_path, "edge_1000,1.2.3,cpe,,"));
+  TEST_ASSERT(cmdb_export_save(db, CMDB_EXPORT_CVE_JSON, json_path, &err) ==
+              0);
+  TEST_ASSERT(test_file_contains(json_path, "\"vendor\":\"acme_networks\""));
+  TEST_ASSERT(test_file_contains(json_path,
+                                 "\"assessment\":\"affected\""));
+  TEST_ASSERT(test_file_contains(
+    json_path, "\"product_mapping\":\"acme_networks/edge_1000 1.2.3\""));
+  TEST_ASSERT(cmdb_export_save(db, CMDB_EXPORT_CVE_PDF, pdf_path, &err) == 0);
+  TEST_ASSERT(test_file_contains(pdf_path, "(Product Firewall)"));
+  TEST_ASSERT(test_file_contains(pdf_path, "(CVE-2024-8888)"));
+
+  /* Simulate a v9 database without the v10 product tables; reopen migrates. */
+  TEST_ASSERT_MSG(cmdb_db_exec(db,
+                            "DROP TABLE IF EXISTS cve_product_match_events;"
+                            "DROP TABLE IF EXISTS cve_product_matches;",
+                            &err) == 0, err.detail);
+  TEST_ASSERT(cmdb_schema_meta_set(db, "schema_version", "9", &err) == 0);
+  cmdb_db_close(db);
+  db = test_open_db(db_path);
+  TEST_ASSERT(db != NULL);
+  if (db != NULL) {
+    char schema[32];
+    TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
+                                     sizeof(schema), &err) == 0);
+    TEST_ASSERT(strcmp(schema, "10") == 0);
+    TEST_ASSERT(cve_write_product_feed(feed_path, firewall_id, 1, 0, "ok",
+                                       NULL) == 0);
+    TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+    TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+                0);
+    TEST_ASSERT(match_count == 1);
+    cmdb_cve_matches_free(matches);
+    matches = NULL;
+  }
+
+  (void)remove(csv_path);
+  (void)remove(json_path);
+  (void)remove(pdf_path);
+  (void)remove(feed_path);
+  cmdb_db_close(db);
+  test_cleanup_db(dir, "cve-products.cmdb");
+}
+
 void test_cve(void) {
   char *dir = test_temp_dir();
   char db_path[4096];
@@ -253,7 +742,7 @@ void test_cve(void) {
   cmdb_error_clear(&err);
   TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                    sizeof(schema), &err) == 0);
-  TEST_ASSERT(strcmp(schema, "9") == 0);
+  TEST_ASSERT(strcmp(schema, "10") == 0);
 
   TEST_ASSERT(cve_create_ci(db, "Linux Server", "Affected Server",
                             apps[0]) == 0);
@@ -448,7 +937,8 @@ void test_cve(void) {
   if (item != NULL) {
     TEST_ASSERT(strcmp(item->assessment, "unassessed") == 0);
     TEST_ASSERT(strcmp(item->reason,
-                       "Unsupported platform for automated matching") == 0);
+                       "No vulnerability feed synced for this platform") ==
+                0);
     TEST_ASSERT(strcmp(item->agent_id, fedora_agent.id) == 0);
   }
   item = cve_find_assessment(assessments, assessment_count, apps[0]);
@@ -465,13 +955,13 @@ void test_cve(void) {
     csv_path,
     "ci_id,ci_name,ci_type,assessment,reason,agent,hostname,os_name,"
     "os_version,package_name,package_version,package_source,"
-    "source_package,fixed_version,cve_id,severity,cvss_score,kev,epss,"
-    "status,confidence,source_name,evidence,first_seen_at,last_seen_at,"
-    "note"));
+    "source_package,vendor,cpe,fixed_version,cve_id,severity,cvss_score,"
+    "kev,epss,status,confidence,source_name,evidence,first_seen_at,"
+    "last_seen_at,note"));
   TEST_ASSERT(test_file_contains(csv_path, "Affected Server,Linux Server,"
                                           "affected,,ubuntu-host,ubuntu-host,"
                                           "Ubuntu 24.04.1 LTS,24.04,openssl,"
-                                          "3.0.2-0ubuntu1.14,deb,openssl,"
+                                          "3.0.2-0ubuntu1.14,deb,openssl,,,"
                                           "3.0.2-0ubuntu1.15,CVE-2024-0001,"
                                           "high,8.8,true,0.42000,open,high"));
   TEST_ASSERT(test_file_contains(csv_path, "Clean Server,Linux Server,"
@@ -483,8 +973,8 @@ void test_cve(void) {
                                           "unassessed,No active agent "
                                           "software inventory"));
   TEST_ASSERT(test_file_contains(csv_path, "Fedora Server,Linux Server,"
-                                          "unassessed,Unsupported platform "
-                                          "for automated matching"));
+                                          "unassessed,No vulnerability feed "
+                                          "synced for this platform"));
   TEST_ASSERT(test_file_contains(csv_path, "Debian Server,Linux Server,"
                                           "unassessed,No vulnerability feed "
                                           "synced for this platform"));
@@ -682,5 +1172,7 @@ void test_cve(void) {
   (void)remove(feed_path);
   cmdb_db_close(db);
   test_cleanup_db(dir, "cve.cmdb");
+  test_cve_products(dir);
+  test_cve_cpe_mapping(dir);
   free(dir);
 }

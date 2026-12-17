@@ -120,6 +120,7 @@ type cveFeedMeta struct {
 	AdvisoryCount  int    `json:"advisory_count"`
 	MatchCount     int    `json:"match_count"`
 	DurationMillis int64  `json:"duration_ms"`
+	Incremental    bool   `json:"incremental,omitempty"`
 }
 
 type cveFeedAdvisory struct {
@@ -370,7 +371,17 @@ func detectCVETarget(agent cveAgent) *cveTarget {
 			Kind:     "ubuntu",
 			URL:      fmt.Sprintf(cveUbuntuOVALBase, codename),
 		}
-	case strings.Contains(name, "debian") && !strings.Contains(name, "kali"):
+	case strings.Contains(name, "kali"):
+		if !hasSourceApps(&agent, "deb") {
+			return nil
+		}
+		return &cveTarget{
+			SourceID: cveKaliSourceID,
+			Name:     "Kali Linux (Debian testing tracker)",
+			Kind:     "kali",
+			URL:      cveDebianTrackerURL,
+		}
+	case strings.Contains(name, "debian"):
 		major := version
 		if dot := strings.IndexByte(major, '.'); dot >= 0 {
 			major = major[:dot]
@@ -384,6 +395,28 @@ func detectCVETarget(agent cveAgent) *cveTarget {
 			Name:     "Debian " + major + " (" + codename + ")",
 			Kind:     "debian",
 			URL:      fmt.Sprintf(cveDebianOVALBase, codename),
+		}
+	case strings.Contains(name, "fedora"):
+		major := version
+		if dot := strings.IndexByte(major, '.'); dot >= 0 {
+			major = major[:dot]
+		}
+		if major == "" || !hasSourceApps(&agent, "rpm") {
+			return nil
+		}
+		for i := 0; i < len(major); i++ {
+			if major[i] < '0' || major[i] > '9' {
+				return nil
+			}
+		}
+		return &cveTarget{
+			SourceID: "fedora:" + major,
+			Name:     "Fedora Linux " + major,
+			Kind:     "fedora",
+			Major:    major,
+			URL: fmt.Sprintf(
+				"https://dl.fedoraproject.org/pub/fedora/linux/updates/%s/Everything/x86_64/repodata/repomd.xml",
+				major),
 		}
 	case strings.Contains(name, "red hat") || strings.Contains(name, "redhat") || strings.Contains(name, "rhel"):
 		major := version
@@ -715,21 +748,32 @@ func (c *cveSync) syncOnce(ctx context.Context) {
 		errText := ""
 		lastModified := ""
 		checksum := ""
+		metaKind := target.Kind + "-oval"
+		metaURL := target.URL
 		switch target.Kind {
 		case "ubuntu", "debian":
 			lastModified, err = c.fetchOVAL(ctx, target.URL, sourceID, target.Kind,
 				target.Agents, advisories, matches, &order)
-			if err != nil {
-				status = "error"
-				errText = err.Error()
+		case "kali":
+			metaKind = "debian-tracker-kali"
+			lastModified, checksum, err = c.fetchKali(ctx, target.Agents,
+				advisories, matches, &order)
+		case "fedora":
+			metaKind = "fedora-updateinfo"
+			var infoURL string
+			lastModified, checksum, infoURL, err = c.fetchFedora(ctx, target,
+				target.Agents, advisories, matches, &order)
+			if err == nil && infoURL != "" {
+				metaURL = infoURL
 			}
 		case "redhat":
+			metaKind = "redhat-osv"
 			lastModified, checksum, err = c.fetchRedHatOSV(ctx, target.URL, sourceID,
 				target.Major, target.Agents, advisories, matches, &order, osvCache)
-			if err != nil {
-				status = "error"
-				errText = err.Error()
-			}
+		}
+		if err != nil {
+			status = "error"
+			errText = err.Error()
 		}
 		if status == "ok" {
 			for id, advisory := range advisories {
@@ -749,8 +793,8 @@ func (c *cveSync) syncOnce(ctx context.Context) {
 			Type:           "meta",
 			SourceID:       sourceID,
 			Name:           target.Name,
-			Kind:           target.Kind + "-oval",
-			URL:            target.URL,
+			Kind:           metaKind,
+			URL:            metaURL,
 			Status:         status,
 			Error:          cveLimit(errText, 511),
 			SyncedAt:       cveNow(),
@@ -760,9 +804,6 @@ func (c *cveSync) syncOnce(ctx context.Context) {
 			MatchCount:     len(order),
 			DurationMillis: time.Since(started).Milliseconds(),
 		}
-		if target.Kind == "redhat" {
-			meta.Kind = "redhat-osv"
-		}
 		if err := c.writeAndImport(meta, advisories, matches, order); err != nil {
 			log.Printf("cve-sync: import %s failed: %v", sourceID, err)
 		} else {
@@ -770,6 +811,7 @@ func (c *cveSync) syncOnce(ctx context.Context) {
 				sourceID, status, len(advisories), len(order), time.Since(started).Round(time.Millisecond))
 		}
 	}
+	c.syncNVDProducts(ctx, kev, epss)
 	kevStatus, kevErrText := "ok", ""
 	if kevErr != nil {
 		kevStatus, kevErrText = "error", kevErr.Error()

@@ -1,18 +1,20 @@
 # Data model
 
 The database is a single SQLCipher file. All tables live in the same encrypted
-file. Schema version 9 is created and migrated by `src/core/schema.c`.
+file. Schema version 10 is created and migrated by `src/core/schema.c`.
 
-Schema v9 adds vulnerability assessment tables (`cve_sources`, `cve_advisories`,
-`cve_matches`, and `cve_match_events`) and the agent `source_package` and
-`source_version` columns for Debian source-package matching. Schema v8 added
-multi-port IP service records and an optional network CI link on subnets. Schema
-v7 added the IP planner tables (`ip_subnets` and `ip_addresses`). Schema v6
-added host facts to the agent record and a `kernel_version` field to the seeded
-compute CI types. Schema v5 added the application-inventory agent tables. Schema
-v4 added the relationship impact fields, the Service CI type, and the managed
-category tables. Authentication state is still a JSON document in `app_meta`,
-not a typed table set.
+Schema v10 adds CI product matching tables (`cve_product_matches` and
+`cve_product_match_events`). Schema v9 added vulnerability assessment tables
+(`cve_sources`, `cve_advisories`, `cve_matches`, and `cve_match_events`) and the
+agent `source_package` and `source_version` columns for Debian/Kali
+source-package matching. Schema v8 added multi-port IP service records and an
+optional network CI link on subnets. Schema v7 added the IP planner tables
+(`ip_subnets` and `ip_addresses`). Schema v6 added host facts to the agent
+record and a `kernel_version` field to the seeded compute CI types. Schema v5
+added the application-inventory agent tables. Schema v4 added the relationship
+impact fields, the Service CI type, and the managed category tables.
+Authentication state is still a JSON document in `app_meta`, not a typed table
+set.
 
 ## `app_meta`
 
@@ -20,7 +22,7 @@ Key/value application metadata stored inside the encrypted database.
 
 | Key | Meaning |
 |---|---|
-| `schema_version` | Integer schema version; currently `9`. |
+| `schema_version` | Integer schema version; currently `10`. |
 | `created_at` | Database creation timestamp (UTC). |
 | `app_version` | Application version that created/updated the schema. |
 | `ui.theme` | Optional `system`, `light`, or `dark` preference. |
@@ -171,8 +173,10 @@ UUID and may carry a relationship type; connecting nodes creates a real row in
 
 ## Authentication state
 
-Server-mode accounts do **not** add a schema version. Schema v9 keeps the same
-`auth.state` JSON document in the existing `app_meta` table:
+Server-mode accounts do **not** add a schema version. Schema v10 keeps the same
+`auth.state` JSON document in the existing `app_meta` table (schema v9 added
+vulnerability tables and source-package columns, and schema v10 adds product
+match tables):
 
 | Key | Contents |
 |---|---|
@@ -384,8 +388,8 @@ masks must have contiguous one bits.
 
 ## Vulnerability assessment
 
-Schema v9 stores normalized vulnerability feeds, advisories, candidate matches,
-and match history in the same encrypted database. See
+Schema v10 stores normalized vulnerability feeds, advisories, package and
+product matches, and match history in the same encrypted database. See
 [`vulnerabilities.md`](vulnerabilities.md) for sources, matching, coverage, and
 status workflow.
 
@@ -395,12 +399,12 @@ Latest status for each normalized feed source.
 
 | Column | Type | Notes |
 |---|---|---|
-| `id` | TEXT | Primary key, for example `ubuntu:24.04`, `redhat:9`, `cisa-kev`, `first-epss`. |
-| `name`, `kind`, `url` | TEXT | Display metadata and the public HTTPS feed URL. |
+| `id` | TEXT | Primary key, for example `ubuntu:24.04`, `debian:bookworm`, `redhat:9`, `kali:rolling`, `fedora:45`, `nvd-cpe`, `cisa-kev`, `first-epss`. |
+| `name`, `kind`, `url` | TEXT | Display metadata, source kind (`ubuntu-oval`, `debian-oval`, `redhat-osv`, `debian-tracker-kali`, `fedora-updateinfo`, `nvd-cpe`, `kev`, `epss`), and public HTTPS feed URL. |
 | `status` | TEXT | `ok`, `error`, or an initial value until synced. |
 | `last_error` | TEXT | Bounded failure detail from the latest sync. |
 | `last_sync_at`, `last_modified` | TEXT | Sync timestamp and upstream `Last-Modified` when supplied. |
-| `checksum` | TEXT | SHA-256 of downloaded archive data where computed. |
+| `checksum` | TEXT | SHA-256 of downloaded archive data where computed. For `nvd-cpe`, this stores the SHA-256 fingerprint of the complete CI product mapping set used to decide full versus incremental sync. |
 | `advisory_count`, `match_count`, `duration_ms` | INTEGER | Latest sync counts and runtime. |
 | `updated_at` | TEXT | ISO 8601 UTC. |
 
@@ -436,7 +440,7 @@ inactive matches preserve history.
 | `app_key` | TEXT | Application key from the agent report. |
 | `package_name`, `package_version` | TEXT | Installed package matched. |
 | `package_source` | TEXT | `deb` or `rpm`. |
-| `source_package` | TEXT | Debian source package where applicable. |
+| `source_package` | TEXT | Debian/Kali source package where applicable. |
 | `fixed_version` | TEXT | Minimum fixed version, empty when none is listed. |
 | `confidence` | TEXT | `high` or `medium`. |
 | `evidence` | TEXT | Human-readable version comparison or range evidence. |
@@ -449,12 +453,51 @@ Unique key: `(cve_id, source_id, agent_id, app_key)`.
 
 ### `cve_match_events`
 
-Append-only status and lifecycle history for each match.
+Append-only status and lifecycle history for each agent match.
 
 | Column | Type | Notes |
 |---|---|---|
 | `id` | INTEGER | Auto-increment primary key. |
 | `match_id` | TEXT | FK to `cve_matches.id`, cascade delete. |
+| `ts` | TEXT | ISO 8601 UTC. |
+| `actor` | TEXT | `system:cve-sync` or the authenticated username. |
+| `old_status`, `new_status` | TEXT | Status transition. |
+| `note` | TEXT | Optional analyst note. |
+| `event_type` | TEXT | `imported`, `status`, `resolved`, `reopened`, or `reappeared`. |
+
+### `cve_product_matches`
+
+CI product/version matches from NVD CPE data (schema v10). Active matches are
+current findings; inactive matches preserve history. Product matches are not
+linked to an agent.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | TEXT | UUID primary key. |
+| `cve_id` | TEXT | FK to `cve_advisories.cve_id`, cascade delete. |
+| `source_id` | TEXT | Feed source that produced the match (normally `nvd-cpe`). |
+| `ci_id` | TEXT | FK to `cis.id`, cascade delete. |
+| `product_key` | TEXT | Normalized `vendor:product:version` mapping key. |
+| `product_vendor`, `product_name`, `product_version` | TEXT | Normalized mapped product fields. |
+| `cpe_criteria` | TEXT | Bounded NVD CPE criteria string that matched. |
+| `confidence` | TEXT | `high` for exact/range criteria, `medium` for unbounded wildcard matches. |
+| `evidence` | TEXT | CPE criteria, range detail, and mapped version evidence. |
+| `status` | TEXT | `open`, `acknowledged`, `false_positive`, `ignored`, or `resolved`. |
+| `active` | INTEGER | `1` while present in the latest successful sync or incremental scope result. |
+| `note` | TEXT | Analyst note from the latest status change. |
+| `first_seen_at`, `last_seen_at`, `updated_at` | TEXT | ISO 8601 UTC. |
+
+Unique key: `(cve_id, source_id, ci_id, product_key)`.
+
+### `cve_product_match_events`
+
+Append-only status and lifecycle history for each product match; the match
+history API merges these rows with `cve_match_events`.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | INTEGER | Auto-increment primary key. |
+| `match_id` | TEXT | FK to `cve_product_matches.id`, cascade delete. |
 | `ts` | TEXT | ISO 8601 UTC. |
 | `actor` | TEXT | `system:cve-sync` or the authenticated username. |
 | `old_status`, `new_status` | TEXT | Status transition. |
@@ -501,6 +544,10 @@ agents  1 ─── n cve_matches
 cve_advisories 1 ─── n cve_matches
 cve_matches 1 ─── n cve_match_events
 cve_sources 1 ─── n cve_matches
+cis     1 ─── n cve_product_matches
+cve_advisories 1 ─── n cve_product_matches
+cve_product_matches 1 ─── n cve_product_match_events
+cve_sources 1 ─── n cve_product_matches
 ```
 
 ## Multi-user architecture

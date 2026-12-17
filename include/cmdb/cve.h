@@ -26,6 +26,7 @@ extern "C" {
 #define CMDB_CVE_VERSION_LEN 256
 #define CMDB_CVE_EVIDENCE_LEN 1024
 #define CMDB_CVE_NOTE_LEN 1024
+#define CMDB_CVE_CPE_LEN 512
 
 typedef struct {
   char id[CMDB_CVE_SOURCE_ID_LEN];
@@ -67,6 +68,8 @@ typedef struct {
   char package_version[CMDB_CVE_VERSION_LEN];
   char package_source[32];
   char source_package[CMDB_CVE_PACKAGE_LEN];
+  char vendor[CMDB_CVE_PACKAGE_LEN];
+  char cpe[CMDB_CVE_CPE_LEN];
   char fixed_version[CMDB_CVE_VERSION_LEN];
   char confidence[CMDB_CVE_CONFIDENCE_LEN];
   char evidence[CMDB_CVE_EVIDENCE_LEN];
@@ -122,6 +125,7 @@ typedef struct {
   char os_version[128];
   char last_report_at[21];
   size_t match_count;
+  char product_mapping[384];
 } cmdb_cve_ci_assessment_t;
 
 /* Imports a normalized NDJSON feed produced by cmdb-server's CVE sync worker.

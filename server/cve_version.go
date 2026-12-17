@@ -285,17 +285,28 @@ func cveSeverityFromScore(score float64) string {
 	}
 }
 
+func cvssSeverityFromScore(score float64) string {
+	return cveSeverityFromScore(score)
+}
+
+func compareCPEVersion(a, b string) int {
+	a = strings.ToLower(strings.TrimSpace(a))
+	b = strings.ToLower(strings.TrimSpace(b))
+	if a == b {
+		return 0
+	}
+	return rpmVerCmp(a, b)
+}
+
 func normalizeSeverity(value string, score float64) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "critical":
+	case "critical", "urgent":
 		return "critical"
 	case "high", "important":
 		return "high"
 	case "medium", "moderate":
 		return "medium"
-	case "low":
-		return "low"
-	case "negligible":
+	case "low", "negligible", "unimportant":
 		return "low"
 	}
 	if score > 0 {
