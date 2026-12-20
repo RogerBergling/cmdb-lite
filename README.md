@@ -100,7 +100,9 @@ subnets.
   (`versionEndExcluding`/`versionEndIncluding`). The **Vulnerabilities** tab
   shows all CIs (unassessed ones included), matches by CI and by CVE,
   collapsible CI cards and host finding cards, advisory detail with
-  CWE/SSVC/aliases/EUVD enrichment, triage statuses with audit/history, feed
+  CWE/SSVC/aliases/EUVD enrichment, triage statuses (including **Vendor won't
+  fix** and bulk CVE-wide status updates with inherited dispositions) with
+  audit/history, **Handled** CI assessment for non-actionable findings, feed
   status, administrator **Sync now**, and PDF/CSV/JSON reports.
 - **IP planning:** subnets and address ranges with DHCP pool, DHCP reservation,
   and static/hard-set assignments; optional CI and port links; and a local
@@ -462,7 +464,7 @@ in the same encrypted database and is included in backups. Retention defaults to
 | Data | Location | Contains secrets? |
 |---|---|---|
 | Inventory database | The `.cmdb` path you choose | Encrypted inventory, diagrams, audit log, and agent inventory/history. The passphrase is never stored. |
-| Vulnerability data | Inside the encrypted `.cmdb` database (`cve_sources`, `cve_advisories`, `cve_matches`, `cve_match_events`, `cve_product_matches`, `cve_product_match_events`, `cve_enrichment`) | Feed status, public advisory metadata, CWE/SSVC/aliases/EUVD enrichment, matched package/product/Windows versions, derived fixed versions, CPE/vendor mapping evidence, statuses, notes, and match history. No passwords or tokens. |
+| Vulnerability data | Inside the encrypted `.cmdb` database (`cve_sources`, `cve_advisories`, `cve_matches`, `cve_match_events`, `cve_product_matches`, `cve_product_match_events`, `cve_dispositions`, `cve_enrichment`) | Feed status, public advisory metadata, CWE/SSVC/aliases/EUVD enrichment, matched package/product/Windows versions, derived fixed versions, CPE/vendor mapping evidence, statuses, notes, bulk triage dispositions, and match history. No passwords or tokens. |
 | KDF sidecar | `<database>.cmdb.meta` next to the database | Salt and KDF parameters only; required to open the database. |
 | Recent-database settings (desktop-local) | Linux: `$XDG_CONFIG_HOME/cmdb-lite/config.json` (normally `~/.config/cmdb-lite/config.json`). Windows: `%APPDATA%\cmdb-lite\config.json` | Database paths only; no passphrase or key. |
 | Server database | Operator path, typically `/var/lib/cmdb-lite/inventory.cmdb` | Encrypted inventory, audit log, `auth.state` (accounts, Argon2id hashes, TOTP secrets, recovery-code hashes), and agent inventory/history. |
@@ -544,30 +546,34 @@ Application upgrades replace the executable only. Your database and `.meta`
 sidecar stay where they are. The application remembers the last database and
 shows recent databases on the unlock screen.
 
-Schema version 12 is current. A v11 database opens with a one-time migration
-that adds `fixed_version` to `cve_product_matches` so existing NVD product
-findings show derived fixed versions after the next full NVD sync. A v10
-database first receives v11, which adds advisory enrichment columns
-(`cwe_json`, `ssvc_json`, `aliases_json`, `euvd_id`, `enrichment_json`) to
-`cve_advisories`, creates the `cve_enrichment` lookup cache table, and seeds
-optional `cpe`, `cpe_vendor`, `cpe_product`, and `cpe_version` fields on Router,
-Switch, and Firewall CI types, and then v12. A v9 database first receives v10
-(CI product match tables `cve_product_matches` and `cve_product_match_events`)
-and then v11/v12. A v8 database first receives v9 and then v10/v11/v12; v9 adds
-the vulnerability assessment tables (`cve_sources`, `cve_advisories`,
-`cve_matches`, and `cve_match_events`) and the agent `source_package` and
-`source_version` columns. Existing inventory, relationships, diagrams, scans,
-authentication, agents, IP plan, CVE, and audit data is preserved. Update
-agents as well so Debian and Kali hosts report dpkg source-package metadata;
-existing agent rows fall back to binary package names/versions until their next
-report. Product matches, advisory enrichment, and NVD derived fixed versions are
-populated by the next feed sync runs. A v7 database also receives the v8
-migration that adds multi-port service records (`ip_address_ports`) and an
-optional network CI link on subnets. A v6 database also receives the v7 IP
-planner tables. A v5 database also receives the v6 host-fact migration: agent IP
-address, serial number, CPU, memory, and kernel fields, plus a `kernel_version`
-attribute on the seeded compute CI types. v0.7.3 released schema v8; a v0.7.0,
-v0.7.1, or v0.7.2 database opens with the v6/v7/v8/v9/v10/v11/v12 migrations. v0.7.0 migrated the database from schema
+Schema version 13 is current. A v12 database opens with a one-time migration
+that rebuilds `cve_matches` and `cve_product_matches` to allow the
+`vendor_wont_fix` status while preserving match rows and event history, and
+creates `cve_dispositions` for CVE-level bulk triage inheritance. A v11
+database first receives v12, which adds `fixed_version` to `cve_product_matches`
+so existing NVD product findings show derived fixed versions after the next
+full NVD sync, and then v13. A v10 database first receives v11, which adds
+advisory enrichment columns (`cwe_json`, `ssvc_json`, `aliases_json`, `euvd_id`,
+`enrichment_json`) to `cve_advisories`, creates the `cve_enrichment` lookup
+cache table, and seeds optional `cpe`, `cpe_vendor`, `cpe_product`, and
+`cpe_version` fields on Router, Switch, and Firewall CI types, then v12/v13. A
+v9 database first receives v10 (CI product match tables `cve_product_matches`
+and `cve_product_match_events`) and then v11/v12/v13. A v8 database first
+receives v9 and then v10/v11/v12/v13; v9 adds the vulnerability assessment
+tables (`cve_sources`, `cve_advisories`, `cve_matches`, and
+`cve_match_events`) and the agent `source_package` and `source_version` columns.
+Existing inventory, relationships, diagrams, scans, authentication, agents, IP
+plan, CVE, match history, and audit data is preserved. Update agents as well so
+Debian and Kali hosts report dpkg source-package metadata; existing agent rows
+fall back to binary package names/versions until their next report. Product
+matches, advisory enrichment, and NVD derived fixed versions are populated by
+the next feed sync runs. A v7 database also receives the v8 migration that adds
+multi-port service records (`ip_address_ports`) and an optional network CI link
+on subnets. A v6 database also receives the v7 IP planner tables. A v5 database
+also receives the v6 host-fact migration: agent IP address, serial number, CPU,
+memory, and kernel fields, plus a `kernel_version` attribute on the seeded
+compute CI types. v0.7.3 released schema v8; a v0.7.0, v0.7.1, or v0.7.2
+database opens with the v6/v7/v8/v9/v10/v11/v12/v13 migrations. v0.7.0 migrated the database from schema
 version 4 to version 5. It added the application inventory agent tables, the
 Linux server package, and authenticated server mode. Existing databases open
 normally and keep the same passphrase. A pre-migration backup is created and
@@ -673,8 +679,10 @@ password vault instead.
   enrichment; package/product/Windows version matching with installed/fixed or
   mapped versions and evidence; CWE/SSVC/aliases/EUVD advisory detail; a
   dedicated **Vulnerabilities** tab (By CI and By CVE) with collapsible CI and
-  host finding cards; unassessed coverage for other CIs; triage statuses audited
-  with per-match history; source status; administrator **Sync now**; and
+  host finding cards; unassessed coverage for other CIs; triage statuses
+  (including **Vendor won't fix** and bulk CVE-wide updates inherited by future
+  matches) audited with per-match history; **Handled** CI assessment for
+  non-actionable findings; source status; administrator **Sync now**; and
   PDF/CSV/JSON reports.
 - **IP planner** for IPv4 and IPv6: named subnets with CIDR, gateway, VLAN,
   description, and an optional network CI; single addresses and inclusive
@@ -947,9 +955,9 @@ tables, schema v6 added reported host facts, schema v7 added the IP planner
 tables, schema v8 added multi-port IP records and the subnet-to-network-CI
 link, schema v9 added vulnerability assessment tables and agent source package
 fields, schema v10 added CI product match tables, schema v11 added advisory
-enrichment fields, lookup caching, and seeded CPE fields, and schema v12 adds
-product-match fixed versions, but user authentication state stays in that JSON
-document.
+enrichment fields, lookup caching, and seeded CPE fields, schema v12 added
+product-match fixed versions, and schema v13 adds `vendor_wont_fix` and bulk
+triage dispositions, but user authentication state stays in that JSON document.
 Sessions are memory-only. The desktop client does not start the server
 automatically, and Windows server support is future work. See
 [`docs/authentication.md`](docs/authentication.md) for architecture, flags,
@@ -1222,10 +1230,16 @@ enrichment, affected hosts/CIs, and status counts. Open any CVE for its advisory
 description, references, package/product evidence, vendor/CPE criteria, and
 per-match status/history controls.
 
-Statuses are `open`, `acknowledged`, `false_positive`, `ignored`, and `resolved`.
-Every manual change is written to the audit log and match history. Automatic
-sync transitions record `imported`, `resolved`, `reopened`, and `reappeared`
-events; a failed sync keeps previous matches and records the source error.
+Statuses are `open`, `acknowledged`, `vendor_wont_fix`, `false_positive`,
+`ignored`, and `resolved`. `vendor_wont_fix` marks a CVE that the vendor or
+distribution will not fix/backport as handled; CIs whose active matches are all
+non-actionable (`vendor_wont_fix`, `false_positive`, `ignored`, or `resolved`)
+show **Handled** instead of red **Affected**. The CVE detail dialog includes a
+bulk triage action to apply one status/note to every active match for a CVE,
+and non-open bulk dispositions are inherited by future matches. Every manual
+change is written to the audit log and match history. Automatic sync transitions
+record `imported`, `resolved`, `reopened`, and `reappeared` events; a failed
+sync keeps previous matches and records the source error.
 
 `cmdb-server` pulls and parses public feeds for supported Ubuntu, Debian, Red
 Hat Enterprise Linux, AlmaLinux, Rocky Linux, SUSE, openSUSE, Kali, and Fedora
@@ -2082,8 +2096,9 @@ versions, product mapping normalization/aliases/fingerprinting, target
 detection, and report format validation. The C suite `test_cve` covers feed
 import, advisory enrichment import/merge/cache pending, status/history/audit
 behavior, coverage assessment, product mapping attributes/aliases and product
-match import/incremental resolution, schema v11/v12 migration, CSV/JSON/PDF
-exports, PDF pagination, and the CVE API handlers.
+match import/incremental resolution, schema v11/v12/v13 migration with
+preserved event history, bulk vendor-disposition/handled assessment and
+inheritance, CSV/JSON/PDF exports, PDF pagination, and the CVE API handlers.
 `cmdb_agent_tests` runs the agent Go tests, including the dpkg/RPM parsers,
 config permissions, HTTP enrollment/report contract, and token/validation logic.
 The development validation also exercised a fresh-database end-to-end flow

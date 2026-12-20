@@ -1755,6 +1755,7 @@ var serverRPCAllowed = map[string]bool{
 	"cve.match_events":         true,
 	"cve.match_set_status":     true,
 	"cve.matches_list":         true,
+	"cve.set_cve_status":       true,
 	"cve.sources_list":         true,
 	"cis.create":               true,
 	"cis.delete":               true,

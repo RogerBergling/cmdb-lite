@@ -407,6 +407,7 @@
             <option value="">All statuses</option>
             <option value="open">Open</option>
             <option value="acknowledged">Acknowledged</option>
+            <option value="vendor_wont_fix">Vendor won't fix</option>
             <option value="false_positive">False positive</option>
             <option value="ignored">Ignored</option>
             <option value="resolved">Resolved</option>
@@ -414,6 +415,7 @@
           <select id="cve-assessment-filter" aria-label="Filter by CI assessment">
             <option value="">All assessments</option>
             <option value="affected">Affected</option>
+            <option value="handled">Handled</option>
             <option value="no_matches">No matches</option>
             <option value="unassessed">Unassessed</option>
           </select>
@@ -1399,6 +1401,23 @@
           <button id="cve-modal-expand-all" type="button" class="secondary small">Expand all</button>
           <button id="cve-modal-collapse-all" type="button" class="secondary small">Collapse all</button>
           <span id="cve-modal-match-count" class="muted"></span>
+        </div>
+      </div>
+      <div id="cve-bulk-triage" class="cve-bulk-triage">
+        <div class="cve-bulk-copy">
+          <strong>Bulk triage for this CVE</strong>
+          <p class="muted small-text">Apply one status and note to every active match for this CVE. <strong>Vendor won't fix</strong> marks the CVE handled across hosts and is inherited by future matches; choose <strong>Open</strong> to clear that disposition.
+            <span id="cve-bulk-count"></span>
+          </p>
+        </div>
+        <div class="cve-bulk-controls">
+          <label>Set all matches to
+            <select id="cve-bulk-status" aria-label="Bulk status"></select>
+          </label>
+          <label class="cve-bulk-note-label">Note
+            <input id="cve-bulk-note" type="text" maxlength="1023" placeholder="Optional, e.g. Ubuntu will not backport a fix">
+          </label>
+          <button id="cve-bulk-apply" type="button" class="primary small">Apply to all matches</button>
         </div>
       </div>
       <div id="cve-modal-matches" class="cve-match-list"></div>

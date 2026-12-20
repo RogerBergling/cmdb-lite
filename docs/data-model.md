@@ -1,13 +1,17 @@
 # Data model
 
 The database is a single SQLCipher file. All tables live in the same encrypted
-file. Schema version 12 is created and migrated by `src/core/schema.c`.
+file. Schema version 13 is created and migrated by `src/core/schema.c`.
 
-Schema v12 adds `fixed_version` to `cve_product_matches` for NVD-derived fixed
-versions. Schema v11 added advisory enrichment columns (`cwe_json`, `ssvc_json`,
-`aliases_json`, `euvd_id`, `enrichment_json`), the `cve_enrichment` lookup cache
-table, and seeded `cpe`, `cpe_vendor`, `cpe_product`, and `cpe_version` fields on
-Router, Switch, and Firewall CI types. Schema v10 added CI product matching
+Schema v13 adds the `vendor_wont_fix` match status, rebuilds
+`cve_matches`/`cve_product_matches` status constraints while preserving rows and
+event history, adds `cve_dispositions` for CVE-level bulk triage, and makes
+non-actionable statuses produce the `handled` CI assessment. Schema v12 added
+`fixed_version` to `cve_product_matches` for NVD-derived fixed versions. Schema
+v11 added advisory enrichment columns (`cwe_json`, `ssvc_json`, `aliases_json`,
+`euvd_id`, `enrichment_json`), the `cve_enrichment` lookup cache table, and
+seeded `cpe`, `cpe_vendor`, `cpe_product`, and `cpe_version` fields on Router,
+Switch, and Firewall CI types. Schema v10 added CI product matching
 tables (`cve_product_matches` and `cve_product_match_events`). Schema v9 added
 vulnerability assessment tables
 (`cve_sources`, `cve_advisories`, `cve_matches`, and `cve_match_events`) and the
@@ -27,7 +31,7 @@ Key/value application metadata stored inside the encrypted database.
 
 | Key | Meaning |
 |---|---|
-| `schema_version` | Integer schema version; currently `12`. |
+| `schema_version` | Integer schema version; currently `13`. |
 | `created_at` | Database creation timestamp (UTC). |
 | `app_version` | Application version that created/updated the schema. |
 | `ui.theme` | Optional `system`, `light`, or `dark` preference. |
@@ -178,11 +182,12 @@ UUID and may carry a relationship type; connecting nodes creates a real row in
 
 ## Authentication state
 
-Server-mode accounts do **not** add a schema version. Schema v12 keeps the same
+Server-mode accounts do **not** add a schema version. Schema v13 keeps the same
 `auth.state` JSON document in the existing `app_meta` table (schema v9 added
 vulnerability tables and source-package columns, schema v10 added product match
-tables, schema v11 added advisory enrichment and lookup caching, and schema v12
-adds product fixed versions):
+tables, schema v11 added advisory enrichment and lookup caching, schema v12
+added product fixed versions, and schema v13 adds bulk triage dispositions and
+additional match statuses):
 
 | Key | Contents |
 |---|---|
@@ -394,11 +399,12 @@ masks must have contiguous one bits.
 
 ## Vulnerability assessment
 
-Schema v12 stores normalized vulnerability feeds, advisories, package and
-product matches, match history, advisory enrichment, and NVD product fixed
-versions in the same encrypted database. Windows OS/application matches are
-stored in `cve_matches` with `package_source='windows'` and source `nvd-cpe`.
-See [`vulnerabilities.md`](vulnerabilities.md) for sources, matching, coverage,
+Schema v13 stores normalized vulnerability feeds, advisories, package and
+product matches, match history, advisory enrichment, NVD product fixed
+versions, and CVE-level triage dispositions in the same encrypted database.
+Windows OS/application matches are stored in `cve_matches` with
+`package_source='windows'` and source `nvd-cpe`. See
+[`vulnerabilities.md`](vulnerabilities.md) for sources, matching, coverage,
 enrichment, and status workflow.
 
 ### `cve_sources`
@@ -457,7 +463,7 @@ inactive matches preserve history.
 | `fixed_version` | TEXT | Derived fixed version; for NVD CPE matches this uses `versionEndExcluding` (or `> versionEndIncluding`), empty when NVD/other sources do not list one. |
 | `confidence` | TEXT | `high` or `medium`. |
 | `evidence` | TEXT | Human-readable version comparison or range evidence. |
-| `status` | TEXT | `open`, `acknowledged`, `false_positive`, `ignored`, or `resolved`. |
+| `status` | TEXT | `open`, `acknowledged`, `vendor_wont_fix`, `false_positive`, `ignored`, or `resolved`. Non-actionable statuses (`vendor_wont_fix`, `false_positive`, `ignored`, `resolved`) do not keep a CI in the Affected assessment. |
 | `active` | INTEGER | `1` while present in the latest successful sync. |
 | `note` | TEXT | Analyst note from the latest status change. |
 | `first_seen_at`, `last_seen_at`, `updated_at` | TEXT | ISO 8601 UTC. |
@@ -496,7 +502,7 @@ linked to an agent.
 | `fixed_version` | TEXT | NVD-derived fixed version (schema v12): `versionEndExcluding`, `> versionEndIncluding`, or empty when the criteria provide no boundary. |
 | `confidence` | TEXT | `high` for exact/range criteria, `medium` for unbounded wildcard matches. |
 | `evidence` | TEXT | CPE criteria, range detail, and mapped version evidence. |
-| `status` | TEXT | `open`, `acknowledged`, `false_positive`, `ignored`, or `resolved`. |
+| `status` | TEXT | `open`, `acknowledged`, `vendor_wont_fix`, `false_positive`, `ignored`, or `resolved`. Non-actionable statuses do not keep a CI in the Affected assessment. |
 | `active` | INTEGER | `1` while present in the latest successful sync or incremental scope result. |
 | `note` | TEXT | Analyst note from the latest status change. |
 | `first_seen_at`, `last_seen_at`, `updated_at` | TEXT | ISO 8601 UTC. |
@@ -517,6 +523,22 @@ history API merges these rows with `cve_match_events`.
 | `old_status`, `new_status` | TEXT | Status transition. |
 | `note` | TEXT | Optional analyst note. |
 | `event_type` | TEXT | `imported`, `status`, `resolved`, `reopened`, or `reappeared`. |
+
+### `cve_dispositions`
+
+CVE-level bulk triage disposition (schema v13) written by the bulk CVE status
+action. Newly imported matches and reopened resolved matches inherit this
+status and note, so marking a permanently unfixed CVE as `vendor_wont_fix`
+applies to future hosts as well as current ones. Setting the bulk status to
+`open` deletes the row.
+
+| Column | Type | Notes |
+|---|---|---|
+| `cve_id` | TEXT | Primary key; FK to `cve_advisories.cve_id`, cascade delete. |
+| `status` | TEXT | Analyst disposition inherited by new matches (`vendor_wont_fix`, `acknowledged`, `false_positive`, `ignored`, or `resolved`; `open` rows are not stored). |
+| `note` | TEXT | Bounded analyst note copied into inherited matches and history. |
+| `actor` | TEXT | Actor that last applied the bulk disposition. |
+| `updated_at` | TEXT | ISO 8601 UTC. |
 
 ### `cve_enrichment`
 
@@ -575,6 +597,7 @@ cis     1 ─── n cve_product_matches
 cve_advisories 1 ─── n cve_product_matches
 cve_product_matches 1 ─── n cve_product_match_events
 cve_sources 1 ─── n cve_product_matches
+cve_advisories 1 ─── 0..1 cve_dispositions
 cve_advisories 1 ─── n cve_enrichment
 ```
 

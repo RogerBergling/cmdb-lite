@@ -129,7 +129,7 @@ typedef struct {
 } cmdb_cve_event_t;
 
 /* Coverage of every CI in the inventory. assessment is one of
- * "affected", "no_matches", or "unassessed". */
+ * "affected", "handled", "no_matches", or "unassessed". */
 typedef struct {
   char ci_id[37];
   char ci_name[256];
@@ -175,6 +175,9 @@ void cmdb_cve_enrichment_pending_free(cmdb_cve_enrichment_pending_t *items);
 int cmdb_cve_match_set_status(cmdb_db_t *db, const char *match_id,
                               const char *status, const char *note,
                               cmdb_error_t *err);
+int cmdb_cve_set_cve_status(cmdb_db_t *db, const char *cve_id,
+                            const char *status, const char *note,
+                            size_t *updated, cmdb_error_t *err);
 int cmdb_cve_match_events(cmdb_db_t *db, const char *match_id,
                           cmdb_cve_event_t **out, size_t *count,
                           cmdb_error_t *err);

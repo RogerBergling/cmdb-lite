@@ -4756,6 +4756,33 @@ static cJSON *handle_cve_match_set_status(cmdb_app_t *app, cJSON *params,
   return result;
 }
 
+static cJSON *handle_cve_set_cve_status(cmdb_app_t *app, cJSON *params,
+                                        cmdb_error_t *err) {
+  const char *cve_id = NULL;
+  const char *status = NULL;
+  const char *note = "";
+  size_t updated = 0;
+  cJSON *result;
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "cve_id", &cve_id, 1, err) != 0 ||
+      get_string(params, "status", &status, 1, err) != 0 ||
+      get_string(params, "note", &note, 0, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_cve_set_cve_status(app->db, cve_id, status, note, &updated,
+                              err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  if (result != NULL) {
+    cJSON_AddStringToObject(result, "cve_id", cve_id);
+    cJSON_AddStringToObject(result, "status", status);
+    cJSON_AddNumberToObject(result, "updated", (double)updated);
+  }
+  return result;
+}
+
 static cJSON *handle_cve_match_events(cmdb_app_t *app, cJSON *params,
                                       cmdb_error_t *err) {
   const char *id = NULL;
@@ -5117,6 +5144,10 @@ cJSON *cmdb_api_handle(cmdb_app_t *app, cJSON *request) {
   } else if (strcmp(method, "cve.match_events") == 0) {
     if (require_db(app, &err) == 0) {
       result = handle_cve_match_events(app, params, &err);
+    }
+  } else if (strcmp(method, "cve.set_cve_status") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_cve_set_cve_status(app, params, &err);
     }
   } else if (strcmp(method, "cve.assessments_list") == 0) {
     if (require_db(app, &err) == 0) {

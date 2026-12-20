@@ -375,7 +375,7 @@ static const char cve_schema_sql[] =
   "  confidence TEXT NOT NULL DEFAULT 'high',\n"
   "  evidence TEXT NOT NULL DEFAULT '',\n"
   "  status TEXT NOT NULL DEFAULT 'open'\n"
-  "    CHECK (status IN ('open','acknowledged','false_positive','ignored','resolved')),\n"
+  "    CHECK (status IN ('open','acknowledged','vendor_wont_fix','false_positive','ignored','resolved')),\n"
   "  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),\n"
   "  note TEXT NOT NULL DEFAULT '',\n"
   "  first_seen_at TEXT NOT NULL,\n"
@@ -429,7 +429,7 @@ static const char cve_product_schema_sql[] =
   "  confidence TEXT NOT NULL DEFAULT 'medium',\n"
   "  evidence TEXT NOT NULL DEFAULT '',\n"
   "  status TEXT NOT NULL DEFAULT 'open'\n"
-  "    CHECK (status IN ('open','acknowledged','false_positive','ignored','resolved')),\n"
+  "    CHECK (status IN ('open','acknowledged','vendor_wont_fix','false_positive','ignored','resolved')),\n"
   "  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),\n"
   "  note TEXT NOT NULL DEFAULT '',\n"
   "  first_seen_at TEXT NOT NULL,\n"
@@ -455,6 +455,18 @@ static const char cve_product_schema_sql[] =
   ");\n"
   "CREATE INDEX IF NOT EXISTS idx_cve_product_events_match\n"
   "  ON cve_product_match_events(match_id, id);\n";
+
+static const char cve_disposition_schema_sql[] =
+  "CREATE TABLE IF NOT EXISTS cve_dispositions (\n"
+  "  cve_id TEXT PRIMARY KEY NOT NULL\n"
+  "    REFERENCES cve_advisories(cve_id) ON DELETE CASCADE,\n"
+  "  status TEXT NOT NULL DEFAULT 'open'\n"
+  "    CHECK (status IN ('open','acknowledged','vendor_wont_fix','false_positive','ignored','resolved')),\n"
+  "  note TEXT NOT NULL DEFAULT '',\n"
+  "  actor TEXT NOT NULL DEFAULT '',\n"
+  "  updated_at TEXT NOT NULL\n"
+  ");\n";
+
 
 typedef struct {
   const char *id;
@@ -677,7 +689,10 @@ int cmdb_schema_create(cmdb_db_t *db, cmdb_error_t *err) {
   if (cmdb_db_exec(db, cve_enrichment_schema_sql, err) != 0) {
     return -1;
   }
-  return cmdb_db_exec(db, cve_product_schema_sql, err);
+  if (cmdb_db_exec(db, cve_product_schema_sql, err) != 0) {
+    return -1;
+  }
+  return cmdb_db_exec(db, cve_disposition_schema_sql, err);
 }
 
 static int schema_migrate_v10(cmdb_db_t *db, cmdb_error_t *err) {
@@ -825,6 +840,119 @@ static int schema_migrate_v12(cmdb_db_t *db, cmdb_error_t *err) {
     "ALTER TABLE cve_product_matches ADD COLUMN "
     "fixed_version TEXT NOT NULL DEFAULT '';",
     err);
+}
+
+static int schema_migrate_v13(cmdb_db_t *db, cmdb_error_t *err) {
+  static const char rebuild_matches_sql[] =
+    "DROP TABLE IF EXISTS cve_match_events_backup_v13;\n"
+    "CREATE TABLE cve_match_events_backup_v13 AS\n"
+    "  SELECT id, match_id, ts, actor, old_status, new_status, note, event_type\n"
+    "  FROM cve_match_events;\n"
+    "DELETE FROM cve_match_events;\n"
+    "DROP TABLE IF EXISTS cve_matches_v13;\n"
+    "CREATE TABLE cve_matches_v13 (\n"
+    "  id TEXT PRIMARY KEY NOT NULL,\n"
+    "  cve_id TEXT NOT NULL REFERENCES cve_advisories(cve_id) ON DELETE CASCADE,\n"
+    "  source_id TEXT NOT NULL DEFAULT '',\n"
+    "  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,\n"
+    "  app_key TEXT NOT NULL,\n"
+    "  package_name TEXT NOT NULL DEFAULT '',\n"
+    "  package_version TEXT NOT NULL DEFAULT '',\n"
+    "  package_source TEXT NOT NULL DEFAULT '',\n"
+    "  source_package TEXT NOT NULL DEFAULT '',\n"
+    "  fixed_version TEXT NOT NULL DEFAULT '',\n"
+    "  confidence TEXT NOT NULL DEFAULT 'high',\n"
+    "  evidence TEXT NOT NULL DEFAULT '',\n"
+    "  status TEXT NOT NULL DEFAULT 'open'\n"
+    "    CHECK (status IN ('open','acknowledged','vendor_wont_fix','false_positive','ignored','resolved')),\n"
+    "  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),\n"
+    "  note TEXT NOT NULL DEFAULT '',\n"
+    "  first_seen_at TEXT NOT NULL,\n"
+    "  last_seen_at TEXT NOT NULL,\n"
+    "  updated_at TEXT NOT NULL,\n"
+    "  UNIQUE(cve_id, source_id, agent_id, app_key)\n"
+    ");\n"
+    "INSERT INTO cve_matches_v13\n"
+    "  (id, cve_id, source_id, agent_id, app_key, package_name,\n"
+    "   package_version, package_source, source_package, fixed_version,\n"
+    "   confidence, evidence, status, active, note, first_seen_at,\n"
+    "   last_seen_at, updated_at)\n"
+    "SELECT id, cve_id, source_id, agent_id, app_key, package_name,\n"
+    "       package_version, package_source, source_package, fixed_version,\n"
+    "       confidence, evidence, status, active, note, first_seen_at,\n"
+    "       last_seen_at, updated_at\n"
+    "FROM cve_matches;\n"
+    "DROP TABLE cve_matches;\n"
+    "ALTER TABLE cve_matches_v13 RENAME TO cve_matches;\n"
+    "CREATE INDEX IF NOT EXISTS idx_cve_matches_agent\n"
+    "  ON cve_matches(agent_id, active);\n"
+    "CREATE INDEX IF NOT EXISTS idx_cve_matches_cve\n"
+    "  ON cve_matches(cve_id);\n"
+    "CREATE INDEX IF NOT EXISTS idx_cve_matches_source\n"
+    "  ON cve_matches(source_id);\n"
+    "INSERT INTO cve_match_events\n"
+    "  (id, match_id, ts, actor, old_status, new_status, note, event_type)\n"
+    "SELECT id, match_id, ts, actor, old_status, new_status, note, event_type\n"
+    "FROM cve_match_events_backup_v13;\n"
+    "DROP TABLE cve_match_events_backup_v13;\n";
+  static const char rebuild_products_sql[] =
+    "DROP TABLE IF EXISTS cve_product_match_events_backup_v13;\n"
+    "CREATE TABLE cve_product_match_events_backup_v13 AS\n"
+    "  SELECT id, match_id, ts, actor, old_status, new_status, note, event_type\n"
+    "  FROM cve_product_match_events;\n"
+    "DELETE FROM cve_product_match_events;\n"
+    "DROP TABLE IF EXISTS cve_product_matches_v13;\n"
+    "CREATE TABLE cve_product_matches_v13 (\n"
+    "  id TEXT PRIMARY KEY NOT NULL,\n"
+    "  cve_id TEXT NOT NULL REFERENCES cve_advisories(cve_id) ON DELETE CASCADE,\n"
+    "  source_id TEXT NOT NULL DEFAULT '',\n"
+    "  ci_id TEXT NOT NULL REFERENCES cis(id) ON DELETE CASCADE,\n"
+    "  product_key TEXT NOT NULL,\n"
+    "  product_vendor TEXT NOT NULL DEFAULT '',\n"
+    "  product_name TEXT NOT NULL DEFAULT '',\n"
+    "  product_version TEXT NOT NULL DEFAULT '',\n"
+    "  cpe_criteria TEXT NOT NULL DEFAULT '',\n"
+    "  fixed_version TEXT NOT NULL DEFAULT '',\n"
+    "  confidence TEXT NOT NULL DEFAULT 'medium',\n"
+    "  evidence TEXT NOT NULL DEFAULT '',\n"
+    "  status TEXT NOT NULL DEFAULT 'open'\n"
+    "    CHECK (status IN ('open','acknowledged','vendor_wont_fix','false_positive','ignored','resolved')),\n"
+    "  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),\n"
+    "  note TEXT NOT NULL DEFAULT '',\n"
+    "  first_seen_at TEXT NOT NULL,\n"
+    "  last_seen_at TEXT NOT NULL,\n"
+    "  updated_at TEXT NOT NULL,\n"
+    "  UNIQUE(cve_id, source_id, ci_id, product_key)\n"
+    ");\n"
+    "INSERT INTO cve_product_matches_v13\n"
+    "  (id, cve_id, source_id, ci_id, product_key, product_vendor,\n"
+    "   product_name, product_version, cpe_criteria, fixed_version,\n"
+    "   confidence, evidence, status, active, note, first_seen_at,\n"
+    "   last_seen_at, updated_at)\n"
+    "SELECT id, cve_id, source_id, ci_id, product_key, product_vendor,\n"
+    "       product_name, product_version, cpe_criteria, fixed_version,\n"
+    "       confidence, evidence, status, active, note, first_seen_at,\n"
+    "       last_seen_at, updated_at\n"
+    "FROM cve_product_matches;\n"
+    "DROP TABLE cve_product_matches;\n"
+    "ALTER TABLE cve_product_matches_v13 RENAME TO cve_product_matches;\n"
+    "CREATE INDEX IF NOT EXISTS idx_cve_product_matches_ci\n"
+    "  ON cve_product_matches(ci_id, active);\n"
+    "CREATE INDEX IF NOT EXISTS idx_cve_product_matches_cve\n"
+    "  ON cve_product_matches(cve_id);\n"
+    "CREATE INDEX IF NOT EXISTS idx_cve_product_matches_source\n"
+    "  ON cve_product_matches(source_id);\n"
+    "INSERT INTO cve_product_match_events\n"
+    "  (id, match_id, ts, actor, old_status, new_status, note, event_type)\n"
+    "SELECT id, match_id, ts, actor, old_status, new_status, note, event_type\n"
+    "FROM cve_product_match_events_backup_v13;\n"
+    "DROP TABLE cve_product_match_events_backup_v13;\n";
+
+  if (cmdb_db_exec(db, rebuild_matches_sql, err) != 0 ||
+      cmdb_db_exec(db, rebuild_products_sql, err) != 0) {
+    return -1;
+  }
+  return cmdb_db_exec(db, cve_disposition_schema_sql, err);
 }
 
 int cmdb_schema_meta_set(cmdb_db_t *db, const char *key, const char *value,
@@ -1622,6 +1750,12 @@ int cmdb_schema_migrate(cmdb_db_t *db, cmdb_error_t *err) {
   }
   if (version < 12) {
     if (schema_migrate_v12(db, err) != 0) {
+      (void)cmdb_db_rollback(db, NULL);
+      return -1;
+    }
+  }
+  if (version < 13) {
+    if (schema_migrate_v13(db, err) != 0) {
       (void)cmdb_db_rollback(db, NULL);
       return -1;
     }

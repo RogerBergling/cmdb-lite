@@ -20,8 +20,10 @@ endpoint instead of opening a local file dialog.
 | Vulnerability report — JSON | Summary counts, feed/source status, all CIs with assessment, product mapping, and agent metadata, and all active matches with advisory/package/vendor/CPE/CWE/alias/SSVC/EUVD/fixed-version/enrichment details. |
 | HIBP Linux hosts — CSV | Linux CIs in the column layout used by HIBP host import. See [`hibp.md`](hibp.md). |
 
-Vulnerability reports cover every CI and the current active matches; see
-[`vulnerabilities.md`](vulnerabilities.md) for matching scope and fields. In
+Vulnerability reports cover every CI and the current active matches, including
+raw match statuses such as `vendor_wont_fix` and CI assessments such as
+`handled`; see [`vulnerabilities.md`](vulnerabilities.md) for matching scope and
+fields. In
 server mode the report route is
 `GET /api/v1/cve/report?format=pdf|csv|json` and requires an authenticated
 session. Server exports create a temporary report in a private temporary

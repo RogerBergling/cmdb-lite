@@ -1698,6 +1698,7 @@ html[data-theme="light"] {
 }
 
 .cve-ci-card.assess-affected { border-left-color: var(--danger); }
+.cve-ci-card.assess-handled { border-left-color: var(--ok); }
 .cve-ci-card.assess-no_matches { border-left-color: var(--ok); }
 .cve-ci-card.assess-unassessed { border-left-color: var(--warning); }
 
@@ -1851,6 +1852,8 @@ html[data-theme="light"] {
 }
 
 .badge.assess-no_matches,
+.badge.assess-handled,
+.badge.status-vendor_wont_fix,
 .badge.status-resolved,
 .badge.cve-source-ok {
   border-color: rgba(74, 222, 128, 0.35);
@@ -1934,6 +1937,44 @@ html[data-theme="light"] .badge.sev-low { color: #1d4ed8; }
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
+}
+
+.cve-bulk-triage {
+  margin: 0.55rem 0 0.85rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--report-stat-bg);
+}
+
+.cve-bulk-copy strong { display: block; }
+.cve-bulk-copy p { margin: 0.2rem 0 0.55rem; }
+
+.cve-bulk-controls {
+  display: grid;
+  grid-template-columns: minmax(10rem, 0.8fr) minmax(14rem, 1.5fr) auto;
+  gap: 0.55rem 0.75rem;
+  align-items: end;
+}
+
+.cve-bulk-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.cve-bulk-controls select,
+.cve-bulk-controls input {
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  .cve-bulk-controls { grid-template-columns: 1fr; }
+  .cve-bulk-controls .primary { width: fit-content; }
 }
 
 .cve-match-grid {

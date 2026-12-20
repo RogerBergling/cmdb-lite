@@ -949,6 +949,29 @@ void test_api(void) {
     }
 
     response = api_call(app,
+      "{\"id\":721,\"method\":\"cve.set_cve_status\",\"params\":{"
+      "\"cve_id\":\"CVE-1999-0000\",\"status\":\"vendor_wont_fix\","
+      "\"note\":\"vendor will not fix\"}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      TEST_ASSERT(cJSON_IsFalse(ok));
+      cJSON_Delete(response);
+    }
+
+    response = api_call(app,
+      "{\"id\":722,\"method\":\"cve.set_cve_status\",\"params\":{"
+      "\"cve_id\":\"CVE-1999-0000\",\"status\":\"bogus\"}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      cJSON *error = cJSON_GetObjectItemCaseSensitive(response, "error");
+      TEST_ASSERT(cJSON_IsFalse(
+        cJSON_GetObjectItemCaseSensitive(response, "ok")));
+      TEST_ASSERT(error != NULL);
+      cJSON_Delete(response);
+    }
+
+    response = api_call(app,
       "{\"id\":720,\"method\":\"cve.enrichment_pending\",\"params\":{"
       "\"source_id\":\"cve-list\"}}");
     TEST_ASSERT(response != NULL);

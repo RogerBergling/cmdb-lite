@@ -44,19 +44,23 @@ wrong.
 
 ## Database compatibility
 
-The current source tree uses schema version 12. A v11 database opens with a
-migration that adds `fixed_version` to `cve_product_matches` so existing NVD
-product findings can show derived fixed versions after the next full NVD sync.
-A v10 database first receives the v11 migration, which adds advisory enrichment
-columns (`cwe_json`, `ssvc_json`, `aliases_json`, `euvd_id`, `enrichment_json`)
-to `cve_advisories`, creates the `cve_enrichment` lookup cache table, and seeds
+The current source tree uses schema version 13. A v12 database opens with a
+migration that rebuilds `cve_matches` and `cve_product_matches` with the new
+`vendor_wont_fix` status in their constraints while preserving all match rows
+and match-event history, and creates the `cve_dispositions` table used for
+CVE-level bulk triage inheritance. A v11 database first receives v12, which adds
+`fixed_version` to `cve_product_matches` so existing NVD product findings show
+derived fixed versions after the next full NVD sync, and then v13. A v10
+database first receives v11, which adds advisory enrichment columns
+(`cwe_json`, `ssvc_json`, `aliases_json`, `euvd_id`, `enrichment_json`) to
+`cve_advisories`, creates the `cve_enrichment` lookup cache table, and seeds
 optional `cpe`, `cpe_vendor`, `cpe_product`, and `cpe_version` fields on the
-Router, Switch, and Firewall CI types, and then v12. A v9 database first
+Router, Switch, and Firewall CI types, then v12/v13. A v9 database first
 receives the v10 migration (CI product match tables `cve_product_matches` and
-`cve_product_match_events`) and then v11/v12. A v8 database receives v9 first;
-v9 adds the vulnerability assessment tables (`cve_sources`, `cve_advisories`,
-`cve_matches`, and `cve_match_events`) and the agent `source_package` and
-`source_version` columns. Existing inventory,
+`cve_product_match_events`) and then v11/v12/v13. A v8 database receives v9
+first; v9 adds the vulnerability assessment tables (`cve_sources`,
+`cve_advisories`, `cve_matches`, and `cve_match_events`) and the agent
+`source_package` and `source_version` columns. Existing inventory,
 relationships, diagrams, scan, authentication, agent, IP plan, CVE, and audit
 data is preserved. A pre-migration backup is created and its path is shown after
 opening.
@@ -71,16 +75,17 @@ derived fixed versions are populated by the next sync runs. Existing
 objects) and an empty EUVD ID, and existing Router/Switch/Firewall types receive
 optional CPE fields; no custom fields or values are overwritten.
 
-A v7 database first receives the v8 migration, then v9, v10, v11, and v12 (v12
-adds `cve_product_matches.fixed_version`; v11 adds the advisory enrichment
-columns, `cve_enrichment`, and seeded CPE fields; v10 adds
+A v7 database first receives the v8 migration, then v9, v10, v11, v12, and v13
+(v13 adds `vendor_wont_fix`, rebuilds match constraints, and adds
+`cve_dispositions`; v12 adds `cve_product_matches.fixed_version`; v11 adds the
+advisory enrichment columns, `cve_enrichment`, and seeded CPE fields; v10 adds
 `cve_product_matches` and `cve_product_match_events`; v9 adds the vulnerability
 tables and agent source-package fields). Schema v8 adds multi-port IP service
 records (`ip_address_ports`) and an optional network CI link on subnets. The v8
 migration copies each existing non-zero IP `port` value into the new
 `ip_address_ports` table and clears the legacy column.
 
-A v6 database first receives the v7 IP planner tables, then v8–v12. A v5
+A v6 database first receives the v7 IP planner tables, then v8–v13. A v5
 database also receives the v6 agent host-fact migration. The v6 migration adds
 the agent IP address, serial number, CPU, memory, and kernel fields, and adds a
 `kernel_version` attribute to the seeded Linux Server, Windows Server, and
@@ -102,7 +107,7 @@ Backups already include `auth.state` and the agent tables; no additional
 authentication file is needed. Opening a server-managed database in local
 desktop mode bypasses application logins.
 
-Existing databases open on schema v12. Do not open the upgraded database with an
+Existing databases open on schema v13. Do not open the upgraded database with an
 older application; restore the pre-upgrade backup pair to roll back.
 
 v0.6.0 migrates the schema from version 3 to version 4. It adds relationship

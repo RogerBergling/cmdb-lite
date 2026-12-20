@@ -4937,10 +4937,13 @@ function resetIpCalc() {
 const CVE_STATUS_LABELS = {
   open: "Open",
   acknowledged: "Acknowledged",
+  vendor_wont_fix: "Vendor won't fix",
   false_positive: "False positive",
   ignored: "Ignored",
   resolved: "Resolved"
 };
+
+const CVE_STATUS_VALUES = Object.keys(CVE_STATUS_LABELS);
 
 const CVE_SEVERITY_LABELS = {
   critical: "Critical",
@@ -4952,6 +4955,7 @@ const CVE_SEVERITY_LABELS = {
 
 const CVE_ASSESSMENT_LABELS = {
   affected: "Affected",
+  handled: "Handled",
   no_matches: "No matches",
   unassessed: "Unassessed"
 };
@@ -5052,6 +5056,7 @@ function assessmentHaystack(item) {
     item.environment,
     item.status,
     item.assessment,
+    CVE_ASSESSMENT_LABELS[assessmentKey(item.assessment)],
     item.reason,
     item.agent_display_name,
     item.hostname,
@@ -5081,6 +5086,7 @@ function matchHaystack(match) {
     match.evidence,
     match.source_name,
     match.status,
+    CVE_STATUS_LABELS[match.status] || "",
     match.severity
   ].filter(Boolean).join(" ").toLowerCase();
 }
@@ -5100,6 +5106,7 @@ function renderCveSummary() {
   const assessments = state.cveAssessments || [];
   const matches = state.cveMatches || [];
   const affected = assessments.filter((ci) => ci.assessment === "affected").length;
+  const handled = assessments.filter((ci) => ci.assessment === "handled").length;
   const noMatches = assessments.filter((ci) => ci.assessment === "no_matches").length;
   const unassessed = assessments.filter((ci) => ci.assessment === "unassessed").length;
   const kev = matches.filter((match) => match.kev).length;
@@ -5107,7 +5114,8 @@ function renderCveSummary() {
 
   cards.append(
     summaryCard("CIs", assessments.length, "in inventory"),
-    summaryCard("Affected", affected, "with active matches"),
+    summaryCard("Affected", affected, "with actionable matches"),
+    summaryCard("Handled", handled, "no action needed"),
     summaryCard("No matches", noMatches, "assessed"),
     summaryCard("Unassessed", unassessed, "no inventory or source"),
     summaryCard("Active matches", matches.length, "CI / CVE findings"),
@@ -5368,7 +5376,13 @@ function buildCveCiCard(ci, matches) {
     ])
   ]);
   const body = el("div", { class: `cve-ci-body${expanded ? "" : " hidden"}` });
-  if (assessment === "affected") {
+  if (assessment === "affected" || assessment === "handled") {
+    if (assessment === "handled") {
+      body.append(el("p", {
+        class: "cve-ci-note",
+        text: ci.reason || "All active matches handled"
+      }));
+    }
     if (matches.length > 0) {
       body.append(buildCveMatchTable(matches, { showCi: true }));
     } else {
@@ -5678,7 +5692,7 @@ function buildCveMatchCard(match) {
     body.append(el("p", { class: "cve-match-evidence", text: match.evidence }));
   }
   const statusSelect = el("select", { "aria-label": `Status for ${subjectBits || "match"}` });
-  for (const value of ["open", "acknowledged", "false_positive", "ignored", "resolved"]) {
+  for (const value of CVE_STATUS_VALUES) {
     statusSelect.append(el("option", { value, text: CVE_STATUS_LABELS[value] }));
   }
   statusSelect.value = match.status || "open";
@@ -5858,6 +5872,19 @@ function renderCveModal() {
   }
   $("cve-modal-match-count").textContent =
     `${matches.length} active match${matches.length === 1 ? "" : "es"}`;
+  const bulkCount = $("cve-bulk-count");
+  if (bulkCount) {
+    bulkCount.textContent = matches.length > 0
+      ? `${matches.length} active host match${matches.length === 1 ? "" : "es"} will be updated.`
+      : "No active matches to update.";
+  }
+  const bulkApply = $("cve-bulk-apply");
+  if (bulkApply) {
+    bulkApply.disabled = matches.length === 0;
+    bulkApply.textContent = matches.length > 0
+      ? `Apply to all ${matches.length} match${matches.length === 1 ? "" : "es"}`
+      : "Apply to all matches";
+  }
   const container = $("cve-modal-matches");
   clear(container);
   for (const match of matches) {
@@ -6316,7 +6343,53 @@ async function serverInit() {
   }
 }
 
+function setupCveBulkTriage() {
+  const select = $("cve-bulk-status");
+  if (!select) {
+    return;
+  }
+  if (select.options.length === 0) {
+    for (const value of CVE_STATUS_VALUES) {
+      select.append(el("option", { value, text: CVE_STATUS_LABELS[value] }));
+    }
+    select.value = "vendor_wont_fix";
+  }
+  const applyButton = $("cve-bulk-apply");
+  if (!applyButton) {
+    return;
+  }
+  applyButton.addEventListener("click", async () => {
+    const cveId = state.cveSelectedCve;
+    if (!cveId) {
+      return;
+    }
+    const status = select.value;
+    const note = $("cve-bulk-note").value.trim();
+    applyButton.disabled = true;
+    try {
+      const result = await api("cve.set_cve_status", {
+        cve_id: cveId,
+        status,
+        note
+      });
+      const updated = Number(result.updated || 0);
+      $("cve-bulk-note").value = "";
+      toast(
+        `Updated ${updated} match${updated === 1 ? "" : "es"} for ${cveId} to ${CVE_STATUS_LABELS[status] || status}.`,
+        "success"
+      );
+      await loadVulnerabilities(false);
+      renderCveModal();
+    } catch (error) {
+      toast(formatError(error), "error");
+    } finally {
+      applyButton.disabled = false;
+    }
+  });
+}
+
 async function init() {
+  setupCveBulkTriage();
   applyTheme(storedTheme() || window.__APP_THEME__ || "dark", false);
   loadInventoryColumns();
   bindEvents();

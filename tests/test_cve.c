@@ -683,7 +683,7 @@ static void test_cve_products(const char *dir) {
     char schema[32];
     TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                      sizeof(schema), &err) == 0);
-    TEST_ASSERT(strcmp(schema, "12") == 0);
+    TEST_ASSERT(strcmp(schema, "13") == 0);
     TEST_ASSERT(cve_write_product_feed(feed_path, firewall_id, 1, 0, "ok",
                                        NULL) == 0);
     TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
@@ -1019,6 +1019,339 @@ static void test_cve_product_aliases(const char *dir) {
   test_cleanup_db(dir, "cve-aliases.cmdb");
 }
 
+static int cve_write_bulk_feed(const char *path, const char *agent1,
+                              const char *agent2, const char *agent3,
+                              const char *ci_id) {
+  FILE *file = fopen(path, "wb");
+  const char *agents[3] = {agent1, agent2, agent3};
+  size_t i;
+  int rc = 0;
+
+  if (file == NULL) {
+    return -1;
+  }
+  if (fprintf(
+        file,
+        "{\"type\":\"meta\",\"source_id\":\"ubuntu:24.04\","
+        "\"name\":\"Ubuntu 24.04 LTS\",\"kind\":\"ubuntu-oval\","
+        "\"url\":\"https://security-metadata.canonical.com/oval/"
+        "com.ubuntu.noble.cve.oval.xml.bz2\",\"status\":\"ok\","
+        "\"error\":\"\",\"synced_at\":\"2026-12-17T10:00:00Z\","
+        "\"last_modified\":\"\",\"checksum\":\"\",\"advisory_count\":1,"
+        "\"match_count\":3,\"duration_ms\":100}\n"
+        "{\"type\":\"advisory\",\"cve_id\":\"CVE-2026-110264\","
+        "\"title\":\"Ruby library issue with no vendor fix\","
+        "\"description\":\"Critical test vulnerability.\","
+        "\"severity\":\"critical\",\"cvss_score\":10.0,"
+        "\"cvss_vector\":\"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H\","
+        "\"published\":\"2026-12-01T00:00:00Z\","
+        "\"modified\":\"2026-12-02T00:00:00Z\",\"kev\":false,"
+        "\"epss\":0.552,\"references\":[],"
+        "\"source_id\":\"ubuntu:24.04\"}\n") < 0) {
+    rc = -1;
+  }
+  for (i = 0; rc == 0 && i < 3; i++) {
+    if (agents[i] == NULL) {
+      continue;
+    }
+    if (fprintf(
+          file,
+          "{\"type\":\"match\",\"cve_id\":\"CVE-2026-110264\","
+          "\"agent_id\":\"%s\",\"app_key\":\"deb:libruby3.3:amd64\","
+          "\"package_name\":\"libruby3.3\","
+          "\"package_version\":\"3.3.8-2ubuntu3.2\","
+          "\"package_source\":\"deb\",\"source_package\":\"ruby3.3\","
+          "\"fixed_version\":\"\",\"confidence\":\"medium\","
+          "\"evidence\":\"Ubuntu OVAL: package libruby3.3 has no fixed "
+          "version\",\"source_id\":\"ubuntu:24.04\"}\n",
+          agents[i]) < 0) {
+      rc = -1;
+    }
+  }
+  if (rc == 0 && ci_id != NULL &&
+      fprintf(
+        file,
+        "{\"type\":\"product_match\",\"cve_id\":\"CVE-2026-110264\","
+        "\"ci_id\":\"%s\","
+        "\"product_key\":\"acme:edge:1.2.3\","
+        "\"product_vendor\":\"acme\",\"product_name\":\"edge\","
+        "\"product_version\":\"1.2.3\","
+        "\"cpe_criteria\":\"cpe:2.3:o:acme:edge:*:*:*:*:*:*:*:*\","
+        "\"fixed_version\":\"\",\"confidence\":\"high\","
+        "\"evidence\":\"NVD CPE match test\","
+        "\"source_id\":\"ubuntu:24.04\"}\n",
+        ci_id) < 0) {
+    rc = -1;
+  }
+  if (fclose(file) != 0) {
+    rc = -1;
+  }
+  return rc;
+}
+
+static void test_cve_bulk_vendor_wont_fix(const char *dir) {
+  char db_path[4096];
+  char feed_path[4096];
+  char linux_id[37];
+  char linux2_id[37];
+  char linux3_id[37];
+  char firewall_id[37];
+  char agent1_id[37];
+  char agent2_id[37];
+  char agent3_id[37];
+  cmdb_db_t *db;
+  cmdb_error_t err;
+  cmdb_cve_match_t *matches = NULL;
+  size_t match_count = 0;
+  cmdb_cve_ci_assessment_t *assessments = NULL;
+  size_t assessment_count = 0;
+  const cmdb_cve_ci_assessment_t *item;
+  cmdb_cve_event_t *events = NULL;
+  size_t event_count = 0;
+  size_t updated = 0;
+  size_t i;
+  int handled_count = 0;
+  int valid = 0;
+  cmdb_agent_t agent;
+  cmdb_agent_app_t app;
+
+  db = test_create_db(dir, "cve-bulk.cmdb", db_path, sizeof(db_path));
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT(cve_create_ci(db, "Linux Server", "Bulk Linux 1",
+                            linux_id) == 0);
+  TEST_ASSERT(cve_create_ci(db, "Linux Server", "Bulk Linux 2",
+                            linux2_id) == 0);
+  TEST_ASSERT(cve_create_ci(db, "Linux Server", "Bulk Linux 3",
+                            linux3_id) == 0);
+  TEST_ASSERT(cve_create_ci_attrs(db, "Firewall", "Bulk Firewall",
+                                  "Acme", "Edge", "1.2.3",
+                                  firewall_id) == 0);
+  cve_make_app(&app, "deb:libruby3.3:amd64", "libruby3.3",
+               "3.3.8-2ubuntu3.2", "deb");
+  TEST_ASSERT(cve_create_agent(db, "bulk-host-1", "machine-bulk-1",
+                               "Ubuntu 24.04.1 LTS", "24.04", &app, 1,
+                               &agent) == 0);
+  (void)cmdb_str_copy(agent1_id, sizeof(agent1_id), agent.id);
+  TEST_ASSERT(cmdb_agent_link_ci(db, agent1_id, linux_id, &err) == 0);
+  TEST_ASSERT(cve_create_agent(db, "bulk-host-2", "machine-bulk-2",
+                               "Ubuntu 24.04.1 LTS", "24.04", &app, 1,
+                               &agent) == 0);
+  (void)cmdb_str_copy(agent2_id, sizeof(agent2_id), agent.id);
+  TEST_ASSERT(cmdb_agent_link_ci(db, agent2_id, linux2_id, &err) == 0);
+  TEST_ASSERT(cve_create_agent(db, "bulk-host-3", "machine-bulk-3",
+                               "Ubuntu 24.04.1 LTS", "24.04", &app, 1,
+                               &agent) == 0);
+  (void)cmdb_str_copy(agent3_id, sizeof(agent3_id), agent.id);
+  TEST_ASSERT(cmdb_agent_link_ci(db, agent3_id, linux3_id, &err) == 0);
+
+  test_path(feed_path, sizeof(feed_path), dir, "bulk-feed.ndjson");
+  TEST_ASSERT(cve_write_bulk_feed(feed_path, agent1_id, NULL, NULL,
+                                  firewall_id) == 0);
+  cmdb_error_clear(&err);
+  TEST_ASSERT_MSG(cmdb_cve_import_file(db, feed_path, &err) == 0, err.message);
+  TEST_ASSERT(cmdb_cve_assessments_list(db, &assessments,
+                                        &assessment_count, &err) == 0);
+  TEST_ASSERT(assessment_count == 4);
+  item = cve_find_assessment(assessments, assessment_count, linux_id);
+  TEST_ASSERT(item != NULL && strcmp(item->assessment, "affected") == 0);
+  item = cve_find_assessment(assessments, assessment_count, firewall_id);
+  TEST_ASSERT(item != NULL && strcmp(item->assessment, "affected") == 0);
+  cmdb_cve_assessments_free(assessments);
+  assessments = NULL;
+
+  cmdb_audit_set_actor("risk-analyst");
+  TEST_ASSERT(cmdb_cve_set_cve_status(db, "CVE-2026-110264",
+                                      "vendor_wont_fix",
+                                      "Ubuntu will not backport a fix",
+                                      &updated, &err) == 0);
+  TEST_ASSERT(updated == 2);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 2);
+  for (i = 0; i < match_count; i++) {
+    TEST_ASSERT(strcmp(matches[i].status, "vendor_wont_fix") == 0);
+    TEST_ASSERT(strcmp(matches[i].note, "Ubuntu will not backport a fix") ==
+                0);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(cmdb_cve_assessments_list(db, &assessments,
+                                        &assessment_count, &err) == 0);
+  handled_count = 0;
+  for (i = 0; i < assessment_count; i++) {
+    if (strcmp(assessments[i].assessment, "handled") == 0) {
+      handled_count++;
+      TEST_ASSERT(strcmp(assessments[i].reason,
+                         "All active matches handled") == 0);
+    }
+  }
+  TEST_ASSERT(handled_count == 2);
+  item = cve_find_assessment(assessments, assessment_count, linux_id);
+  TEST_ASSERT(item != NULL && strcmp(item->assessment, "handled") == 0);
+  item = cve_find_assessment(assessments, assessment_count, firewall_id);
+  TEST_ASSERT(item != NULL && strcmp(item->assessment, "handled") == 0);
+  cmdb_cve_assessments_free(assessments);
+  assessments = NULL;
+  TEST_ASSERT(cmdb_audit_verify(db, &valid, &err) == 0 && valid == 1);
+
+  /* Re-import preserves analyst status and note. */
+  TEST_ASSERT(cve_write_bulk_feed(feed_path, agent1_id, NULL, NULL,
+                                  firewall_id) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 2);
+  TEST_ASSERT(strcmp(matches[0].status, "vendor_wont_fix") == 0);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  /* A brand-new host match inherits the CVE disposition automatically. */
+  TEST_ASSERT(cve_write_bulk_feed(feed_path, agent1_id, agent2_id, NULL,
+                                  firewall_id) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 3);
+  for (i = 0; i < match_count; i++) {
+    TEST_ASSERT(strcmp(matches[i].status, "vendor_wont_fix") == 0);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(cmdb_cve_assessments_list(db, &assessments,
+                                        &assessment_count, &err) == 0);
+  item = cve_find_assessment(assessments, assessment_count, linux2_id);
+  TEST_ASSERT(item != NULL && strcmp(item->assessment, "handled") == 0);
+  cmdb_cve_assessments_free(assessments);
+  assessments = NULL;
+
+  /* Bulk open clears the CVE disposition; future matches start open. */
+  TEST_ASSERT(cmdb_cve_set_cve_status(db, "CVE-2026-110264", "open", "",
+                                      &updated, &err) == 0);
+  TEST_ASSERT(updated == 3);
+  TEST_ASSERT(cmdb_cve_assessments_list(db, &assessments,
+                                        &assessment_count, &err) == 0);
+  item = cve_find_assessment(assessments, assessment_count, linux3_id);
+  TEST_ASSERT(item != NULL && strcmp(item->assessment, "no_matches") == 0);
+  cmdb_cve_assessments_free(assessments);
+  assessments = NULL;
+  TEST_ASSERT(cve_write_bulk_feed(feed_path, agent1_id, agent2_id, agent3_id,
+                                  firewall_id) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 4);
+  for (i = 0; i < match_count; i++) {
+    TEST_ASSERT(strcmp(matches[i].status, "open") == 0);
+  }
+  {
+    char match_id[37] = "";
+    for (i = 0; i < match_count; i++) {
+      if (strcmp(matches[i].agent_id, agent1_id) == 0) {
+        (void)cmdb_str_copy(match_id, sizeof(match_id), matches[i].id);
+      }
+    }
+    cmdb_cve_matches_free(matches);
+    matches = NULL;
+    TEST_ASSERT(match_id[0] != '\0');
+    TEST_ASSERT(cmdb_cve_match_events(db, match_id, &events, &event_count,
+                                      &err) == 0);
+    TEST_ASSERT(event_count >= 3);
+    cmdb_cve_events_free(events);
+    events = NULL;
+  }
+  TEST_ASSERT(cmdb_cve_set_cve_status(db, "CVE-2026-110264", "bogus", "",
+                                      &updated, &err) != 0);
+  TEST_ASSERT(err.code == CMDB_ERR_VALIDATION);
+  TEST_ASSERT(cmdb_cve_set_cve_status(db, "CVE-2099-9999", "vendor_wont_fix",
+                                      "", &updated, &err) != 0);
+  TEST_ASSERT(err.code == CMDB_ERR_NOT_FOUND);
+
+  (void)remove(feed_path);
+  cmdb_db_close(db);
+  test_cleanup_db(dir, "cve-bulk.cmdb");
+}
+
+static void test_cve_v12_migration(const char *dir) {
+  char db_path[4096];
+  char feed_path[4096];
+  char linux_id[37];
+  char firewall_id[37];
+  char agent_id[37];
+  char schema[32];
+  cmdb_db_t *db;
+  cmdb_error_t err;
+  cmdb_agent_t agent;
+  cmdb_agent_app_t app;
+  cmdb_cve_match_t *matches = NULL;
+  size_t match_count = 0;
+  size_t updated = 0;
+  size_t i;
+
+  db = test_create_db(dir, "cve-v12.cmdb", db_path, sizeof(db_path));
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT(cve_create_ci(db, "Linux Server", "Migrated Linux",
+                            linux_id) == 0);
+  TEST_ASSERT(cve_create_ci_attrs(db, "Firewall", "Migrated Firewall",
+                                  "Acme", "Edge", "1.2.3",
+                                  firewall_id) == 0);
+  cve_make_app(&app, "deb:libruby3.3:amd64", "libruby3.3",
+               "3.3.8-2ubuntu3.2", "deb");
+  TEST_ASSERT(cve_create_agent(db, "migrated-host", "machine-migrated",
+                               "Ubuntu 24.04.1 LTS", "24.04", &app, 1,
+                               &agent) == 0);
+  (void)cmdb_str_copy(agent_id, sizeof(agent_id), agent.id);
+  TEST_ASSERT(cmdb_agent_link_ci(db, agent_id, linux_id, &err) == 0);
+  test_path(feed_path, sizeof(feed_path), dir, "migrate-bulk.ndjson");
+  TEST_ASSERT(cve_write_bulk_feed(feed_path, agent_id, NULL, NULL,
+                                  firewall_id) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+  TEST_ASSERT(cmdb_cve_set_cve_status(db, "CVE-2026-110264",
+                                      "vendor_wont_fix", "migrated note",
+                                      &updated, &err) == 0);
+  TEST_ASSERT(updated == 2);
+  TEST_ASSERT(cmdb_schema_meta_set(db, "schema_version", "12", &err) == 0);
+  cmdb_db_close(db);
+  db = test_open_db(db_path);
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
+                                   sizeof(schema), &err) == 0);
+  TEST_ASSERT(strcmp(schema, "13") == 0);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 2);
+  for (i = 0; i < match_count; i++) {
+    cmdb_cve_event_t *events = NULL;
+    size_t event_count = 0;
+    TEST_ASSERT(strcmp(matches[i].status, "vendor_wont_fix") == 0);
+    TEST_ASSERT(strcmp(matches[i].note, "migrated note") == 0);
+    TEST_ASSERT(cmdb_cve_match_events(db, matches[i].id, &events,
+                                      &event_count, &err) == 0);
+    TEST_ASSERT(event_count == 2);
+    cmdb_cve_events_free(events);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(cmdb_cve_set_cve_status(db, "CVE-2026-110264", "open", "",
+                                      &updated, &err) == 0);
+  TEST_ASSERT(updated == 2);
+  TEST_ASSERT(cmdb_cve_set_cve_status(db, "CVE-2026-110264",
+                                      "vendor_wont_fix", "again",
+                                      &updated, &err) == 0);
+  TEST_ASSERT(updated == 2);
+  (void)remove(feed_path);
+  cmdb_db_close(db);
+  test_cleanup_db(dir, "cve-v12.cmdb");
+}
+
 static void test_cve_v11_migration(const char *dir) {
   char db_path[4096];
   char feed_path[4096];
@@ -1062,7 +1395,7 @@ static void test_cve_v11_migration(const char *dir) {
   }
   TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                    sizeof(schema), &err) == 0);
-  TEST_ASSERT(strcmp(schema, "12") == 0);
+  TEST_ASSERT(strcmp(schema, "13") == 0);
   TEST_ASSERT(cmdb_types_find_by_name(db, "Firewall", &firewall_type,
                                       &err) == 0);
   TEST_ASSERT(cmdb_type_fields_list(db, firewall_type.id, &fields,
@@ -1137,7 +1470,7 @@ void test_cve(void) {
   cmdb_error_clear(&err);
   TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                    sizeof(schema), &err) == 0);
-  TEST_ASSERT(strcmp(schema, "12") == 0);
+  TEST_ASSERT(strcmp(schema, "13") == 0);
 
   TEST_ASSERT(cve_create_ci(db, "Linux Server", "Affected Server",
                             apps[0]) == 0);
@@ -1572,5 +1905,7 @@ void test_cve(void) {
   test_cve_enrichment(dir);
   test_cve_product_aliases(dir);
   test_cve_v11_migration(dir);
+  test_cve_bulk_vendor_wont_fix(dir);
+  test_cve_v12_migration(dir);
   free(dir);
 }

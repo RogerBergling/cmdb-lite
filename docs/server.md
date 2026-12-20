@@ -292,7 +292,8 @@ unauthenticated API rate limit can defer pending lookups to a later sync.
 
 Authenticated users with the normal ready session can call the vulnerability
 RPC methods (`cve.assessments_list`, `cve.sources_list`, `cve.matches_list`,
-`cve.advisory_get`, `cve.match_set_status`, and `cve.match_events`) through the
+`cve.advisory_get`, `cve.match_set_status`, `cve.set_cve_status`, and
+`cve.match_events`) through the
 server RPC allowlist. Administrators can trigger a manual sync from the
 **Vulnerabilities** tab; the `cve.sync_now` and `cve.sync_state` calls are
 handled by the server without exposing the internal feed import/export methods
@@ -474,14 +475,16 @@ procedure or a filesystem snapshot that is consistent with SQLite WAL.
 5. Log in, verify inventory and relationships, and run **Audit verify**.
 6. Keep the previous package and backup until validation is complete.
 
-The schema is currently version 12. Schema migrations are performed by the C core
+The schema is currently version 13. Schema migrations are performed by the C core
 on open and create a pre-migration backup next to the database before migrating;
 the server logs the `db.open` result. Schema v9 added the vulnerability tables
 and agent source-package metadata, schema v10 added CI product match tables,
 schema v11 added advisory enrichment fields, the `cve_enrichment` cache, and
-seeded CPE fields, and schema v12 adds product-match `fixed_version` values.
-When upgrading from schema v8 or earlier, upgrade agents as well as the server
-so Debian and Kali hosts report dpkg source-package metadata. Restarting the
+seeded CPE fields, schema v12 added product-match `fixed_version` values, and
+schema v13 adds `vendor_wont_fix`, rebuilds match status constraints preserving
+history, and adds CVE-level bulk triage dispositions. When upgrading from schema
+v8 or earlier, upgrade agents as well as the server so Debian and Kali hosts
+report dpkg source-package metadata. Restarting the
 server invalidates all sessions. Rollback means restoring the database pair and
 the previous package; never open a migrated database with an older binary.
 
