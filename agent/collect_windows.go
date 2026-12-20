@@ -162,15 +162,9 @@ func windowsInstallDate(value string) string {
 	return value
 }
 
-func collectUninstallView(view uint32, architecture string) ([]Application, []string) {
+func collectUninstallSubKeys(root registry.Key, architecture, keyPrefix string) ([]Application, []string) {
 	var apps []Application
 	var errs []string
-	root, err := registry.OpenKey(registry.LOCAL_MACHINE, uninstallKey,
-		registry.READ|view)
-	if err != nil {
-		return nil, []string{"cannot open the " + architecture + " uninstall registry: " + err.Error()}
-	}
-	defer root.Close()
 	names, err := root.ReadSubKeyNames(-1)
 	if err != nil {
 		return nil, []string{"cannot enumerate the " + architecture + " uninstall registry: " + err.Error()}
@@ -181,7 +175,7 @@ func collectUninstallView(view uint32, architecture string) ([]Application, []st
 			errs = append(errs, "application inventory was truncated at 20000 entries")
 			break
 		}
-		subkey, err := registry.OpenKey(root, name, registry.READ|view)
+		subkey, err := registry.OpenKey(root, name, registry.READ)
 		if err != nil {
 			skipped++
 			continue
@@ -197,7 +191,7 @@ func collectUninstallView(view uint32, architecture string) ([]Application, []st
 		}
 		sizeKB := int64(dwordValue(subkey, "EstimatedSize"))
 		app := Application{
-			Key:             "win:" + architecture + ":" + strings.ToLower(name),
+			Key:             keyPrefix + strings.ToLower(name),
 			Name:            displayName,
 			Version:         cleanText(stringValue(subkey, "DisplayVersion"), 255),
 			Publisher:       cleanText(stringValue(subkey, "Publisher"), 255),
@@ -216,11 +210,53 @@ func collectUninstallView(view uint32, architecture string) ([]Application, []st
 	return apps, errs
 }
 
+func collectUninstallView(view uint32, architecture string) ([]Application, []string) {
+	root, err := registry.OpenKey(registry.LOCAL_MACHINE, uninstallKey,
+		registry.READ|view)
+	if err != nil {
+		return nil, []string{"cannot open the " + architecture + " uninstall registry: " + err.Error()}
+	}
+	defer root.Close()
+	return collectUninstallSubKeys(root, architecture,
+		"win:"+architecture+":")
+}
+
+func collectUserUninstallViews() ([]Application, []string) {
+	var apps []Application
+	var errs []string
+	users, err := registry.OpenKey(registry.USERS, "", registry.READ)
+	if err != nil {
+		return nil, []string{"cannot open per-user registry hives: " + err.Error()}
+	}
+	defer users.Close()
+	sids, err := users.ReadSubKeyNames(-1)
+	if err != nil {
+		return nil, []string{"cannot enumerate per-user registry hives: " + err.Error()}
+	}
+	for _, sid := range sids {
+		if !isUserHiveSID(sid) {
+			continue
+		}
+		root, err := registry.OpenKey(registry.USERS, sid+`\`+uninstallKey,
+			registry.READ)
+		if err != nil {
+			/* The hive may be unloaded or belong to another loaded profile. */
+			continue
+		}
+		userApps, userErrs := collectUninstallSubKeys(root, "per-user",
+			"win:user:"+strings.ToLower(sid)+":")
+		root.Close()
+		apps = append(apps, userApps...)
+		errs = append(errs, userErrs...)
+	}
+	return apps, errs
+}
 func collectApplications() ([]Application, []string) {
 	apps64, errs64 := collectUninstallView(registry.WOW64_64KEY, "x86_64")
 	apps32, errs32 := collectUninstallView(registry.WOW64_32KEY, "x86")
-	apps := append(apps64, apps32...)
-	errs := append(errs64, errs32...)
+	userApps, userErrs := collectUserUninstallViews()
+	apps := append(append(apps64, apps32...), userApps...)
+	errs := append(append(errs64, errs32...), userErrs...)
 	if len(apps) == 0 && len(errs) == 0 {
 		errs = append(errs, "no installed applications were found in the uninstall registry")
 	}

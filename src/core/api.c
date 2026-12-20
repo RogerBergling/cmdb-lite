@@ -4516,6 +4516,21 @@ static cJSON *cve_match_to_json(const cmdb_cve_match_t *match) {
   cJSON_AddStringToObject(obj, "status", match->status);
   cJSON_AddBoolToObject(obj, "active", match->active);
   cJSON_AddStringToObject(obj, "note", match->note);
+  cJSON_AddStringToObject(obj, "owner", match->owner);
+  cJSON_AddStringToObject(obj, "justification", match->justification);
+  cJSON_AddStringToObject(obj, "mitigation", match->mitigation);
+  cJSON_AddStringToObject(obj, "expires_at", match->expires_at);
+  cJSON_AddStringToObject(obj, "vendor_status", match->vendor_status);
+  cJSON_AddStringToObject(obj, "vendor_status_source",
+                          match->vendor_status_source);
+  cJSON_AddStringToObject(obj, "vendor_status_note",
+                          match->vendor_status_note);
+  cJSON_AddStringToObject(obj, "criticality", match->criticality);
+  cJSON_AddStringToObject(obj, "environment", match->environment);
+  cJSON_AddStringToObject(obj, "business_service", match->business_service);
+  cJSON_AddStringToObject(obj, "exposure", match->exposure);
+  cJSON_AddNumberToObject(obj, "risk_score", (double)match->risk_score);
+  cJSON_AddStringToObject(obj, "risk_band", match->risk_band);
   cJSON_AddStringToObject(obj, "first_seen_at", match->first_seen_at);
   cJSON_AddStringToObject(obj, "last_seen_at", match->last_seen_at);
   cJSON_AddStringToObject(obj, "updated_at", match->updated_at);
@@ -4689,6 +4704,7 @@ static cJSON *handle_cve_advisory_get(cmdb_app_t *app, cJSON *params,
 static cJSON *handle_cve_enrichment_pending(cmdb_app_t *app, cJSON *params,
                                              cmdb_error_t *err) {
   const char *source_id = NULL;
+  const char *match_prefix = "";
   const char *stale_before = "";
   int limit = 100;
   cmdb_cve_enrichment_pending_t *items = NULL;
@@ -4699,6 +4715,7 @@ static cJSON *handle_cve_enrichment_pending(cmdb_app_t *app, cJSON *params,
 
   if (require_params(params, err) != 0 ||
       get_string(params, "source_id", &source_id, 1, err) != 0 ||
+      get_string(params, "match_prefix", &match_prefix, 0, err) != 0 ||
       get_string(params, "stale_before", &stale_before, 0, err) != 0 ||
       get_int(params, "limit", 100, 1, 500, &limit, err) != 0) {
     cJSON_Delete(result);
@@ -4712,8 +4729,9 @@ static cJSON *handle_cve_enrichment_pending(cmdb_app_t *app, cJSON *params,
                    "Cannot create CVE enrichment pending response");
     return NULL;
   }
-  if (cmdb_cve_enrichment_pending(app->db, source_id, stale_before,
-                                  (size_t)limit, &items, &count, err) != 0) {
+  if (cmdb_cve_enrichment_pending_filtered(app->db, source_id, match_prefix,
+                                           stale_before, (size_t)limit, &items,
+                                           &count, err) != 0) {
     cJSON_Delete(result);
     cJSON_Delete(array);
     return NULL;
@@ -4737,15 +4755,31 @@ static cJSON *handle_cve_match_set_status(cmdb_app_t *app, cJSON *params,
   const char *id = NULL;
   const char *status = NULL;
   const char *note = "";
+  const char *owner = "";
+  const char *justification = "";
+  const char *mitigation = "";
+  const char *expires_at = "";
+  cmdb_cve_triage_t triage;
   cJSON *result;
 
   if (require_params(params, err) != 0 ||
       get_string(params, "id", &id, 1, err) != 0 ||
       get_string(params, "status", &status, 1, err) != 0 ||
-      get_string(params, "note", &note, 0, err) != 0) {
+      get_string(params, "note", &note, 0, err) != 0 ||
+      get_string(params, "owner", &owner, 0, err) != 0 ||
+      get_string(params, "justification", &justification, 0, err) != 0 ||
+      get_string(params, "mitigation", &mitigation, 0, err) != 0 ||
+      get_string(params, "expires_at", &expires_at, 0, err) != 0) {
     return NULL;
   }
-  if (cmdb_cve_match_set_status(app->db, id, status, note, err) != 0) {
+  memset(&triage, 0, sizeof(triage));
+  triage.status = status;
+  triage.note = note;
+  triage.owner = owner;
+  triage.justification = justification;
+  triage.mitigation = mitigation;
+  triage.expires_at = expires_at;
+  if (cmdb_cve_match_set_triage(app->db, id, &triage, err) != 0) {
     return NULL;
   }
   result = cJSON_CreateObject();
@@ -4761,17 +4795,32 @@ static cJSON *handle_cve_set_cve_status(cmdb_app_t *app, cJSON *params,
   const char *cve_id = NULL;
   const char *status = NULL;
   const char *note = "";
+  const char *owner = "";
+  const char *justification = "";
+  const char *mitigation = "";
+  const char *expires_at = "";
+  cmdb_cve_triage_t triage;
   size_t updated = 0;
   cJSON *result;
 
   if (require_params(params, err) != 0 ||
       get_string(params, "cve_id", &cve_id, 1, err) != 0 ||
       get_string(params, "status", &status, 1, err) != 0 ||
-      get_string(params, "note", &note, 0, err) != 0) {
+      get_string(params, "note", &note, 0, err) != 0 ||
+      get_string(params, "owner", &owner, 0, err) != 0 ||
+      get_string(params, "justification", &justification, 0, err) != 0 ||
+      get_string(params, "mitigation", &mitigation, 0, err) != 0 ||
+      get_string(params, "expires_at", &expires_at, 0, err) != 0) {
     return NULL;
   }
-  if (cmdb_cve_set_cve_status(app->db, cve_id, status, note, &updated,
-                              err) != 0) {
+  memset(&triage, 0, sizeof(triage));
+  triage.status = status;
+  triage.note = note;
+  triage.owner = owner;
+  triage.justification = justification;
+  triage.mitigation = mitigation;
+  triage.expires_at = expires_at;
+  if (cmdb_cve_set_cve_triage(app->db, cve_id, &triage, &updated, err) != 0) {
     return NULL;
   }
   result = cJSON_CreateObject();
@@ -4780,6 +4829,152 @@ static cJSON *handle_cve_set_cve_status(cmdb_app_t *app, cJSON *params,
     cJSON_AddStringToObject(result, "status", status);
     cJSON_AddNumberToObject(result, "updated", (double)updated);
   }
+  return result;
+}
+
+static cJSON *handle_cve_import_vex(cmdb_app_t *app, cJSON *params,
+                                    cmdb_error_t *err) {
+  const char *content = NULL;
+  const char *source_name = "";
+  size_t statements = 0;
+  size_t matches_updated = 0;
+  cJSON *result;
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "content", &content, 1, err) != 0 ||
+      get_string(params, "source_name", &source_name, 0, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_cve_import_vex(app->db, content, source_name, &statements,
+                          &matches_updated, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  if (result != NULL) {
+    cJSON_AddNumberToObject(result, "statements", (double)statements);
+    cJSON_AddNumberToObject(result, "matches_updated",
+                            (double)matches_updated);
+  }
+  return result;
+}
+
+static cJSON *handle_cve_expire_risks(cmdb_app_t *app, cJSON *params,
+                                      cmdb_error_t *err) {
+  const char *today = NULL;
+  char today_copy[16];
+  size_t expired = 0;
+  cJSON *result;
+
+  if (params != NULL &&
+      get_string(params, "today", &today, 0, err) != 0) {
+    return NULL;
+  }
+  if (today == NULL || today[0] == '\0') {
+    char now[21];
+    cmdb_iso8601_now(now);
+    (void)snprintf(today_copy, sizeof(today_copy), "%.10s", now);
+    today = today_copy;
+  }
+  if (cmdb_cve_expire_risks(app->db, today, &expired, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  if (result != NULL) {
+    cJSON_AddNumberToObject(result, "expired", (double)expired);
+    cJSON_AddStringToObject(result, "today", today);
+  }
+  return result;
+}
+
+static cJSON *handle_cve_history_capture(cmdb_app_t *app, cJSON *params,
+                                         cmdb_error_t *err) {
+  const char *trigger = "manual";
+  cJSON *result;
+
+  if (params != NULL &&
+      get_string(params, "trigger", &trigger, 0, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_cve_history_capture(app->db, trigger, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  if (result != NULL) {
+    cJSON_AddBoolToObject(result, "captured", 1);
+  }
+  return result;
+}
+
+static cJSON *handle_cve_history_list(cmdb_app_t *app, cJSON *params,
+                                      cmdb_error_t *err) {
+  int limit = 200;
+  cmdb_cve_history_t *items = NULL;
+  size_t count = 0;
+  size_t i;
+  cJSON *result;
+  cJSON *array;
+
+  if (params != NULL &&
+      get_int(params, "limit", 200, 1, 1000, &limit, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_cve_history_list(app->db, (size_t)limit, &items, &count, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  array = cJSON_CreateArray();
+  if (result == NULL || array == NULL) {
+    cmdb_cve_history_free(items);
+    cJSON_Delete(result);
+    cJSON_Delete(array);
+    cmdb_error_set(err, CMDB_ERR_INTERNAL,
+                   "Cannot create CVE history response");
+    return NULL;
+  }
+  for (i = 0; i < count; i++) {
+    cJSON *item = cJSON_CreateObject();
+    if (item != NULL) {
+      cJSON_AddNumberToObject(item, "id", (double)items[i].id);
+      cJSON_AddStringToObject(item, "captured_at", items[i].captured_at);
+      cJSON_AddStringToObject(item, "trigger", items[i].trigger);
+      cJSON_AddNumberToObject(item, "total_cis", (double)items[i].total_cis);
+      cJSON_AddNumberToObject(item, "affected_cis",
+                              (double)items[i].affected_cis);
+      cJSON_AddNumberToObject(item, "handled_cis",
+                              (double)items[i].handled_cis);
+      cJSON_AddNumberToObject(item, "no_matches_cis",
+                              (double)items[i].no_matches_cis);
+      cJSON_AddNumberToObject(item, "unassessed_cis",
+                              (double)items[i].unassessed_cis);
+      cJSON_AddNumberToObject(item, "active_matches",
+                              (double)items[i].active_matches);
+      cJSON_AddNumberToObject(item, "actionable_matches",
+                              (double)items[i].actionable_matches);
+      cJSON_AddNumberToObject(item, "handled_matches",
+                              (double)items[i].handled_matches);
+      cJSON_AddNumberToObject(item, "critical_matches",
+                              (double)items[i].critical_matches);
+      cJSON_AddNumberToObject(item, "high_matches",
+                              (double)items[i].high_matches);
+      cJSON_AddNumberToObject(item, "medium_matches",
+                              (double)items[i].medium_matches);
+      cJSON_AddNumberToObject(item, "low_matches",
+                              (double)items[i].low_matches);
+      cJSON_AddNumberToObject(item, "unknown_matches",
+                              (double)items[i].unknown_matches);
+      cJSON_AddNumberToObject(item, "kev_matches",
+                              (double)items[i].kev_matches);
+      cJSON_AddNumberToObject(item, "critical_risk_matches",
+                              (double)items[i].critical_risk_matches);
+      cJSON_AddNumberToObject(item, "high_risk_matches",
+                              (double)items[i].high_risk_matches);
+      cJSON_AddNumberToObject(item, "risk_score",
+                              (double)items[i].risk_score);
+      cJSON_AddItemToArray(array, item);
+    }
+  }
+  cmdb_cve_history_free(items);
+  cJSON_AddItemToObject(result, "items", array);
   return result;
 }
 
@@ -5148,6 +5343,22 @@ cJSON *cmdb_api_handle(cmdb_app_t *app, cJSON *request) {
   } else if (strcmp(method, "cve.set_cve_status") == 0) {
     if (require_db(app, &err) == 0) {
       result = handle_cve_set_cve_status(app, params, &err);
+    }
+  } else if (strcmp(method, "cve.import_vex") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_cve_import_vex(app, params, &err);
+    }
+  } else if (strcmp(method, "cve.expire_risks") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_cve_expire_risks(app, params, &err);
+    }
+  } else if (strcmp(method, "cve.history_capture") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_cve_history_capture(app, params, &err);
+    }
+  } else if (strcmp(method, "cve.history_list") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_cve_history_list(app, params, &err);
     }
   } else if (strcmp(method, "cve.assessments_list") == 0) {
     if (require_db(app, &err) == 0) {

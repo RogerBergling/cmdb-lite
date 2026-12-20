@@ -14,6 +14,7 @@ and CMDB data are never uploaded to a feed provider. Each sync only sends HTTPS
 | Feed | Source ID / kind | URL | Use |
 |---|---|---|---|
 | Ubuntu Canonical OVAL CVE definitions | `ubuntu:<major.minor>` / `ubuntu-oval` | `https://security-metadata.canonical.com/oval/com.ubuntu.<codename>.cve.oval.xml.bz2` | Binary package version matching for Ubuntu releases (for example `noble` for 24.04). |
+| Ubuntu CVE vendor statuses | `ubuntu-cve` / `ubuntu-cve-status` | `https://ubuntu.com/security/cves/<CVE>.json` | Per-CVE package/release vendor status for active Ubuntu matches (`released` → `fixed`, `not-affected`/`DNE` → `not_affected`, `needs-triage` → `under_investigation`, `ignored` → `will_not_fix`, `deferred` → `no_fix_yet`). |
 | Debian OVAL definitions | `debian:<codename>` / `debian-oval` | `https://www.debian.org/security/oval/oval-definitions-<codename>.xml.bz2` | Source-package version matching for Debian 10–13 (`buster`, `bullseye`, `bookworm`, `trixie`). |
 | Red Hat OSV static archive | `redhat:<major>` / `redhat-osv` | `https://osv-vulnerabilities.storage.googleapis.com/Red%20Hat/all.zip` | RPM matching for Red Hat Enterprise Linux 8, 9, and 10 packages. |
 | AlmaLinux OSV archive | `almalinux:<major>` / `almalinux-osv` | `https://osv-vulnerabilities.storage.googleapis.com/AlmaLinux/all.zip` | RPM matching for AlmaLinux 8, 9, and 10. |
@@ -41,6 +42,21 @@ The CISA KEV and FIRST EPSS feeds are enrichment only. They do not create
 matches by themselves. CVE List V5, CISA Vulnrichment, GitHub Advisory
 Database, and EUVD are advisory enrichment sources keyed by CVE ID; they do
 not create package or product matches by themselves.
+
+Ubuntu vendor statuses are fetched per CVE for active `ubuntu:*` matches, cached
+in `cve_enrichment` for seven days, and stored on each match with source
+`ubuntu-cve` and a human-readable note including the Ubuntu release codename,
+source/binary package, raw status, and fixed version or reason when supplied.
+OVAL re-imports preserve Ubuntu/VEX provider statuses; new or re-imported
+Ubuntu matches refresh from the next status pass.
+
+OpenVEX and CSAF VEX JSON documents can be imported from the **Import VEX/CSAF**
+button in the Vulnerabilities tab (limit 8 MB, parsed in memory, no network
+request). Statements are stored in `cve_vex_statements` with provenance, and
+matching active agent or product matches for the CVE receive the normalized
+vendor status (`not_affected`, `affected`, `fixed`, or `under_investigation`)
+with source `vex:<source_name>`. Re-importing the same document updates
+statement metadata and re-applies status to current matches.
 
 CVE List V5, GitHub Advisory, and EUVD enrichment use bounded per-CVE lookups
 for CVEs already discovered as active matches from the package/CPE feeds rather
@@ -89,7 +105,9 @@ product attributes:
 | Kali Linux Rolling | DEB source packages | Uses the Debian Security Tracker `forky` suite approximation with the dpkg `Source` package and source version. |
 | Fedora Linux with a numeric major release | RPM binary packages | Uses stable Fedora security `updateinfo` package NVRs. |
 | Any CI with complete product mapping attributes | NVD CPE product matching | Uses `nvd-cpe` plus the CPE aliases below; no agent is required. |
-| Windows 10/11 and Windows Server 2016–2025 agents | Windows OS build + curated uninstall-registry application catalog | Uses the same `nvd-cpe` feed for OS build thresholds and mapped installed applications. |
+| Windows 10/11 and Windows Server 2016–2025 agents | Windows OS build + curated machine-wide and per-user uninstall-registry application catalog | Uses the same `nvd-cpe` feed for OS build thresholds and mapped installed applications collected from HKLM and loaded HKEY_USERS hives. |
+| Flatpak and Snap applications on Linux agents | Agent app inventory + curated NVD CPE application catalog | Reports application ID, name, version, branch, architecture, origin, and installation as `flatpak`/`snap` sources; recognized desktop apps map to NVD CPE vendor/product/version (for example Firefox, Chrome, Edge, VLC, LibreOffice, Wireshark, Git). |
+| Cloud, SaaS, and appliance/firmware CIs | CI product mapping attributes | Any CI type (including Firewall, Router, Switch, Cloud Service, or Business Service) with complete vendor/product/version or CPE/firmware attributes is matched against NVD CPE data. |
 | Other platforms without a product mapping | Not supported | Appear as **Unassessed** until a supported feed/mapping or matching rule is available. |
 
 A CI with no active linked agent, no reported package inventory, an
@@ -99,7 +117,7 @@ Assessed CIs with no matching CVEs are shown as **No matches**. A CI can have
 both agent package matches and product mapping matches; it is **Affected** if
 at least one active match has an actionable status (`open` or `acknowledged`).
 It is **Handled** when all active matches have a terminal non-actionable status
-(`vendor_wont_fix`, `false_positive`, `ignored`, or `resolved`).
+(`accepted_risk`, `vendor_wont_fix`, `false_positive`, `ignored`, or `resolved`).
 
 All CIs appear in the default **By CI** view. Matches from agents that are not
 linked to a CI appear under **Unlinked agent matches** and in the **By CVE**
@@ -204,13 +222,15 @@ version, architecture, and uninstall-registry applications.
   Code (`microsoft/visual_studio_code`), Apache HTTP Server
   (`apache/http_server`), PostgreSQL (`postgresql/postgresql`), MySQL Server
   (`oracle/mysql_server`), and Zoom (`zoom/zoom`).
-- **Scope limits:** only machine-wide uninstall-registry entries are collected;
-  Store/Appx apps, per-user installations, and system components are out of
-  scope. Windows hotfix/KB installation is not enumerated; OS assessment uses
-  the reported build/UBR against NVD build ranges instead. Applications outside
-  the curated catalog remain visible in **Applications** but do not create
-  synthetic NVD matches, and product-like NVD matches remain an aid rather than
-  a guarantee.
+- **Scope limits:** machine-wide HKLM uninstall entries and per-user entries
+  from loaded HKEY_USERS hives are collected; Windows Store/Appx packages,
+  running processes, services, and system components are not enumerated.
+  Windows hotfix/KB installation is not enumerated; OS assessment uses the
+  reported build/UBR against NVD build ranges instead. Applications outside the
+  curated catalog remain visible in **Applications** but do not create
+  synthetic NVD matches, and product-like NVD matches remain an aid rather
+  than a guarantee. The same curated application catalog is also consulted for
+  recognized Flatpak and Snap applications reported by Linux agents.
 
 ### NVD product matching and sync strategy
 
@@ -357,12 +377,35 @@ inventory size while still converging to full coverage.
   CVE, source, CI, and normalized product key. The same CVE affecting multiple
   packages or products appears as separate match entries.
 
-Matching uses package versions from agent reports at the time of the latest
-report and CI attributes at sync time. Ephemeral containers, Snap/Flatpak
-applications, kernel module internals, and software installed outside the
-package database are not part of agent matching. The feeds are upstream data;
-review source advisories and evidence before making critical remediation
-decisions.
+Matching uses package versions and desktop/Flatpak/Snap application inventory
+from agent reports at the time of the latest report and CI attributes at sync
+time. Ephemeral container filesystems, SBOM files, kernel module internals, and
+software installed outside the collected package databases/Flatpak/Snap
+inventories are not part of agent matching; cloud, SaaS, and firmware products
+with complete CI mapping attributes are covered through NVD CPE product
+matching. The feeds are upstream data; review source advisories and evidence
+before making critical remediation decisions.
+
+## Risk-based prioritization
+
+Every active match receives a deterministic risk score from advisory severity
+and CI context so remediation queues prioritize business-critical exposure:
+
+- base = `round(cvss_score * 7)` (when CVSS is absent, severity maps to
+  critical 9.5, high 8.0, medium 5.5, low 2.5, unknown 4.0);
+- CISA KEV adds 15; EPSS adds `round(epss * 10)`;
+- CI criticality adds 10 (critical), 7 (high), 4 (medium/moderate), or 1 (low);
+- CI environment adds 5 for production (`prod`) or 2 for staging/preprod/UAT;
+- exposure adds 5 when the CI has an `exposure`, `internet_facing`,
+  `internet_exposed`, or `publicly_exposed` attribute containing internet,
+  public, external, WAN, `true`, or `yes`, or 3 for DMZ/partner/third-party.
+
+Scores are clamped to 0–100 and grouped into bands: **critical** ≥ 85, **high**
+≥ 65, **medium** ≥ 40, and **low** below 40. Match lists sort active actionable
+findings first by risk score, then CVSS, CVE ID, and CI/host name. The UI adds
+a risk badge (`band score` with CI context in its tooltip), By CVE groups sort
+by highest match risk, summary cards count actionable critical/high-risk
+matches, and CSV/JSON/PDF reports include the score and band.
 
 ## Viewing and triage
 
@@ -376,10 +419,20 @@ Open the **Vulnerabilities** tab:
   collapsible and default collapsed so the server list stays compact; click a
   CI header or use **Expand all**/**Collapse all** to show or hide its findings.
   The Fixed column shows the derived fix or `Not specified by NVD` /
-  `No fixed release listed` when the source has no fixed release. Summary cards
-  count **Affected** (red) and **Handled** (green/no action needed) separately.
+  `No fixed release listed` when the source has no fixed release. Tables also
+  show **Risk** (`band score` with CI criticality/environment/service/exposure)
+  and **Vendor status** (`Fix available`, `No fix yet`, `Will not fix`,
+  `Not affected`, `Under investigation`, `Affected`, or `Unknown`) with source
+  and note tooltips. Summary cards count **Affected** (red), **Handled**
+  (green/no action needed), and actionable **Critical / high risk** matches.
 - **By CVE** groups active matches by CVE with severity, CVSS, KEV, EPSS,
-  affected hosts/CI, and status counts.
+  highest risk, affected hosts/CI, and status counts, sorted by top match risk.
+- **Posture history** shows the latest snapshots captured after feed syncs and
+  manual **Capture snapshot** actions as a trend chart (actionable matches,
+  handled matches, affected CIs) plus a table of affected/handled CIs,
+  actionable/handled matches, critical/high-risk match counts, KEV count, and
+  total actionable risk score. Compare snapshots over time to confirm patching
+  and triage reduce exposure.
 - Filters cover free-text search (CI, host, vendor, CVE, product/package, CPE,
   CWE, aliases, EUVD ID, status labels), severity, match status, and CI
   assessment (`Affected`, `Handled`, `No matches`, `Unassessed`).
@@ -388,10 +441,12 @@ Open the **Vulnerabilities** tab:
   enrichment provenance, references, package or product matches, vendor/CPE
   evidence, and status controls. Each affected-host/finding card in the dialog
   is collapsible (with **Expand all**/**Collapse all**) so large host lists stay
-  scannable. The **Bulk triage for this CVE** panel applies one status and note
-  to every active host match for the CVE in a single action; it defaults to
-  **Vendor won't fix**, which is the intended workflow when a distribution or
-  vendor has no fix and every host would otherwise remain Affected.
+  scannable. The **Bulk triage for this CVE** panel applies one status, note,
+  and optional accepted-risk metadata to every active host match for the CVE in
+  a single action; it defaults to **Vendor won't fix**, which is the intended
+  workflow when a distribution or vendor has no fix and every host would
+  otherwise remain Affected. Selecting **Accepted risk** requires a risk owner,
+  justification, and expiry date, and records mitigation optionally.
 - **Sources** shows each feed's status, last sync time, advisory and match
   counts, duration, and last error.
 - Administrators can click **Sync now** in server mode. The button is hidden
@@ -403,26 +458,34 @@ Match statuses are:
 |---|---|
 | `open` | Newly imported or reopened match needing triage. |
 | `acknowledged` | Reviewed and accepted as a real finding. |
+| `accepted_risk` | Reviewed and formally accepted with owner, justification, optional mitigation, and required expiry date. Non-actionable; auto-reopens to `open` after expiry unless a fix or other disposition supersedes it. |
 | `vendor_wont_fix` | Vendor/distribution will not release or backport a fix, or the package is permanently unfixed. Marks the CI **Handled** when no other actionable matches remain. |
 | `false_positive` | Reviewed and rejected as a false positive. |
 | `ignored` | Reviewed and intentionally deferred or ignored. |
 | `resolved` | No longer matched, or marked resolved by an analyst. |
 
-`vendor_wont_fix`, `false_positive`, `ignored`, and `resolved` are non-actionable
-statuses for CI assessment. `open` and `acknowledged` keep a CI **Affected**.
-This lets a critical CVE with no vendor fix leave the actionable/red queue
-without hiding its CVSS severity, evidence, status history, or report presence.
+`accepted_risk`, `vendor_wont_fix`, `false_positive`, `ignored`, and `resolved`
+are non-actionable statuses for CI assessment. `open` and `acknowledged` keep a
+CI **Affected**. This lets a critical CVE with no vendor fix or a formally
+accepted risk leave the actionable/red queue without hiding its CVSS severity,
+evidence, status history, or report presence. Fixed-version appearance reopens
+matches marked `vendor_wont_fix`, `accepted_risk`, or `ignored` and clears the
+inherited CVE disposition so patching progress is reflected automatically.
 
 Every manual status change is recorded in the `audit_log` and in the match
 history (`cve_match_events` for agent matches, `cve_product_match_events` for
 product matches; the unified history API merges both). History is available
 from the History button on each match in the CVE detail dialog. The bulk CVE
-action calls the RPC method `cve.set_cve_status` (`{cve_id, status, note}`),
-updates all active agent and product matches for that CVE, records one `status`
-event per match plus a CVE-level `update-status-bulk` audit entry, and stores a
-CVE disposition in `cve_dispositions` for any non-`open` status. Newly imported
-matches for that CVE inherit the stored disposition and note; setting the bulk
-status to `open` clears the disposition. Per-match overrides remain available.
+action calls the RPC method `cve.set_cve_status` (`{cve_id, status, note,
+owner?, justification?, mitigation?, expires_at?}`), updates all active agent
+and product matches for that CVE, records one `status` event per match plus a
+CVE-level `update-status-bulk` audit entry, and stores a CVE disposition in
+`cve_dispositions` for any non-`open` status. Newly imported matches for that
+CVE inherit the stored disposition, note, and accepted-risk metadata; setting
+the bulk status to `open` clears the disposition. Per-match overrides remain
+available. `cve.match_set_status` and `cve.set_cve_status` validate
+`accepted_risk` metadata, and server sync runs `cve.expire_risks` before
+capturing posture history.
 
 Automatic sync transitions are also recorded as history:
 
@@ -434,9 +497,16 @@ Automatic sync transitions are also recorded as history:
 - `reopened`: a resolved match reappears and is reset to `open`, or to the
   stored CVE disposition when present.
 - `reappeared`: an inactive match with another status becomes active again.
+- `expired`: an `accepted_risk` match passed its `expires_at` date and was
+  auto-reopened to `open` with metadata cleared.
+- `reopened` on fixed-version arrival: a `vendor_wont_fix`, `accepted_risk`, or
+  `ignored` match reopens to `open` with note `Fixed version published: ...` and
+  inherits no stale accepted-risk metadata.
 
 A failed feed sync records the source error but keeps the previously imported
-matches. Stale-match resolution only runs after a successful sync.
+matches. Stale-match resolution only runs after a successful sync. Each server
+sync pass ends with the Ubuntu vendor-status pass, accepted-risk expiry, and a
+posture history capture; desktop-local users can capture snapshots manually.
 
 ## Schedule and operation
 
@@ -451,7 +521,9 @@ product/Windows sync runs at the end of each sync pass, after supported
 distribution feeds, and also runs when there are no supported distribution
 agent targets but Windows agents or complete CI product mappings exist. The
 enrichment pass then runs for active matched CVEs from CVE List V5/CISA-ADP,
-OSV.dev/GitHub Advisory, and EUVD.
+OSV.dev/GitHub Advisory, and EUVD, followed by Ubuntu CVE vendor-status refresh
+for active Ubuntu matches, accepted-risk expiry, and a posture history snapshot
+(also on every sync attempt, including failed feed runs).
 
 Feed sync and enrichment failures are logged and shown in the Sources table.
 The next scheduled run or an administrator **Sync now** retries the feed and
@@ -483,6 +555,7 @@ Allow outbound HTTPS `GET` to these fixed public hosts when feed sync is
 enabled (or set `--cve-sync-interval=0` / `CMDB_CVE_SYNC_INTERVAL=0`):
 
 - `security-metadata.canonical.com`
+- `ubuntu.com` (per-CVE Ubuntu vendor-status JSON)
 - `www.debian.org`
 - `security-tracker.debian.org`
 - `osv-vulnerabilities.storage.googleapis.com`
@@ -504,18 +577,23 @@ inventory or CMDB data is uploaded.
 The Vulnerabilities tab exports the current assessment as PDF, CSV, or JSON:
 
 - **PDF:** a simple landscape A4 table with CI, assessment, CVE, severity,
-  CVSS, KEV, product/package, installed/mapped version, fixed version, and
-  status.
+  CVSS, KEV, product/package, installed/mapped version, fixed version, status,
+  and risk band/score.
 - **CSV:** one row per active match (agent or product) plus one row for each
-  no-match or unassessed CI. Columns include `vendor`, `cpe`, `cwe`, `aliases`,
-  and `euvd_id` alongside package, source package, fixed version, severity,
-  enrichment, and evidence fields. Cells beginning with spreadsheet formula
-  characters are neutralized.
-- **JSON:** summary counts, feed source status, all CIs with assessment,
-  reason, product mapping, and agent metadata, and all active matches with
-  advisory/package/vendor/CPE/CWE/alias/SSVC/EUVD/fixed-version/enrichment
-  fields. Product and Windows matches now carry `fixed_version` when NVD
-  provides a `versionEndExcluding`/`versionEndIncluding` boundary.
+  no-match or unassessed CI, and handled CIs with their matches. Columns include
+  `vendor`, `cpe`, `cwe`, `aliases`, `euvd_id`, fixed version, severity,
+  enrichment, evidence, plus schema v14 columns `risk_score`, `risk_band`,
+  `ci_criticality`, `ci_environment`, `ci_business_service`, `ci_exposure`,
+  `owner`, `justification`, `mitigation`, `expires_at`, `vendor_status`,
+  `vendor_status_source`, and `vendor_status_note`. Cells beginning with
+  spreadsheet formula characters are neutralized.
+- **JSON:** summary counts (including `handled_ci_count`), feed source status,
+  all CIs with assessment, reason, product mapping, and agent metadata, and all
+  active matches with advisory/package/vendor/CPE/CWE/alias/SSVC/EUVD/
+  fixed-version/enrichment plus risk, CI context, accepted-risk, and vendor/VEX
+  status fields. Product, Windows, and Flatpak/Snap matches carry
+  `fixed_version` when NVD provides a `versionEndExcluding`/
+  `versionEndIncluding` boundary.
 
 In desktop-local mode the report is saved through the normal file dialog. In
 server mode authenticated users download it from
@@ -525,21 +603,27 @@ format used.
 
 ## Relevant database tables
 
-Schema v13 is current. Schema v9 added the vulnerability tables and agent
+Schema v14 is current. Schema v9 added the vulnerability tables and agent
 source-package columns; v10 added CI product match tables; v11 added advisory
 enrichment columns (`cwe_json`, `ssvc_json`, `aliases_json`, `euvd_id`,
 `enrichment_json`), the `cve_enrichment` cache table, and seeded CPE fields on
 Router, Switch, and Firewall CI types; v12 added
-`cve_product_matches.fixed_version` for NVD-derived fixed versions; v13 adds
-the `vendor_wont_fix` match status, rebuilds the match status constraints while
-preserving rows and event history, and adds `cve_dispositions` for CVE-level
-bulk triage inheritance. Windows OS/application matching uses `cve_matches`
-with `package_source='windows'` and `source_id='nvd-cpe'`.
+`cve_product_matches.fixed_version` for NVD-derived fixed versions; v13 added
+the `vendor_wont_fix` match status, rebuilt match constraints, and added
+CVE-level bulk triage dispositions; v14 adds the `accepted_risk` status,
+owner/justification/mitigation/expiry and vendor-status columns on both match
+tables and dispositions, rebuilds those tables while preserving rows/events,
+and adds `cve_posture_history` and `cve_vex_statements`. Windows
+OS/application matching uses `cve_matches` with `package_source='windows'` and
+`source_id='nvd-cpe'`; Flatpak/Snap NVD matches use their collected source
+values.
 
 - `cve_sources`, `cve_advisories`, `cve_matches`, `cve_match_events`
-- `cve_product_matches` (including `fixed_version`), `cve_product_match_events`
-- `cve_dispositions` (CVE-level bulk triage disposition inherited by new matches)
+- `cve_product_matches` (including `fixed_version`, triage and vendor metadata), `cve_product_match_events`
+- `cve_dispositions` (CVE-level bulk triage disposition and accepted-risk metadata inherited by new matches)
 - `cve_enrichment` (per-CVE/source cache with `ok` or `not_found` status)
+- `cve_posture_history` (posture snapshots for trend chart/table)
+- `cve_vex_statements` (imported OpenVEX/CSAF statements and provenance)
 - `agent_apps.source_package` / `agent_apps.source_version`
 
 See [`data-model.md`](data-model.md) for the full schema.
@@ -550,16 +634,22 @@ See [`data-model.md`](data-model.md) for the full schema.
 pending/staleness, status/audit/history transitions, coverage assessment,
 product mapping attributes and CPE aliases (including UniFi UDM/Dream Machine
 and OPNsense), product match import and incremental/full stale resolution,
-CSV/JSON/PDF exports, PDF pagination, schema v11/v12/v13 migration with
-preserved match-event history, bulk `vendor_wont_fix` disposition/handled
-assessment and inheritance, and error handling. `tests/test_api.c` covers the
-CVE API (including bulk status routing), enrichment pending method, and export
-methods. Server Go tests cover Debian/RPM/CPE version ordering, CVSS
-scoring, OVAL/OSV/Fedora/Kali/NVD/CVE List/EUVD/GitHub parser and matching
-fixtures, new OSV ecosystem targets (AlmaLinux, Rocky Linux, SUSE, openSUSE),
+risk scoring and sort order, accepted-risk validation/expiry auto-reopen,
+fixed-version reopen and disposition clearing, posture history capture/trends,
+OpenVEX/CSAF ingestion, CSV/JSON/PDF exports with schema v14 fields, PDF
+pagination, real v13→v14 migration with preserved match rows/events/dispositions,
+bulk `vendor_wont_fix` disposition/handled assessment and inheritance, and
+error handling. `tests/test_api.c` covers the CVE API (including bulk status
+routing, history capture/list, VEX import, risk expiry, and filtered enrichment
+pending), and export methods. Server Go tests cover Debian/RPM/CPE version
+ordering, CVSS scoring, OVAL/OSV/Fedora/Kali/NVD/CVE List/EUVD/GitHub parser
+and matching fixtures, new OSV ecosystem targets (AlmaLinux, Rocky Linux, SUSE,
+openSUSE), Ubuntu CVE vendor-status mapping, Flatpak/Snap NVD app mappings,
 Windows OS/application NVD CPE mapping and fixed-version tests, target
 detection, product mapping normalization/aliases/fingerprinting, and report
-route validation.
+route validation. Agent Go tests cover Flatpak/Snap list parsers, dpkg/RPM
+parsers, user-hive filtering, config permissions, enrollment/report contract,
+and token validation.
 
 Optional live Go tests are skipped unless the environment variables are set:
 

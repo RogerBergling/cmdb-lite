@@ -31,6 +31,12 @@ func cleanText(value string, max int) string {
 	return strings.TrimSpace(value[:max])
 }
 
+func isUserHiveSID(name string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(name))
+	return strings.HasPrefix(upper, "S-") &&
+		!strings.HasSuffix(upper, "_CLASSES")
+}
+
 func normalizedArchitecture(goarch string) string {
 	switch goarch {
 	case "amd64":

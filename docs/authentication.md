@@ -157,9 +157,10 @@ v7 added the IP planner tables, schema v8 added multi-port IP records and the
 network-CI link, schema v9 added vulnerability assessment tables and agent
 source package fields, schema v10 added CI product match tables, schema v11
 added advisory enrichment fields, lookup caching, and seeded CPE fields, schema
-v12 added product-match fixed versions, and schema v13 adds vendor-disposition
-statuses and CVE-level bulk triage, but user accounts remain one JSON document
-in the existing `app_meta` table under the key `auth.state`:
+v12 added product-match fixed versions, schema v13 added vendor-disposition
+statuses and CVE-level bulk triage, and schema v14 adds accepted-risk/vendor
+metadata, posture history, and VEX statements, but user accounts remain one
+JSON document in the existing `app_meta` table under the key `auth.state`:
 
 ```json
 {

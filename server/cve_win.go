@@ -24,6 +24,7 @@ type cveWindowsMapping struct {
 	PackageName    string
 	PackageVersion string
 	SourcePackage  string
+	PackageSource  string
 	Vendor         string
 	Product        string
 	Version        string
@@ -238,6 +239,7 @@ func windowsOSMapping(agent cveAgent) (cveWindowsMapping, bool) {
 		Product:        product,
 		Version:        version,
 		TargetHW:       windowsTargetHW(agent.Architecture),
+		PackageSource:  cveWindowsPackageSource,
 		IsOS:           true,
 	}, true
 }
@@ -410,6 +412,48 @@ func windowsAppMappings(agent cveAgent) []cveWindowsMapping {
 				Product:        candidate.Product,
 				Version:        cveLimit(version, 255),
 				TargetHW:       arch,
+				PackageSource:  cveWindowsPackageSource,
+			})
+		}
+	}
+	return result
+}
+
+func linuxDesktopAppMappings(agent cveAgent) []cveWindowsMapping {
+	if isWindowsAgent(agent) || agent.ID == "" {
+		return nil
+	}
+	var result []cveWindowsMapping
+	for i := range agent.Apps {
+		app := &agent.Apps[i]
+		source := strings.ToLower(strings.TrimSpace(app.Source))
+		if source != "flatpak" && source != "snap" {
+			continue
+		}
+		if strings.TrimSpace(app.Key) == "" || strings.TrimSpace(app.Name) == "" {
+			continue
+		}
+		candidates, version := windowsAppCandidates(app)
+		if len(candidates) == 0 || version == "" {
+			continue
+		}
+		arch := windowsTargetHW(app.Architecture)
+		if arch == "" {
+			arch = windowsTargetHW(agent.Architecture)
+		}
+		for _, candidate := range candidates {
+			result = append(result, cveWindowsMapping{
+				SubjectKey:     source + "\x00" + agent.ID + "\x00" + app.Key,
+				AgentID:        agent.ID,
+				AppKey:         app.Key,
+				PackageName:    cveLimit(app.Name, 255),
+				PackageVersion: cveLimit(version, 255),
+				SourcePackage:  candidate.Vendor + "/" + candidate.Product,
+				PackageSource:  source,
+				Vendor:         candidate.Vendor,
+				Product:        candidate.Product,
+				Version:        cveLimit(version, 255),
+				TargetHW:       arch,
 			})
 		}
 	}
@@ -421,6 +465,7 @@ func buildWindowsMappings(agents []cveAgent) []cveWindowsMapping {
 	for i := range agents {
 		agent := agents[i]
 		if !isWindowsAgent(agent) {
+			result = append(result, linuxDesktopAppMappings(agent)...)
 			continue
 		}
 		if mapping, ok := windowsOSMapping(agent); ok {

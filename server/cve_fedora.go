@@ -263,20 +263,24 @@ func fedoraMatchUpdateInfo(reader io.Reader, sourceID string, agents []cveAgent,
 							existing.FixedVersion = fixed
 							existing.Evidence = cveLimit(evidence, 1023)
 							existing.Confidence = "high"
+							existing.VendorStatus = fixedVendorStatus(fixed)
+							existing.VendorStatusSource = sourceID
 						}
 						continue
 					}
 					match := &cveMatch{
-						CVEID:          cveID,
-						AgentID:        app.AgentID,
-						AppKey:         app.AppKey,
-						PackageName:    packageName,
-						PackageVersion: app.Version,
-						PackageSource:  "rpm",
-						FixedVersion:   fixed,
-						Confidence:     "high",
-						Evidence:       cveLimit(evidence, 1023),
-						SourceID:       sourceID,
+						CVEID:              cveID,
+						AgentID:            app.AgentID,
+						AppKey:             app.AppKey,
+						PackageName:        packageName,
+						PackageVersion:     app.Version,
+						PackageSource:      "rpm",
+						FixedVersion:       fixed,
+						Confidence:         "high",
+						Evidence:           cveLimit(evidence, 1023),
+						SourceID:           sourceID,
+						VendorStatus:       fixedVendorStatus(fixed),
+						VendorStatusSource: sourceID,
 					}
 					matches[key] = match
 					*order = append(*order, key)

@@ -1,12 +1,17 @@
 # Data model
 
 The database is a single SQLCipher file. All tables live in the same encrypted
-file. Schema version 13 is created and migrated by `src/core/schema.c`.
+file. Schema version 14 is created and migrated by `src/core/schema.c`.
 
-Schema v13 adds the `vendor_wont_fix` match status, rebuilds
-`cve_matches`/`cve_product_matches` status constraints while preserving rows and
-event history, adds `cve_dispositions` for CVE-level bulk triage, and makes
-non-actionable statuses produce the `handled` CI assessment. Schema v12 added
+Schema v14 adds the `accepted_risk` match status and triage metadata columns
+(`owner`, `justification`, `mitigation`, `expires_at`) plus vendor-status columns
+(`vendor_status`, `vendor_status_source`, `vendor_status_note`) to agent and
+product matches and dispositions, rebuilds those tables while preserving rows,
+dispositions, and event history, and adds `cve_posture_history` and
+`cve_vex_statements`. Schema v13 adds the `vendor_wont_fix` match status,
+rebuilds `cve_matches`/`cve_product_matches` status constraints while preserving
+rows and event history, adds `cve_dispositions` for CVE-level bulk triage, and
+makes non-actionable statuses produce the `handled` CI assessment. Schema v12 added
 `fixed_version` to `cve_product_matches` for NVD-derived fixed versions. Schema
 v11 added advisory enrichment columns (`cwe_json`, `ssvc_json`, `aliases_json`,
 `euvd_id`, `enrichment_json`), the `cve_enrichment` lookup cache table, and
@@ -31,7 +36,7 @@ Key/value application metadata stored inside the encrypted database.
 
 | Key | Meaning |
 |---|---|
-| `schema_version` | Integer schema version; currently `13`. |
+| `schema_version` | Integer schema version; currently `14`. |
 | `created_at` | Database creation timestamp (UTC). |
 | `app_version` | Application version that created/updated the schema. |
 | `ui.theme` | Optional `system`, `light`, or `dark` preference. |
@@ -182,12 +187,13 @@ UUID and may carry a relationship type; connecting nodes creates a real row in
 
 ## Authentication state
 
-Server-mode accounts do **not** add a schema version. Schema v13 keeps the same
+Server-mode accounts do **not** add a schema version. Schema v14 keeps the same
 `auth.state` JSON document in the existing `app_meta` table (schema v9 added
 vulnerability tables and source-package columns, schema v10 added product match
 tables, schema v11 added advisory enrichment and lookup caching, schema v12
-added product fixed versions, and schema v13 adds bulk triage dispositions and
-additional match statuses):
+added product fixed versions, schema v13 added bulk triage dispositions and
+additional match statuses, and schema v14 adds accepted-risk metadata, vendor
+statuses, posture history, and VEX/CSAF statements):
 
 | Key | Contents |
 |---|---|
@@ -399,9 +405,10 @@ masks must have contiguous one bits.
 
 ## Vulnerability assessment
 
-Schema v13 stores normalized vulnerability feeds, advisories, package and
+Schema v14 stores normalized vulnerability feeds, advisories, package and
 product matches, match history, advisory enrichment, NVD product fixed
-versions, and CVE-level triage dispositions in the same encrypted database.
+versions, CVE-level triage dispositions, accepted-risk metadata, vendor/VEX
+statuses, and posture history snapshots in the same encrypted database.
 Windows OS/application matches are stored in `cve_matches` with
 `package_source='windows'` and source `nvd-cpe`. See
 [`vulnerabilities.md`](vulnerabilities.md) for sources, matching, coverage,
@@ -413,8 +420,8 @@ Latest status for each normalized feed source.
 
 | Column | Type | Notes |
 |---|---|---|
-| `id` | TEXT | Primary key, for example `ubuntu:24.04`, `debian:bookworm`, `redhat:9`, `almalinux:9`, `rocky:9`, `suse:15.3`, `opensuse:15.6`, `kali:rolling`, `fedora:45`, `nvd-cpe`, `cve-list`, `cisa-vulnrichment`, `osv-dev`, `github-advisory`, `euvd`, `cisa-kev`, `first-epss`. |
-| `name`, `kind`, `url` | TEXT | Display metadata, source kind (`ubuntu-oval`, `debian-oval`, `redhat-osv`, `almalinux-osv`, `rocky-osv`, `suse-osv`, `opensuse-osv`, `debian-tracker-kali`, `fedora-updateinfo`, `nvd-cpe`, `cvelist-v5`, `cisa-vulnrichment`, `osv-api`, `github-advisory`, `euvd`, `kev`, `epss`), and public HTTPS feed URL. |
+| `id` | TEXT | Primary key, for example `ubuntu:24.04`, `debian:bookworm`, `redhat:9`, `almalinux:9`, `rocky:9`, `suse:15.3`, `opensuse:15.6`, `kali:rolling`, `fedora:45`, `nvd-cpe`, `cve-list`, `cisa-vulnrichment`, `osv-dev`, `github-advisory`, `euvd`, `ubuntu-cve`, `cisa-kev`, `first-epss`. |
+| `name`, `kind`, `url` | TEXT | Display metadata, source kind (`ubuntu-oval`, `debian-oval`, `redhat-osv`, `almalinux-osv`, `rocky-osv`, `suse-osv`, `opensuse-osv`, `debian-tracker-kali`, `fedora-updateinfo`, `nvd-cpe`, `cvelist-v5`, `cisa-vulnrichment`, `osv-api`, `github-advisory`, `euvd`, `ubuntu-cve-status`, `kev`, `epss`), and public HTTPS feed URL. |
 | `status` | TEXT | `ok`, `error`, or an initial value until synced. |
 | `last_error` | TEXT | Bounded failure detail from the latest sync. |
 | `last_sync_at`, `last_modified` | TEXT | Sync timestamp and upstream `Last-Modified` when supplied. |
@@ -458,17 +465,28 @@ inactive matches preserve history.
 | `agent_id` | TEXT | FK to `agents.id`, cascade delete. |
 | `app_key` | TEXT | Application key from the agent report. |
 | `package_name`, `package_version` | TEXT | Installed package matched. |
-| `package_source` | TEXT | `deb`, `rpm`, `windows` (Windows OS/application NVD CPE matches), or `cpe` for product-match rows from `cve_product_matches`. |
+| `package_source` | TEXT | `deb`, `rpm`, `windows` (Windows OS/application NVD CPE matches), `flatpak`, `snap`, or `cpe` for product-match rows from `cve_product_matches`. |
 | `source_package` | TEXT | Debian/Kali source package where applicable. |
 | `fixed_version` | TEXT | Derived fixed version; for NVD CPE matches this uses `versionEndExcluding` (or `> versionEndIncluding`), empty when NVD/other sources do not list one. |
 | `confidence` | TEXT | `high` or `medium`. |
 | `evidence` | TEXT | Human-readable version comparison or range evidence. |
-| `status` | TEXT | `open`, `acknowledged`, `vendor_wont_fix`, `false_positive`, `ignored`, or `resolved`. Non-actionable statuses (`vendor_wont_fix`, `false_positive`, `ignored`, `resolved`) do not keep a CI in the Affected assessment. |
+| `status` | TEXT | `open`, `acknowledged`, `accepted_risk`, `vendor_wont_fix`, `false_positive`, `ignored`, or `resolved`. Non-actionable statuses (`accepted_risk`, `vendor_wont_fix`, `false_positive`, `ignored`, `resolved`) do not keep a CI in the Affected assessment. |
 | `active` | INTEGER | `1` while present in the latest successful sync. |
 | `note` | TEXT | Analyst note from the latest status change. |
+| `owner`, `justification`, `mitigation`, `expires_at` | TEXT | Schema v14 accepted-risk metadata; expiry auto-reopens the match to `open`. |
+| `vendor_status`, `vendor_status_source`, `vendor_status_note` | TEXT | Schema v14 vendor/VEX status metadata (`fixed`, `no_fix_yet`, `will_not_fix`, `not_affected`, `under_investigation`, `affected`, `unknown`), source (`ubuntu-cve`, feed ID, CI, or `vex:<name>`), and bounded note. |
 | `first_seen_at`, `last_seen_at`, `updated_at` | TEXT | ISO 8601 UTC. |
 
 Unique key: `(cve_id, source_id, agent_id, app_key)`.
+
+Schema v14 match rows also carry `owner`, `justification`, `mitigation`, and
+`expires_at` for accepted-risk triage, plus `vendor_status`
+(`fixed`, `no_fix_yet`, `will_not_fix`, `not_affected`, `under_investigation`,
+`affected`, or `unknown`), `vendor_status_source`, and `vendor_status_note`.
+The `accepted_risk` status is non-actionable, requires owner/justification/expiry
+on write, and auto-reopens to `open` after `expires_at`; fixed-version arrival
+reopens `vendor_wont_fix`, `accepted_risk`, and `ignored` matches and clears the
+inherited disposition.
 
 ### `cve_match_events`
 
@@ -482,7 +500,7 @@ Append-only status and lifecycle history for each agent match.
 | `actor` | TEXT | `system:cve-sync` or the authenticated username. |
 | `old_status`, `new_status` | TEXT | Status transition. |
 | `note` | TEXT | Optional analyst note. |
-| `event_type` | TEXT | `imported`, `status`, `resolved`, `reopened`, or `reappeared`. |
+| `event_type` | TEXT | `imported`, `status`, `resolved`, `reopened`, `reappeared`, or `expired`. |
 
 ### `cve_product_matches`
 
@@ -502,9 +520,11 @@ linked to an agent.
 | `fixed_version` | TEXT | NVD-derived fixed version (schema v12): `versionEndExcluding`, `> versionEndIncluding`, or empty when the criteria provide no boundary. |
 | `confidence` | TEXT | `high` for exact/range criteria, `medium` for unbounded wildcard matches. |
 | `evidence` | TEXT | CPE criteria, range detail, and mapped version evidence. |
-| `status` | TEXT | `open`, `acknowledged`, `vendor_wont_fix`, `false_positive`, `ignored`, or `resolved`. Non-actionable statuses do not keep a CI in the Affected assessment. |
+| `status` | TEXT | `open`, `acknowledged`, `accepted_risk`, `vendor_wont_fix`, `false_positive`, `ignored`, or `resolved`. Non-actionable statuses do not keep a CI in the Affected assessment. |
 | `active` | INTEGER | `1` while present in the latest successful sync or incremental scope result. |
 | `note` | TEXT | Analyst note from the latest status change. |
+| `owner`, `justification`, `mitigation`, `expires_at` | TEXT | Schema v14 accepted-risk metadata copied from dispositions or analyst updates. |
+| `vendor_status`, `vendor_status_source`, `vendor_status_note` | TEXT | Schema v14 vendor/VEX status metadata. |
 | `first_seen_at`, `last_seen_at`, `updated_at` | TEXT | ISO 8601 UTC. |
 
 Unique key: `(cve_id, source_id, ci_id, product_key)`.
@@ -522,21 +542,23 @@ history API merges these rows with `cve_match_events`.
 | `actor` | TEXT | `system:cve-sync` or the authenticated username. |
 | `old_status`, `new_status` | TEXT | Status transition. |
 | `note` | TEXT | Optional analyst note. |
-| `event_type` | TEXT | `imported`, `status`, `resolved`, `reopened`, or `reappeared`. |
+| `event_type` | TEXT | `imported`, `status`, `resolved`, `reopened`, `reappeared`, or `expired`. |
 
 ### `cve_dispositions`
 
-CVE-level bulk triage disposition (schema v13) written by the bulk CVE status
-action. Newly imported matches and reopened resolved matches inherit this
-status and note, so marking a permanently unfixed CVE as `vendor_wont_fix`
-applies to future hosts as well as current ones. Setting the bulk status to
-`open` deletes the row.
+CVE-level bulk triage disposition (schema v13, extended in schema v14) written
+by the bulk CVE status action. Newly imported matches and reopened resolved
+matches inherit this status, note, and accepted-risk metadata, so marking a
+permanently unfixed CVE as `vendor_wont_fix` or accepting its risk applies to
+future hosts as well as current ones. Setting the bulk status to `open` deletes
+the row.
 
 | Column | Type | Notes |
 |---|---|---|
 | `cve_id` | TEXT | Primary key; FK to `cve_advisories.cve_id`, cascade delete. |
-| `status` | TEXT | Analyst disposition inherited by new matches (`vendor_wont_fix`, `acknowledged`, `false_positive`, `ignored`, or `resolved`; `open` rows are not stored). |
+| `status` | TEXT | Analyst disposition inherited by new matches (`accepted_risk`, `vendor_wont_fix`, `acknowledged`, `false_positive`, `ignored`, or `resolved`; `open` rows are not stored). |
 | `note` | TEXT | Bounded analyst note copied into inherited matches and history. |
+| `owner`, `justification`, `mitigation`, `expires_at` | TEXT | Schema v14 accepted-risk metadata copied to inherited matches; `expires_at` is `YYYY-MM-DD` and required when status is `accepted_risk`. |
 | `actor` | TEXT | Actor that last applied the bulk disposition. |
 | `updated_at` | TEXT | ISO 8601 UTC. |
 
@@ -552,6 +574,49 @@ previously failed lookups.
 | `source_id` | TEXT | Enrichment source ID (`cve-list`, `cisa-vulnrichment`, `osv-dev`, `github-advisory`, `euvd`); part of the primary key. |
 | `status` | TEXT | `ok` when data was found/applied, or `not_found` when the public source had no record. |
 | `fetched_at` | TEXT | ISO 8601 UTC lookup timestamp; rows older than 7 days are refreshed for active matched CVEs. |
+
+### `cve_posture_history`
+
+Append-only vulnerability posture snapshots (schema v14), captured after each
+server feed sync and on demand. The UI renders the latest 200 snapshots as a
+trend chart and table so operators can see actionable findings, handled
+findings, affected/handled CIs, KEV, risk counts, and total risk score improve
+after patching or triage.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | INTEGER | Auto-increment primary key. |
+| `captured_at` | TEXT | ISO 8601 UTC capture time. |
+| `trigger` | TEXT | Bounded trigger label (`sync`, `manual`, `import`, etc.). |
+| `total_cis`, `affected_cis`, `handled_cis`, `no_matches_cis`, `unassessed_cis` | INTEGER | CI assessment counts at capture time. |
+| `active_matches`, `actionable_matches`, `handled_matches` | INTEGER | Active match counts split by actionable (`open`/`acknowledged`) versus non-actionable statuses. |
+| `critical_matches`, `high_matches`, `medium_matches`, `low_matches`, `unknown_matches` | INTEGER | Active match severity counts. |
+| `kev_matches` | INTEGER | Active matches with KEV set. |
+| `critical_risk_matches`, `high_risk_matches` | INTEGER | Actionable matches in the critical/high risk bands. |
+| `risk_score` | INTEGER | Sum of computed risk scores for actionable active matches. |
+
+Index: `captured_at`.
+
+### `cve_vex_statements`
+
+Imported OpenVEX and CSAF VEX statements (schema v14) retained for provenance.
+When a statement matches active agent/product matches for its CVE, the match's
+vendor-status columns are updated with `vendor_status_source` set to
+`vex:<source_name>`.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | TEXT | UUID primary key. |
+| `cve_id` | TEXT | CVE identifier from the statement. |
+| `source_name`, `document_id` | TEXT | Import source label and document identifier. |
+| `product_id` | TEXT | Product identifier or matched product string (`*` for all). |
+| `status` | TEXT | Normalized OpenVEX/CSAF status (`not_affected`, `affected`, `fixed`, `under_investigation`). |
+| `justification`, `action_statement`, `timestamp` | TEXT | Statement metadata. |
+| `imported_at` | TEXT | ISO 8601 UTC import time. |
+
+Unique key: `(cve_id, source_name, document_id, product_id, status)`; re-import
+updates statement metadata and re-applies vendor status to active matches.
+Index: `cve_id`.
 
 ## `audit_log`
 
@@ -599,6 +664,8 @@ cve_product_matches 1 ─── n cve_product_match_events
 cve_sources 1 ─── n cve_product_matches
 cve_advisories 1 ─── 0..1 cve_dispositions
 cve_advisories 1 ─── n cve_enrichment
+cve_posture_history (snapshots, independent)
+cve_vex_statements (imported VEX/CSAF provenance, keyed by CVE/status)
 ```
 
 ## Multi-user architecture

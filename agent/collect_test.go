@@ -77,3 +77,16 @@ func TestNormalizeServerURL(t *testing.T) {
 		t.Fatal("URL credentials accepted")
 	}
 }
+
+func TestIsUserHiveSID(t *testing.T) {
+	for _, sid := range []string{"S-1-5-21-1000", "s-1-5-18"} {
+		if !isUserHiveSID(sid) {
+			t.Fatalf("SID %q rejected", sid)
+		}
+	}
+	for _, name := range []string{".DEFAULT", "S-1-5-21-1000_Classes", "template"} {
+		if isUserHiveSID(name) {
+			t.Fatalf("non-user hive %q accepted", name)
+		}
+	}
+}

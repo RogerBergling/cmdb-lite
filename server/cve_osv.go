@@ -434,20 +434,24 @@ func osvMatchArchive(archive []byte, sourceID string, agents []cveAgent,
 									existing.FixedVersion = fixedVersion
 									existing.Evidence = cveLimit(evidence, 1023)
 									existing.Confidence = "high"
+									existing.VendorStatus = fixedVendorStatus(fixedVersion)
+									existing.VendorStatusSource = sourceID
 								}
 								continue
 							}
 							match := &cveMatch{
-								CVEID:          cveID,
-								AgentID:        app.AgentID,
-								AppKey:         app.AppKey,
-								PackageName:    app.Name,
-								PackageVersion: app.Version,
-								PackageSource:  "rpm",
-								FixedVersion:   fixedVersion,
-								Confidence:     "high",
-								Evidence:       cveLimit(evidence, 1023),
-								SourceID:       sourceID,
+								CVEID:              cveID,
+								AgentID:            app.AgentID,
+								AppKey:             app.AppKey,
+								PackageName:        app.Name,
+								PackageVersion:     app.Version,
+								PackageSource:      "rpm",
+								FixedVersion:       fixedVersion,
+								Confidence:         "high",
+								Evidence:           cveLimit(evidence, 1023),
+								SourceID:           sourceID,
+								VendorStatus:       fixedVendorStatus(fixedVersion),
+								VendorStatusSource: sourceID,
 							}
 							matches[key] = match
 							*order = append(*order, key)
@@ -487,20 +491,24 @@ func osvMatchArchive(archive []byte, sourceID string, agents []cveAgent,
 							existing.FixedVersion = fixed
 							existing.Evidence = evidence
 							existing.Confidence = confidence
+							existing.VendorStatus = fixedVendorStatus(fixed)
+							existing.VendorStatusSource = sourceID
 						}
 						continue
 					}
 					match := &cveMatch{
-						CVEID:          cveID,
-						AgentID:        app.AgentID,
-						AppKey:         app.AppKey,
-						PackageName:    app.Name,
-						PackageVersion: app.Version,
-						PackageSource:  "rpm",
-						FixedVersion:   fixed,
-						Confidence:     confidence,
-						Evidence:       cveLimit(evidence, 1023),
-						SourceID:       sourceID,
+						CVEID:              cveID,
+						AgentID:            app.AgentID,
+						AppKey:             app.AppKey,
+						PackageName:        app.Name,
+						PackageVersion:     app.Version,
+						PackageSource:      "rpm",
+						FixedVersion:       fixed,
+						Confidence:         confidence,
+						Evidence:           cveLimit(evidence, 1023),
+						SourceID:           sourceID,
+						VendorStatus:       fixedVendorStatus(fixed),
+						VendorStatusSource: sourceID,
 					}
 					matches[key] = match
 					*order = append(*order, key)

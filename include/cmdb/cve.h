@@ -26,6 +26,11 @@ extern "C" {
 #define CMDB_CVE_VERSION_LEN 256
 #define CMDB_CVE_EVIDENCE_LEN 1024
 #define CMDB_CVE_NOTE_LEN 1024
+#define CMDB_CVE_OWNER_LEN 128
+#define CMDB_CVE_TRIAGE_TEXT_LEN 1024
+#define CMDB_CVE_DATE_LEN 16
+#define CMDB_CVE_VENDOR_STATUS_LEN 32
+#define CMDB_CVE_VENDOR_SOURCE_LEN 64
 #define CMDB_CVE_CPE_LEN 512
 #define CMDB_CVE_CWE_LEN 2048
 #define CMDB_CVE_ALIASES_LEN 4096
@@ -85,10 +90,55 @@ typedef struct {
   char status[CMDB_CVE_STATUS_LEN];
   int active;
   char note[CMDB_CVE_NOTE_LEN];
+  char owner[CMDB_CVE_OWNER_LEN];
+  char justification[CMDB_CVE_TRIAGE_TEXT_LEN];
+  char mitigation[CMDB_CVE_TRIAGE_TEXT_LEN];
+  char expires_at[CMDB_CVE_DATE_LEN];
+  char vendor_status[CMDB_CVE_VENDOR_STATUS_LEN];
+  char vendor_status_source[CMDB_CVE_VENDOR_SOURCE_LEN];
+  char vendor_status_note[CMDB_CVE_NOTE_LEN];
+  char criticality[32];
+  char environment[64];
+  char business_service[CMDB_CVE_PACKAGE_LEN];
+  char exposure[64];
+  int risk_score;
+  char risk_band[16];
   char first_seen_at[CMDB_CVE_TIMESTAMP_LEN];
   char last_seen_at[CMDB_CVE_TIMESTAMP_LEN];
   char updated_at[CMDB_CVE_TIMESTAMP_LEN];
 } cmdb_cve_match_t;
+
+typedef struct {
+  const char *status;
+  const char *note;
+  const char *owner;
+  const char *justification;
+  const char *mitigation;
+  const char *expires_at;
+} cmdb_cve_triage_t;
+
+typedef struct {
+  long long id;
+  char captured_at[CMDB_CVE_TIMESTAMP_LEN];
+  char trigger[32];
+  size_t total_cis;
+  size_t affected_cis;
+  size_t handled_cis;
+  size_t no_matches_cis;
+  size_t unassessed_cis;
+  size_t active_matches;
+  size_t actionable_matches;
+  size_t handled_matches;
+  size_t critical_matches;
+  size_t high_matches;
+  size_t medium_matches;
+  size_t low_matches;
+  size_t unknown_matches;
+  size_t kev_matches;
+  size_t critical_risk_matches;
+  size_t high_risk_matches;
+  long long risk_score;
+} cmdb_cve_history_t;
 
 typedef struct {
   char cve_id[CMDB_CVE_ID_LEN];
@@ -170,14 +220,37 @@ int cmdb_cve_enrichment_pending(cmdb_db_t *db, const char *source_id,
                                 const char *stale_before, size_t limit,
                                 cmdb_cve_enrichment_pending_t **out,
                                 size_t *count, cmdb_error_t *err);
+int cmdb_cve_enrichment_pending_filtered(cmdb_db_t *db, const char *source_id,
+                                         const char *match_prefix,
+                                         const char *stale_before,
+                                         size_t limit,
+                                         cmdb_cve_enrichment_pending_t **out,
+                                         size_t *count, cmdb_error_t *err);
 void cmdb_cve_enrichment_pending_free(cmdb_cve_enrichment_pending_t *items);
 
 int cmdb_cve_match_set_status(cmdb_db_t *db, const char *match_id,
                               const char *status, const char *note,
                               cmdb_error_t *err);
+int cmdb_cve_match_set_triage(cmdb_db_t *db, const char *match_id,
+                              const cmdb_cve_triage_t *triage,
+                              cmdb_error_t *err);
 int cmdb_cve_set_cve_status(cmdb_db_t *db, const char *cve_id,
                             const char *status, const char *note,
                             size_t *updated, cmdb_error_t *err);
+int cmdb_cve_set_cve_triage(cmdb_db_t *db, const char *cve_id,
+                            const cmdb_cve_triage_t *triage,
+                            size_t *updated, cmdb_error_t *err);
+int cmdb_cve_expire_risks(cmdb_db_t *db, const char *today,
+                          size_t *expired, cmdb_error_t *err);
+int cmdb_cve_history_capture(cmdb_db_t *db, const char *trigger,
+                             cmdb_error_t *err);
+int cmdb_cve_history_list(cmdb_db_t *db, size_t limit,
+                          cmdb_cve_history_t **out, size_t *count,
+                          cmdb_error_t *err);
+void cmdb_cve_history_free(cmdb_cve_history_t *items);
+int cmdb_cve_import_vex(cmdb_db_t *db, const char *content,
+                        const char *source_name, size_t *statements,
+                        size_t *matches_updated, cmdb_error_t *err);
 int cmdb_cve_match_events(cmdb_db_t *db, const char *match_id,
                           cmdb_cve_event_t **out, size_t *count,
                           cmdb_error_t *err);

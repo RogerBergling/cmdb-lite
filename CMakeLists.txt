@@ -235,6 +235,7 @@ add_library(cmdb_core STATIC
   src/core/ci.c
   src/core/crypto.c
   src/core/cve.c
+  src/core/cve_vex.c
   src/core/db.c
   src/core/diagram.c
   src/core/drawio.c

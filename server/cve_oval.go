@@ -442,6 +442,8 @@ func ovalMatchSource(parsed *ovalParsed, sourceID, kind string, agents []cveAgen
 							existing.FixedVersion = fixed
 							existing.Evidence = evidence
 							existing.Confidence = check.Confidence
+							existing.VendorStatus = fixedVendorStatus(fixed)
+							existing.VendorStatusSource = sourceID
 						}
 						continue
 					}
@@ -463,17 +465,19 @@ func ovalMatchSource(parsed *ovalParsed, sourceID, kind string, agents []cveAgen
 						mergeCVEAdvisory(advisories, advisory)
 					}
 					match := &cveMatch{
-						CVEID:          cveID,
-						AgentID:        app.AgentID,
-						AppKey:         app.AppKey,
-						PackageName:    name,
-						PackageVersion: app.Version,
-						PackageSource:  "deb",
-						SourcePackage:  app.SourcePackage,
-						FixedVersion:   fixed,
-						Confidence:     check.Confidence,
-						Evidence:       cveLimit(evidence, 1023),
-						SourceID:       sourceID,
+						CVEID:              cveID,
+						AgentID:            app.AgentID,
+						AppKey:             app.AppKey,
+						PackageName:        name,
+						PackageVersion:     app.Version,
+						PackageSource:      "deb",
+						SourcePackage:      app.SourcePackage,
+						FixedVersion:       fixed,
+						Confidence:         check.Confidence,
+						Evidence:           cveLimit(evidence, 1023),
+						SourceID:           sourceID,
+						VendorStatus:       fixedVendorStatus(fixed),
+						VendorStatusSource: sourceID,
 					}
 					matches[key] = match
 					*order = append(*order, key)

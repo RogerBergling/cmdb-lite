@@ -146,12 +146,16 @@ msiexec /i .\dist-agent\cmdb-lite-agent-0.7.3-windows-x64.msi
 
 The agent writes `%ProgramData%\cmdb-lite\agent.json` with an ACL restricted to
 SYSTEM and Administrators, creates the `cmdb-agent` service, and starts it. It
-runs as `LocalSystem` because it reads the machine-wide uninstall registry.
+runs as `LocalSystem` because it reads the machine-wide uninstall registry and
+loaded per-user `HKEY_USERS` hives.
 
 For unattended deployment, pass `SERVER_URL` and `ENROLLMENT_TOKEN` as MSI
 properties. Those values can appear in MSI logs, so use a short-lived one-time
-token. See [`agent.md`](agent.md) for collection details, per-user app
-limitations, service management, and troubleshooting.
+token. The agent runs as `LocalSystem`, reads machine-wide 64/32-bit uninstall
+keys and loaded `HKEY_USERS` per-user uninstall hives, and feeds recognized
+applications into NVD CPE matching. Windows Store/Appx packages, running
+processes, and services remain out of scope. See [`agent.md`](agent.md) for
+collection details, service management, and troubleshooting.
 
 ## WebView2 behaviour
 

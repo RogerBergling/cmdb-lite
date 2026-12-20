@@ -15,14 +15,15 @@ endpoint instead of opening a local file dialog.
 | Full snapshot — JSON | CIs with attributes, relationships, timestamps, and the full IP plan. |
 | IP plan — CSV | One row per subnet/address or range with gateway, VLAN, network CI, assignment mode, CI, ports, hostname, and description. |
 | IP plan — JSON | Nested subnets with addresses, port arrays, and CI links. |
-| Vulnerability report — PDF | Simple landscape A4 table: CI, assessment, CVE, severity, CVSS, KEV, product/package, installed/mapped, fixed version, and status. |
-| Vulnerability report — CSV | One row per active agent or product match plus one no-match/unassessed coverage row per CI, including `vendor`, `cpe`, `cwe`, `aliases`, `euvd_id`, and derived `fixed_version` columns for package, product, and Windows matches. |
-| Vulnerability report — JSON | Summary counts, feed/source status, all CIs with assessment, product mapping, and agent metadata, and all active matches with advisory/package/vendor/CPE/CWE/alias/SSVC/EUVD/fixed-version/enrichment details. |
+| Vulnerability report — PDF | Simple landscape A4 table: CI, assessment, CVE, severity, CVSS, KEV, product/package, installed/mapped, fixed version, status, and risk band/score. |
+| Vulnerability report — CSV | One row per active agent or product match plus no-match/unassessed coverage rows and handled CIs with their matches, including `vendor`, `cpe`, `cwe`, `aliases`, `euvd_id`, derived `fixed_version`, risk/CI-context columns, accepted-risk metadata, and vendor-status columns for package, product, Windows, and Flatpak/Snap matches. |
+| Vulnerability report — JSON | Summary counts (including handled CIs), feed/source status, all CIs with assessment, product mapping, and agent metadata, and all active matches with advisory/package/vendor/CPE/CWE/alias/SSVC/EUVD/fixed-version/enrichment plus risk, CI context, accepted-risk, and vendor/VEX status details. |
 | HIBP Linux hosts — CSV | Linux CIs in the column layout used by HIBP host import. See [`hibp.md`](hibp.md). |
 
 Vulnerability reports cover every CI and the current active matches, including
-raw match statuses such as `vendor_wont_fix` and CI assessments such as
-`handled`; see [`vulnerabilities.md`](vulnerabilities.md) for matching scope and
+raw match statuses such as `accepted_risk` and `vendor_wont_fix`, vendor/VEX
+status metadata, accepted-risk ownership/expiry, risk scores/bands, and CI
+assessments such as `handled`; see [`vulnerabilities.md`](vulnerabilities.md) for matching scope and
 fields. In
 server mode the report route is
 `GET /api/v1/cve/report?format=pdf|csv|json` and requires an authenticated

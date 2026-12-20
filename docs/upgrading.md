@@ -44,26 +44,30 @@ wrong.
 
 ## Database compatibility
 
-The current source tree uses schema version 13. A v12 database opens with a
-migration that rebuilds `cve_matches` and `cve_product_matches` with the new
-`vendor_wont_fix` status in their constraints while preserving all match rows
-and match-event history, and creates the `cve_dispositions` table used for
-CVE-level bulk triage inheritance. A v11 database first receives v12, which adds
-`fixed_version` to `cve_product_matches` so existing NVD product findings show
-derived fixed versions after the next full NVD sync, and then v13. A v10
-database first receives v11, which adds advisory enrichment columns
-(`cwe_json`, `ssvc_json`, `aliases_json`, `euvd_id`, `enrichment_json`) to
-`cve_advisories`, creates the `cve_enrichment` lookup cache table, and seeds
-optional `cpe`, `cpe_vendor`, `cpe_product`, and `cpe_version` fields on the
-Router, Switch, and Firewall CI types, then v12/v13. A v9 database first
-receives the v10 migration (CI product match tables `cve_product_matches` and
-`cve_product_match_events`) and then v11/v12/v13. A v8 database receives v9
-first; v9 adds the vulnerability assessment tables (`cve_sources`,
-`cve_advisories`, `cve_matches`, and `cve_match_events`) and the agent
-`source_package` and `source_version` columns. Existing inventory,
-relationships, diagrams, scan, authentication, agent, IP plan, CVE, and audit
-data is preserved. A pre-migration backup is created and its path is shown after
-opening.
+The current source tree uses schema version 14. A v13 database opens with a
+migration that rebuilds `cve_matches`, `cve_product_matches`, and
+`cve_dispositions` to add the `accepted_risk` status plus owner/justification/
+mitigation/expiry and vendor-status metadata columns, preserving match rows,
+dispositions, and match-event history, and creates the `cve_posture_history`
+and `cve_vex_statements` tables. A v12 database first receives v13, which rebuilds
+`cve_matches` and `cve_product_matches` with the `vendor_wont_fix` status in
+their constraints while preserving all match rows and event history and creates
+`cve_dispositions` for CVE-level bulk triage inheritance, then v14. A v11
+database first receives v12, which adds `fixed_version` to
+`cve_product_matches` so existing NVD product findings show derived fixed
+versions after the next full NVD sync, and then v13/v14. A v10 database first
+receives v11, which adds advisory enrichment columns (`cwe_json`, `ssvc_json`,
+`aliases_json`, `euvd_id`, `enrichment_json`) to `cve_advisories`, creates the
+`cve_enrichment` lookup cache table, and seeds optional `cpe`, `cpe_vendor`,
+`cpe_product`, and `cpe_version` fields on the Router, Switch, and Firewall CI
+types, then v12/v13/v14. A v9 database first receives the v10 migration (CI
+product match tables `cve_product_matches` and `cve_product_match_events`) and
+then v11/v12/v13/v14. A v8 database receives v9 first; v9 adds the vulnerability
+assessment tables (`cve_sources`, `cve_advisories`, `cve_matches`, and
+`cve_match_events`) and the agent `source_package` and `source_version` columns.
+Existing inventory, relationships, diagrams, scan, authentication, agent, IP
+plan, CVE, disposition, history, and audit data is preserved. A pre-migration
+backup is created and its path is shown after opening.
 
 Existing agent application rows receive empty `source_package` and
 `source_version` values when upgrading from v8 or earlier. Update `cmdb-agent`
@@ -73,10 +77,15 @@ name and version. Product match tables, advisory enrichment fields, and NVD
 derived fixed versions are populated by the next sync runs. Existing
 `cve_advisories` rows receive default JSON values (`[]` for arrays and `{}` for
 objects) and an empty EUVD ID, and existing Router/Switch/Firewall types receive
-optional CPE fields; no custom fields or values are overwritten.
+optional CPE fields; no custom fields or values are overwritten. Existing v13
+matches and dispositions receive empty owner/justification/mitigation/expiry and
+vendor-status fields; the next sync fills vendor statuses and history captures
+posture snapshots. Update agents to collect Flatpak/Snap and per-user Windows
+applications.
 
-A v7 database first receives the v8 migration, then v9, v10, v11, v12, and v13
-(v13 adds `vendor_wont_fix`, rebuilds match constraints, and adds
+A v7 database first receives the v8 migration, then v9, v10, v11, v12, v13, and
+v14 (v14 adds accepted-risk metadata, vendor statuses, posture history, and VEX
+statements; v13 adds `vendor_wont_fix`, rebuilds match constraints, and adds
 `cve_dispositions`; v12 adds `cve_product_matches.fixed_version`; v11 adds the
 advisory enrichment columns, `cve_enrichment`, and seeded CPE fields; v10 adds
 `cve_product_matches` and `cve_product_match_events`; v9 adds the vulnerability
@@ -85,7 +94,7 @@ records (`ip_address_ports`) and an optional network CI link on subnets. The v8
 migration copies each existing non-zero IP `port` value into the new
 `ip_address_ports` table and clears the legacy column.
 
-A v6 database first receives the v7 IP planner tables, then v8–v13. A v5
+A v6 database first receives the v7 IP planner tables, then v8–v14. A v5
 database also receives the v6 agent host-fact migration. The v6 migration adds
 the agent IP address, serial number, CPU, memory, and kernel fields, and adds a
 `kernel_version` attribute to the seeded Linux Server, Windows Server, and
@@ -107,7 +116,7 @@ Backups already include `auth.state` and the agent tables; no additional
 authentication file is needed. Opening a server-managed database in local
 desktop mode bypasses application logins.
 
-Existing databases open on schema v13. Do not open the upgraded database with an
+Existing databases open on schema v14. Do not open the upgraded database with an
 older application; restore the pre-upgrade backup pair to roll back.
 
 v0.6.0 migrates the schema from version 3 to version 4. It adds relationship

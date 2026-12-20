@@ -932,6 +932,7 @@ typedef struct {
   cmdb_cve_source_t *sources;
   size_t source_count;
   size_t affected_count;
+  size_t handled_count;
   size_t no_match_count;
   size_t unassessed_count;
   size_t unlinked_match_count;
@@ -972,6 +973,8 @@ static int cve_report_load(cmdb_db_t *db, cve_report_data_t *data,
     const char *assessment = data->assessments[i].assessment;
     if (strcmp(assessment, "affected") == 0) {
       data->affected_count++;
+    } else if (strcmp(assessment, "handled") == 0) {
+      data->handled_count++;
     } else if (strcmp(assessment, "no_matches") == 0) {
       data->no_match_count++;
     } else {
@@ -1004,7 +1007,8 @@ static int cve_report_build_rows(const cve_report_data_t *data,
   for (i = 0; i < data->assessment_count; i++) {
     const cmdb_cve_ci_assessment_t *ci = &data->assessments[i];
     int found = 0;
-    if (strcmp(ci->assessment, "affected") != 0) {
+    if (strcmp(ci->assessment, "affected") != 0 &&
+        strcmp(ci->assessment, "handled") != 0) {
       rows[used].ci = ci;
       rows[used].match = NULL;
       used++;
@@ -1157,18 +1161,24 @@ static int export_cve_csv(cmdb_db_t *db, const char *path,
     "os_version,package_name,package_version,package_source,"
     "source_package,vendor,cpe,cwe,aliases,euvd_id,fixed_version,cve_id,"
     "severity,cvss_score,kev,epss,status,confidence,source_name,evidence,"
-    "first_seen_at,last_seen_at,note\n");
+    "first_seen_at,last_seen_at,note,risk_score,risk_band,ci_criticality,"
+    "ci_environment,ci_business_service,ci_exposure,owner,justification,"
+    "mitigation,expires_at,vendor_status,vendor_status_source,"
+    "vendor_status_note\n");
   for (i = 0; i < row_count; i++) {
     const cve_report_row_t *row = &rows[i];
     const cmdb_cve_match_t *match = row->match;
     char cvss_text[32];
     char epss_text[32];
+    char risk_text[32];
 
     cvss_text[0] = '\0';
     epss_text[0] = '\0';
+    risk_text[0] = '\0';
     if (match != NULL) {
       (void)snprintf(cvss_text, sizeof(cvss_text), "%.1f", match->cvss_score);
       (void)snprintf(epss_text, sizeof(epss_text), "%.5f", match->epss);
+      (void)snprintf(risk_text, sizeof(risk_text), "%d", match->risk_score);
     }
     export_csv_value(&buffer, cve_row_ci_id(row));
     export_csv_end(&buffer, 0);
@@ -1231,6 +1241,32 @@ static int export_cve_csv(cmdb_db_t *db, const char *path,
     export_csv_value(&buffer, match != NULL ? match->last_seen_at : "");
     export_csv_end(&buffer, 0);
     export_csv_value(&buffer, match != NULL ? match->note : "");
+    export_csv_end(&buffer, 0);
+    export_csv_value(&buffer, match != NULL ? risk_text : "");
+    export_csv_end(&buffer, 0);
+    export_csv_value(&buffer, match != NULL ? match->risk_band : "");
+    export_csv_end(&buffer, 0);
+    export_csv_value(&buffer, match != NULL ? match->criticality : "");
+    export_csv_end(&buffer, 0);
+    export_csv_value(&buffer, match != NULL ? match->environment : "");
+    export_csv_end(&buffer, 0);
+    export_csv_value(&buffer, match != NULL ? match->business_service : "");
+    export_csv_end(&buffer, 0);
+    export_csv_value(&buffer, match != NULL ? match->exposure : "");
+    export_csv_end(&buffer, 0);
+    export_csv_value(&buffer, match != NULL ? match->owner : "");
+    export_csv_end(&buffer, 0);
+    export_csv_value(&buffer, match != NULL ? match->justification : "");
+    export_csv_end(&buffer, 0);
+    export_csv_value(&buffer, match != NULL ? match->mitigation : "");
+    export_csv_end(&buffer, 0);
+    export_csv_value(&buffer, match != NULL ? match->expires_at : "");
+    export_csv_end(&buffer, 0);
+    export_csv_value(&buffer, match != NULL ? match->vendor_status : "");
+    export_csv_end(&buffer, 0);
+    export_csv_value(&buffer, match != NULL ? match->vendor_status_source : "");
+    export_csv_end(&buffer, 0);
+    export_csv_value(&buffer, match != NULL ? match->vendor_status_note : "");
     cmdb_strbuf_append(&buffer, "\n");
   }
   output = cmdb_strbuf_steal(&buffer);
@@ -1275,6 +1311,21 @@ static cJSON *export_cve_match_json(const cmdb_cve_match_t *match) {
   cJSON_AddStringToObject(item, "status", match->status);
   cJSON_AddBoolToObject(item, "active", match->active);
   cJSON_AddStringToObject(item, "note", match->note);
+  cJSON_AddStringToObject(item, "owner", match->owner);
+  cJSON_AddStringToObject(item, "justification", match->justification);
+  cJSON_AddStringToObject(item, "mitigation", match->mitigation);
+  cJSON_AddStringToObject(item, "expires_at", match->expires_at);
+  cJSON_AddStringToObject(item, "vendor_status", match->vendor_status);
+  cJSON_AddStringToObject(item, "vendor_status_source",
+                          match->vendor_status_source);
+  cJSON_AddStringToObject(item, "vendor_status_note",
+                          match->vendor_status_note);
+  cJSON_AddStringToObject(item, "criticality", match->criticality);
+  cJSON_AddStringToObject(item, "environment", match->environment);
+  cJSON_AddStringToObject(item, "business_service", match->business_service);
+  cJSON_AddStringToObject(item, "exposure", match->exposure);
+  cJSON_AddNumberToObject(item, "risk_score", (double)match->risk_score);
+  cJSON_AddStringToObject(item, "risk_band", match->risk_band);
   cJSON_AddStringToObject(item, "confidence", match->confidence);
   cJSON_AddStringToObject(item, "evidence", match->evidence);
   cJSON_AddStringToObject(item, "package_name", match->package_name);
@@ -1343,6 +1394,8 @@ static int export_cve_json(cmdb_db_t *db, const char *path,
                           (double)data.assessment_count);
   cJSON_AddNumberToObject(summary, "affected_ci_count",
                           (double)data.affected_count);
+  cJSON_AddNumberToObject(summary, "handled_ci_count",
+                          (double)data.handled_count);
   cJSON_AddNumberToObject(summary, "no_match_ci_count",
                           (double)data.no_match_count);
   cJSON_AddNumberToObject(summary, "unassessed_ci_count",
@@ -1445,16 +1498,17 @@ static int export_cve_pdf(cmdb_db_t *db, const char *path,
                           cmdb_error_t *err) {
   static const char *const headers[] = {
     "CI", "Assessment", "CVE", "Severity", "CVSS", "KEV",
-    "Package", "Installed", "Fixed", "Status"
+    "Package", "Installed", "Fixed", "Status", "Risk"
   };
   static const double widths[] = {
-    125.0, 68.0, 100.0, 46.0, 36.0, 28.0, 100.0, 100.0, 100.0, 60.0
+    105.0, 58.0, 90.0, 42.0, 32.0, 25.0, 92.0, 92.0, 92.0, 58.0, 52.0
   };
   cve_report_data_t data;
   cve_report_row_t *rows = NULL;
   size_t row_count = 0;
   const char **cells = NULL;
   char (*cvss_text)[32] = NULL;
+  char (*risk_text)[32] = NULL;
   char subtitle[256];
   const char *title = "cmdb-lite Vulnerability Report";
   size_t i;
@@ -1468,16 +1522,20 @@ static int export_cve_pdf(cmdb_db_t *db, const char *path,
     return -1;
   }
   if (row_count > 0) {
-    cells = cmdb_calloc(row_count * 10, sizeof(*cells));
+    cells = cmdb_calloc(row_count * 11, sizeof(*cells));
     cvss_text = cmdb_calloc(row_count, sizeof(*cvss_text));
+    risk_text = cmdb_calloc(row_count, sizeof(*risk_text));
   }
   for (i = 0; i < row_count; i++) {
     const cve_report_row_t *row = &rows[i];
     const cmdb_cve_match_t *match = row->match;
-    size_t base = i * 10;
+    size_t base = i * 11;
     if (match != NULL) {
       (void)snprintf(cvss_text[i], sizeof(cvss_text[i]), "%.1f",
                      match->cvss_score);
+      (void)snprintf(risk_text[i], sizeof(risk_text[i]), "%s %d",
+                     match->risk_band[0] != '\0' ? match->risk_band : "low",
+                     match->risk_score);
     }
     cells[base + 0] = cve_row_ci_name(row);
     cells[base + 1] = strcmp(cve_row_assessment(row), "no_matches") == 0
@@ -1491,6 +1549,7 @@ static int export_cve_pdf(cmdb_db_t *db, const char *path,
     cells[base + 7] = match != NULL ? match->package_version : "";
     cells[base + 8] = match != NULL ? match->fixed_version : "";
     cells[base + 9] = match != NULL ? match->status : "";
+    cells[base + 10] = match != NULL ? risk_text[i] : "";
   }
   {
     char now[21];
@@ -1500,8 +1559,9 @@ static int export_cve_pdf(cmdb_db_t *db, const char *path,
       "Generated %s | %zu CIs | %zu active matches | %zu unassessed",
       now, data.assessment_count, data.match_count, data.unassessed_count);
   }
-  rc = cmdb_pdf_write_report(path, title, subtitle, headers, widths, 10,
+  rc = cmdb_pdf_write_report(path, title, subtitle, headers, widths, 11,
                              row_count > 0 ? cells : NULL, row_count, err);
+  free(risk_text);
   free(cvss_text);
   free(cells);
   free(rows);

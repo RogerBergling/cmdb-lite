@@ -546,9 +546,20 @@ func nvdWindowsCriteriaCompatible(fields []string, mapping *cveWindowsMapping) b
 	if len(fields) > 10 {
 		targetSW = strings.ToLower(strings.TrimSpace(cpeField(fields[10])))
 	}
-	if targetSW != "" && targetSW != "*" && targetSW != "-" &&
-		targetSW != "windows" && !strings.HasPrefix(targetSW, "windows_") {
-		return false
+	packageSource := strings.ToLower(strings.TrimSpace(mapping.PackageSource))
+	if packageSource == "" {
+		packageSource = cveWindowsPackageSource
+	}
+	if packageSource == cveWindowsPackageSource {
+		if targetSW != "" && targetSW != "*" && targetSW != "-" &&
+			targetSW != "windows" && !strings.HasPrefix(targetSW, "windows_") {
+			return false
+		}
+	} else {
+		if targetSW != "" && targetSW != "*" && targetSW != "-" &&
+			targetSW != "linux" && targetSW != "linux_kernel" {
+			return false
+		}
 	}
 	targetHW := ""
 	if len(fields) > 11 {
@@ -727,10 +738,18 @@ func parseNVDFeedExtended(data []byte, mappings []cveProductMapping,
 								if advisory == nil {
 									advisory = nvdAdvisoryFor(&item)
 								}
+								packageSource := strings.ToLower(strings.TrimSpace(mapping.PackageSource))
+								if packageSource == "" {
+									packageSource = cveWindowsPackageSource
+								}
+								platformLabel := "Windows"
+								if packageSource != cveWindowsPackageSource {
+									platformLabel = strings.ToUpper(packageSource[:1]) + packageSource[1:]
+								}
 								evidence := fmt.Sprintf(
-									"NVD CPE match %s (%s; mapped %s/%s %s; Windows %s version %s)",
+									"NVD CPE match %s (%s; mapped %s/%s %s; %s %s version %s)",
 									cpeMatch.Criteria, detail, mapping.Vendor,
-									mapping.Product, mapping.Version,
+									mapping.Product, mapping.Version, platformLabel,
 									map[bool]string{true: "OS", false: "application"}[mapping.IsOS],
 									mapping.PackageVersion)
 								evidence = cveLimit(evidence, 1023)
@@ -757,7 +776,7 @@ func parseNVDFeedExtended(data []byte, mappings []cveProductMapping,
 									AppKey:         mapping.AppKey,
 									PackageName:    mapping.PackageName,
 									PackageVersion: mapping.PackageVersion,
-									PackageSource:  cveWindowsPackageSource,
+									PackageSource:  packageSource,
 									SourcePackage:  mapping.SourcePackage,
 									FixedVersion:   fixed,
 									Confidence:     confidence,

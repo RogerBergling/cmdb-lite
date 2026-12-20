@@ -48,15 +48,25 @@ type cveEnrichmentPending struct {
 
 func (c *cveSync) pendingEnrichment(ctx context.Context, sourceID string,
 	limit int) ([]string, error) {
+	return c.pendingEnrichmentFiltered(ctx, sourceID, "", limit)
+}
+
+func (c *cveSync) pendingEnrichmentFiltered(ctx context.Context, sourceID,
+	matchPrefix string, limit int) ([]string, error) {
 	stale := time.Now().UTC().Add(-cveEnrichmentStale).Format("2006-01-02T15:04:05Z")
 	var response struct {
 		Items []cveEnrichmentPending `json:"items"`
 	}
-	if err := c.rpc.callResult("cve.enrichment_pending", map[string]any{
+	params := map[string]any{
 		"source_id":    sourceID,
 		"stale_before": stale,
 		"limit":        limit,
-	}, "cve-sync", &response); err != nil {
+	}
+	if matchPrefix != "" {
+		params["match_prefix"] = matchPrefix
+	}
+	if err := c.rpc.callResult("cve.enrichment_pending", params,
+		"cve-sync", &response); err != nil {
 		return nil, err
 	}
 	seen := make(map[string]bool, len(response.Items))

@@ -167,21 +167,25 @@ func kaliMatchTrackerJSON(data []byte, agents []cveAgent,
 						existing.FixedVersion = fixed
 						existing.Evidence = cveLimit(evidence, 1023)
 						existing.Confidence = confidence
+						existing.VendorStatus = fixedVendorStatus(fixed)
+						existing.VendorStatusSource = cveKaliSourceID
 					}
 					continue
 				}
 				match := &cveMatch{
-					CVEID:          cveID,
-					AgentID:        app.AgentID,
-					AppKey:         app.AppKey,
-					PackageName:    packageName,
-					PackageVersion: app.Version,
-					PackageSource:  "deb",
-					SourcePackage:  app.SourcePackage,
-					FixedVersion:   fixed,
-					Confidence:     confidence,
-					Evidence:       cveLimit(evidence, 1023),
-					SourceID:       cveKaliSourceID,
+					CVEID:              cveID,
+					AgentID:            app.AgentID,
+					AppKey:             app.AppKey,
+					PackageName:        packageName,
+					PackageVersion:     app.Version,
+					PackageSource:      "deb",
+					SourcePackage:      app.SourcePackage,
+					FixedVersion:       fixed,
+					Confidence:         confidence,
+					Evidence:           cveLimit(evidence, 1023),
+					SourceID:           cveKaliSourceID,
+					VendorStatus:       fixedVendorStatus(fixed),
+					VendorStatusSource: cveKaliSourceID,
 				}
 				matches[key] = match
 				*order = append(*order, key)

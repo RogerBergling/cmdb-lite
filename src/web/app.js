@@ -121,6 +121,7 @@ const state = {
   cveAssessments: [],
   cveMatches: [],
   cveSources: [],
+  cveHistory: [],
   cveView: "ci",
   cveAdvisory: null,
   cveSelectedCve: null,
@@ -627,6 +628,7 @@ async function lockApplication() {
   state.cveAssessments = [];
   state.cveMatches = [];
   state.cveSources = [];
+  state.cveHistory = [];
   state.cveAdvisory = null;
   state.cveSelectedCve = null;
   state.cveSyncState = null;
@@ -4937,6 +4939,7 @@ function resetIpCalc() {
 const CVE_STATUS_LABELS = {
   open: "Open",
   acknowledged: "Acknowledged",
+  accepted_risk: "Accepted risk",
   vendor_wont_fix: "Vendor won't fix",
   false_positive: "False positive",
   ignored: "Ignored",
@@ -4944,6 +4947,24 @@ const CVE_STATUS_LABELS = {
 };
 
 const CVE_STATUS_VALUES = Object.keys(CVE_STATUS_LABELS);
+const CVE_ACTIONABLE_STATUSES = new Set(["open", "acknowledged"]);
+
+const CVE_VENDOR_STATUS_LABELS = {
+  fixed: "Fix available",
+  no_fix_yet: "No fix yet",
+  will_not_fix: "Will not fix",
+  not_affected: "Not affected",
+  under_investigation: "Under investigation",
+  affected: "Affected",
+  unknown: "Unknown"
+};
+
+const CVE_RISK_BAND_LABELS = {
+  critical: "Critical",
+  high: "High",
+  medium: "Medium",
+  low: "Low"
+};
 
 const CVE_SEVERITY_LABELS = {
   critical: "Critical",
@@ -4977,6 +4998,60 @@ function severityBadge(value) {
 function matchStatusBadge(status) {
   const key = CVE_STATUS_LABELS[status] ? status : "open";
   return el("span", { class: `badge status-${key}`, text: CVE_STATUS_LABELS[key] });
+}
+
+function vendorStatusKey(value) {
+  const key = String(value || "unknown").trim().toLowerCase();
+  return CVE_VENDOR_STATUS_LABELS[key] ? key : "unknown";
+}
+
+function vendorStatusBadge(match) {
+  if (!match || !match.vendor_status) {
+    return document.createTextNode("\u2014");
+  }
+  const key = vendorStatusKey(match.vendor_status);
+  const badge = el("span", {
+    class: `badge vstatus-${key}`,
+    text: CVE_VENDOR_STATUS_LABELS[key]
+  });
+  const details = [];
+  if (match.vendor_status_source) {
+    details.push(`Source: ${match.vendor_status_source}`);
+  }
+  if (match.vendor_status_note) {
+    details.push(match.vendor_status_note);
+  }
+  if (details.length) {
+    badge.title = details.join(" \u2014 ");
+  }
+  return badge;
+}
+
+function riskBandKey(match) {
+  const band = String((match && match.risk_band) || "low").trim().toLowerCase();
+  return CVE_RISK_BAND_LABELS[band] ? band : "low";
+}
+
+function riskBadge(match) {
+  if (!match) {
+    return document.createTextNode("\u2014");
+  }
+  const band = riskBandKey(match);
+  const score = Number(match.risk_score);
+  const label = Number.isFinite(score) && score > 0
+    ? `${CVE_RISK_BAND_LABELS[band]} ${Math.round(score)}`
+    : CVE_RISK_BAND_LABELS[band];
+  const badge = el("span", { class: `badge risk-${band}`, text: label });
+  const context = [
+    match.criticality ? `criticality ${match.criticality}` : "",
+    match.environment ? `environment ${match.environment}` : "",
+    match.business_service ? `service ${match.business_service}` : "",
+    match.exposure ? `exposure ${match.exposure}` : ""
+  ].filter(Boolean);
+  if (context.length) {
+    badge.title = context.join(" \u00b7 ");
+  }
+  return badge;
 }
 
 function assessmentKey(value) {
@@ -5087,7 +5162,20 @@ function matchHaystack(match) {
     match.source_name,
     match.status,
     CVE_STATUS_LABELS[match.status] || "",
-    match.severity
+    match.severity,
+    match.owner,
+    match.justification,
+    match.mitigation,
+    match.expires_at,
+    match.vendor_status,
+    CVE_VENDOR_STATUS_LABELS[vendorStatusKey(match.vendor_status)] || "",
+    match.vendor_status_source,
+    match.vendor_status_note,
+    match.risk_band,
+    match.criticality,
+    match.environment,
+    match.business_service,
+    match.exposure
   ].filter(Boolean).join(" ").toLowerCase();
 }
 
@@ -5111,6 +5199,9 @@ function renderCveSummary() {
   const unassessed = assessments.filter((ci) => ci.assessment === "unassessed").length;
   const kev = matches.filter((match) => match.kev).length;
   const unlinked = matches.filter((match) => !match.ci_id).length;
+  const highRisk = matches.filter((match) =>
+    CVE_ACTIONABLE_STATUSES.has(match.status) &&
+    (riskBandKey(match) === "critical" || riskBandKey(match) === "high")).length;
 
   cards.append(
     summaryCard("CIs", assessments.length, "in inventory"),
@@ -5119,6 +5210,7 @@ function renderCveSummary() {
     summaryCard("No matches", noMatches, "assessed"),
     summaryCard("Unassessed", unassessed, "no inventory or source"),
     summaryCard("Active matches", matches.length, "CI / CVE findings"),
+    summaryCard("Critical / high risk", highRisk, "actionable matches"),
     summaryCard("CISA KEV", kev, "known exploited")
   );
   $("cve-summary").textContent = assessments.length === 0
@@ -5218,6 +5310,7 @@ function renderCveViewTabs() {
 
 function renderVulnerabilities() {
   renderCveSummary();
+  renderCvePostureHistory();
   renderCveSyncUi();
   renderCveSources();
   renderCveViewTabs();
@@ -5260,7 +5353,9 @@ function buildCveMatchTable(matches, options = {}) {
     el("th", { text: "Installed / mapped" }),
     el("th", { text: "Fixed" }),
     el("th", { text: "Confidence" }),
-    el("th", { text: "Status" })
+    el("th", { text: "Risk" }),
+    el("th", { text: "Status" }),
+    el("th", { text: "Vendor status" })
   );
   const tbody = el("tbody");
   for (const match of matches) {
@@ -5331,7 +5426,9 @@ function buildCveMatchTable(matches, options = {}) {
       el("td", { class: "mono", text: match.package_version || "\u2014" }),
       el("td", { class: "mono", text: cveFixedVersionText(match) }),
       el("td", { text: match.confidence || "\u2014", title: match.evidence || "" }),
-      el("td", {}, matchStatusBadge(match.status))
+      el("td", {}, riskBadge(match)),
+      el("td", {}, matchStatusBadge(match.status)),
+      el("td", {}, vendorStatusBadge(match))
     );
     tbody.append(el("tr", {}, cells));
   }
@@ -5550,6 +5647,7 @@ function buildCveCveRow(group, matches, statusCounts) {
       text: group.title || "\u2014"
     }),
     hostCell,
+    el("td", {}, group.topRiskMatch ? riskBadge(group.topRiskMatch) : document.createTextNode("\u2014")),
     el("td", { class: "small-text", text: statusText || "\u2014" }),
     el("td", {}, el("button", {
       type: "button",
@@ -5581,11 +5679,17 @@ function renderCveByCve() {
         cvss_score: match.cvss_score,
         kev: match.kev,
         epss: match.epss,
+        risk_score: 0,
+        topRiskMatch: null,
         matches: []
       };
       groups.set(match.cve_id, group);
     }
     group.matches.push(match);
+    if (Number(match.risk_score || 0) >= Number(group.risk_score || 0)) {
+      group.risk_score = Number(match.risk_score || 0);
+      group.topRiskMatch = match;
+    }
   }
   const rows = [];
   for (const group of groups.values()) {
@@ -5604,8 +5708,9 @@ function renderCveByCve() {
     rows.push({ group, matches: visible, statusCounts });
   }
   rows.sort((left, right) => {
+    const riskDiff = Number(right.group.risk_score || 0) - Number(left.group.risk_score || 0);
     const scoreDiff = Number(right.group.cvss_score || 0) - Number(left.group.cvss_score || 0);
-    return scoreDiff || left.group.cve_id.localeCompare(right.group.cve_id);
+    return riskDiff || scoreDiff || left.group.cve_id.localeCompare(right.group.cve_id);
   });
   for (const row of rows) {
     tbody.append(buildCveCveRow(row.group, row.matches, row.statusCounts));
@@ -5636,6 +5741,213 @@ function renderCveHistory(container, events) {
   }
 }
 
+function svgNode(name, attrs = {}, children = []) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === null || value === undefined) {
+      continue;
+    }
+    if (key === "textContent") {
+      node.textContent = String(value);
+    } else {
+      node.setAttribute(key, String(value));
+    }
+  }
+  for (const child of children) {
+    if (child) {
+      node.append(child);
+    }
+  }
+  return node;
+}
+
+function renderCvePostureHistory() {
+  const chart = $("cve-history-chart");
+  const tbody = $("cve-history-table");
+  const empty = $("cve-history-empty");
+  if (!chart || !tbody || !empty) {
+    return;
+  }
+  clear(chart);
+  clear(tbody);
+  const snapshots = Array.isArray(state.cveHistory) ? state.cveHistory : [];
+  empty.classList.toggle("hidden", snapshots.length !== 0);
+  if (snapshots.length === 0) {
+    return;
+  }
+  const chronological = snapshots.slice(0, 24).reverse();
+  chart.append(el("div", { class: "cve-trend-legend" }, [
+    el("span", { class: "legend-actionable", text: "Actionable matches" }),
+    el("span", { class: "legend-handled", text: "Handled matches" }),
+    el("span", { class: "legend-affected", text: "Affected CIs" })
+  ]));
+  const width = Math.max(340, 24 + chronological.length * 68);
+  const height = 148;
+  const plotHeight = 86;
+  const baseLine = 94;
+  let maxValue = 1;
+  for (const snapshot of chronological) {
+    maxValue = Math.max(
+      maxValue,
+      Number(snapshot.actionable_matches || 0),
+      Number(snapshot.handled_matches || 0),
+      Number(snapshot.affected_cis || 0)
+    );
+  }
+  const svg = svgNode("svg", {
+    viewBox: `0 0 ${width} ${height}`,
+    width,
+    height,
+    class: "cve-trend-svg",
+    role: "img",
+    "aria-label": "Vulnerability posture trend over recent snapshots"
+  });
+  svg.append(svgNode("line", {
+    x1: 8, y1: baseLine, x2: width - 8, y2: baseLine, class: "cve-trend-axis"
+  }));
+  const bars = [
+    { key: "actionable", field: "actionable_matches", offset: 0, label: "actionable" },
+    { key: "handled", field: "handled_matches", offset: 15, label: "handled" },
+    { key: "affected", field: "affected_cis", offset: 30, label: "affected CIs" }
+  ];
+  chronological.forEach((snapshot, index) => {
+    const x = 14 + index * 68;
+    const values = bars.map((bar) => Number(snapshot[bar.field] || 0));
+    const fullTitle = `${formatAgentTime(snapshot.captured_at)} (${snapshot.trigger || "capture"}): ` +
+      `${values[0]} actionable matches, ${values[1]} handled matches, ${values[2]} affected CIs, ` +
+      `risk score ${Number(snapshot.risk_score || 0)}`;
+    for (let b = 0; b < bars.length; b++) {
+      const bar = bars[b];
+      const value = Math.max(0, values[b]);
+      const barHeight = value > 0
+        ? Math.max(2, Math.round((value / maxValue) * plotHeight))
+        : 0;
+      const rect = svgNode("rect", {
+        x: x + bar.offset,
+        y: baseLine - barHeight,
+        width: 11,
+        height: barHeight,
+        rx: 2,
+        class: `cve-trend-rect ${bar.key}`
+      }, [
+        svgNode("title", { textContent: `${formatAgentTime(snapshot.captured_at)}: ${values[b]} ${bar.label}` })
+      ]);
+      svg.append(rect);
+    }
+    const dateLabel = String(snapshot.captured_at || "").slice(5, 10) || "\u2014";
+    svg.append(svgNode("text", {
+      x: x + 21,
+      y: baseLine + 17,
+      "text-anchor": "middle",
+      class: "cve-trend-label"
+    }, [document.createTextNode(dateLabel)]));
+    const triggerLabel = String(snapshot.trigger || "").slice(0, 8);
+    svg.append(svgNode("text", {
+      x: x + 21,
+      y: baseLine + 31,
+      "text-anchor": "middle",
+      class: "cve-trend-trigger"
+    }, [document.createTextNode(triggerLabel)]));
+    const groupTitle = svgNode("title", { textContent: fullTitle });
+    svg.append(groupTitle);
+  });
+  chart.append(svg);
+
+  for (const snapshot of snapshots) {
+    tbody.append(el("tr", {}, [
+      el("td", { text: formatAgentTime(snapshot.captured_at) }),
+      el("td", { text: snapshot.trigger || "\u2014" }),
+      el("td", { text: String(snapshot.affected_cis || 0) }),
+      el("td", { text: String(snapshot.handled_cis || 0) }),
+      el("td", { text: String(snapshot.actionable_matches || 0) }),
+      el("td", { text: String(snapshot.handled_matches || 0) }),
+      el("td", { text: String(snapshot.critical_risk_matches || 0) }),
+      el("td", { text: String(snapshot.high_risk_matches || 0) }),
+      el("td", { text: String(snapshot.kev_matches || 0) }),
+      el("td", { text: String(snapshot.risk_score || 0) })
+    ]));
+  }
+}
+
+async function captureCveHistorySnapshot() {
+  const button = $("cve-history-capture");
+  if (button) {
+    button.disabled = true;
+  }
+  try {
+    await api("cve.history_capture", { trigger: "manual" });
+    state.cveHistory = [];
+    await loadVulnerabilities(false);
+    toast("Vulnerability posture snapshot captured.", "success");
+  } catch (error) {
+    toast(formatError(error), "error");
+  } finally {
+    if (button) {
+      button.disabled = false;
+    }
+  }
+}
+
+async function importCveVexFile(event) {
+  const input = event.target;
+  const file = input && input.files && input.files[0];
+  if (!file) {
+    return;
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    toast("VEX/CSAF files must be 8 MB or smaller.", "error");
+    input.value = "";
+    return;
+  }
+  try {
+    const content = typeof file.text === "function"
+      ? await file.text()
+      : await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(reader.error || new Error("Cannot read file"));
+        reader.readAsText(file);
+      });
+    const result = await api("cve.import_vex", {
+      content,
+      source_name: file.name || "import"
+    });
+    toast(
+      `Imported ${Number(result.statements || 0)} VEX statement${Number(result.statements || 0) === 1 ? "" : "s"} ` +
+        `and updated ${Number(result.matches_updated || 0)} match${Number(result.matches_updated || 0) === 1 ? "" : "es"}.`,
+      "success"
+    );
+    await loadVulnerabilities(false);
+  } catch (error) {
+    toast(formatError(error), "error");
+  } finally {
+    input.value = "";
+  }
+}
+
+function syncCveRiskFields(select, box) {
+  const show = Boolean(select && box && select.value === "accepted_risk");
+  if (box) {
+    box.classList.toggle("hidden", !show);
+  }
+}
+
+function readCveRiskFields(ownerInput, justificationInput, mitigationInput, expiresInput) {
+  return {
+    owner: ownerInput.value.trim(),
+    justification: justificationInput.value.trim(),
+    mitigation: mitigationInput.value.trim(),
+    expires_at: expiresInput.value.trim()
+  };
+}
+
+function validateAcceptedRisk(fields) {
+  if (!fields.owner || !fields.justification || !fields.expires_at) {
+    return "Accepted risk requires a risk owner, justification, and expiry date.";
+  }
+  return "";
+}
+
 function buildCveMatchCard(match) {
   const statusBadgeHost = el("span", {}, matchStatusBadge(match.status));
   const isProduct = match.package_source === "cpe" || Boolean(match.cpe);
@@ -5645,6 +5957,11 @@ function buildCveMatchCard(match) {
   const cardKey = match.id || `${match.cve_id}:${match.agent_id}:${match.app_key}`;
   const expanded = state.cveMatchExpanded.has(cardKey);
   const caret = cveCollapseCaret(expanded);
+  const headBadges = el("div", { class: "button-row" }, [
+    riskBadge(match),
+    statusBadgeHost,
+    vendorStatusBadge(match)
+  ]);
   const head = el("div", { class: "cve-match-head" }, [
     el("div", { class: "cve-match-heading" }, [
       caret,
@@ -5666,7 +5983,7 @@ function buildCveMatchCard(match) {
         })
       ])
     ]),
-    statusBadgeHost
+    headBadges
   ]);
   const body = el("div", { class: `cve-match-body${expanded ? "" : " hidden"}` });
   const gridItems = [
@@ -5679,13 +5996,41 @@ function buildCveMatchCard(match) {
   if (isProduct && match.cpe) {
     gridItems.push(el("span", { class: "mono", text: `CPE: ${match.cpe}` }));
   }
+  const riskContext = [
+    match.criticality ? `criticality ${match.criticality}` : "",
+    match.environment ? `environment ${match.environment}` : "",
+    match.business_service ? `service ${match.business_service}` : "",
+    match.exposure ? `exposure ${match.exposure}` : ""
+  ].filter(Boolean).join(" \u00b7 ");
   gridItems.push(
     el("span", { text: `Fixed version: ${cveFixedVersionText(match)}` }),
     el("span", { text: `Confidence: ${match.confidence || "\u2014"}` }),
     el("span", { text: `Source: ${match.source_name || match.source_id || "\u2014"}` }),
+    el("span", {
+      text: `Risk: ${CVE_RISK_BAND_LABELS[riskBandKey(match)]} ${Number(match.risk_score || 0)}` +
+        (riskContext ? ` (${riskContext})` : "")
+    }),
+    el("span", {
+      text: `Vendor status: ${match.vendor_status
+        ? CVE_VENDOR_STATUS_LABELS[vendorStatusKey(match.vendor_status)]
+        : "\u2014"}` +
+        (match.vendor_status_source ? ` via ${match.vendor_status_source}` : "")
+    }),
     el("span", { text: `Detected: ${formatAgentTime(match.first_seen_at)}` }),
     el("span", { text: `Last seen: ${formatAgentTime(match.last_seen_at)}` })
   );
+  if (match.vendor_status_note) {
+    gridItems.push(el("span", { class: "small-text", text: `Vendor note: ${match.vendor_status_note}` }));
+  }
+  if (match.status === "accepted_risk" && match.owner) {
+    gridItems.push(el("span", {
+      class: "small-text",
+      text: `Accepted by ${match.owner}` +
+        (match.expires_at ? ` through ${match.expires_at}` : "") +
+        (match.justification ? ` \u00b7 ${match.justification}` : "") +
+        (match.mitigation ? ` \u00b7 Mitigation: ${match.mitigation}` : "")
+    }));
+  }
   const grid = el("div", { class: "cve-match-grid" }, gridItems);
   body.append(grid);
   if (match.evidence) {
@@ -5702,20 +6047,66 @@ function buildCveMatchCard(match) {
     value: match.note || "",
     placeholder: "Optional note"
   });
+  const ownerInput = el("input", {
+    type: "text",
+    maxlength: "127",
+    value: match.owner || "",
+    placeholder: "Accountable owner"
+  });
+  const justificationInput = el("input", {
+    type: "text",
+    maxlength: "1023",
+    value: match.justification || "",
+    placeholder: "Why residual risk is acceptable"
+  });
+  const mitigationInput = el("input", {
+    type: "text",
+    maxlength: "1023",
+    value: match.mitigation || "",
+    placeholder: "Compensating controls"
+  });
+  const expiresInput = el("input", {
+    type: "date",
+    value: match.expires_at || ""
+  });
+  const riskBox = el("div", { class: "cve-risk-fields" }, [
+    el("label", {}, ["Risk owner", ownerInput]),
+    el("label", {}, ["Justification", justificationInput]),
+    el("label", {}, ["Mitigation", mitigationInput]),
+    el("label", {}, ["Expires", expiresInput])
+  ]);
+  syncCveRiskFields(statusSelect, riskBox);
+  statusSelect.addEventListener("change", () => syncCveRiskFields(statusSelect, riskBox));
   const saveButton = el("button", { type: "button", class: "primary small", text: "Save status" });
   const historyButton = el("button", { type: "button", class: "secondary small", text: "History" });
   const historyBox = el("div", { class: "cve-history hidden" });
   saveButton.addEventListener("click", async () => {
+    const status = statusSelect.value;
+    const note = noteInput.value.trim();
+    const riskFields = readCveRiskFields(ownerInput, justificationInput, mitigationInput, expiresInput);
+    if (status === "accepted_risk") {
+      const message = validateAcceptedRisk(riskFields);
+      if (message) {
+        toast(message, "error");
+        return;
+      }
+    } else {
+      riskFields.owner = "";
+      riskFields.justification = "";
+      riskFields.mitigation = "";
+      riskFields.expires_at = "";
+    }
     saveButton.disabled = true;
     try {
-      const note = noteInput.value.trim();
       await api("cve.match_set_status", {
         id: match.id,
-        status: statusSelect.value,
-        note
+        status,
+        note,
+        ...riskFields
       });
-      match.status = statusSelect.value;
+      match.status = status;
       match.note = note;
+      Object.assign(match, riskFields);
       statusBadgeHost.replaceChildren(matchStatusBadge(match.status));
       toast("Match status updated.", "success");
       await loadVulnerabilities(false);
@@ -5747,7 +6138,7 @@ function buildCveMatchCard(match) {
     el("label", {}, ["Note", noteInput]),
     saveButton,
     historyButton
-  ]), historyBox);
+  ]), riskBox, historyBox);
   const card = el("div", { class: "cve-match-card" }, [head, body]);
   wireCveCollapse(cardKey, state.cveMatchExpanded, head, caret, body);
   return card;
@@ -5885,6 +6276,7 @@ function renderCveModal() {
       ? `Apply to all ${matches.length} match${matches.length === 1 ? "" : "es"}`
       : "Apply to all matches";
   }
+  syncCveRiskFields($("cve-bulk-status"), $("cve-bulk-risk-fields"));
   const container = $("cve-modal-matches");
   clear(container);
   for (const match of matches) {
@@ -5914,14 +6306,16 @@ async function openCveModal(cveId) {
 
 async function loadVulnerabilities(showErrors = true) {
   try {
-    const [assessments, matches, sources] = await Promise.all([
+    const [assessments, matches, sources, history] = await Promise.all([
       api("cve.assessments_list", {}),
       api("cve.matches_list", {}),
-      api("cve.sources_list", {})
+      api("cve.sources_list", {}),
+      api("cve.history_list", { limit: 200 })
     ]);
     state.cveAssessments = assessments.items || [];
     state.cveMatches = matches.items || [];
     state.cveSources = sources.items || [];
+    state.cveHistory = (history && history.items) || [];
     if (state.serverMode) {
       try {
         state.cveSyncState = await api("cve.sync_state", {});
@@ -6178,6 +6572,9 @@ function bindEvents() {
   $("cve-export-pdf").addEventListener("click", () => downloadCveReport("pdf"));
   $("cve-export-csv").addEventListener("click", () => downloadCveReport("csv"));
   $("cve-export-json").addEventListener("click", () => downloadCveReport("json"));
+  $("cve-import-vex").addEventListener("click", () => $("cve-vex-file").click());
+  $("cve-vex-file").addEventListener("change", importCveVexFile);
+  $("cve-history-capture").addEventListener("click", captureCveHistorySnapshot);
   $("cve-search").addEventListener("input", renderCveList);
   for (const id of ["cve-severity-filter", "cve-status-filter", "cve-assessment-filter"]) {
     $(id).addEventListener("change", renderCveList);
@@ -6358,6 +6755,9 @@ function setupCveBulkTriage() {
   if (!applyButton) {
     return;
   }
+  const riskBox = $("cve-bulk-risk-fields");
+  select.addEventListener("change", () => syncCveRiskFields(select, riskBox));
+  syncCveRiskFields(select, riskBox);
   applyButton.addEventListener("click", async () => {
     const cveId = state.cveSelectedCve;
     if (!cveId) {
@@ -6365,15 +6765,40 @@ function setupCveBulkTriage() {
     }
     const status = select.value;
     const note = $("cve-bulk-note").value.trim();
+    const riskFields = readCveRiskFields(
+      $("cve-bulk-owner"),
+      $("cve-bulk-justification"),
+      $("cve-bulk-mitigation"),
+      $("cve-bulk-expires")
+    );
+    if (status === "accepted_risk") {
+      const message = validateAcceptedRisk(riskFields);
+      if (message) {
+        toast(message, "error");
+        return;
+      }
+    } else {
+      riskFields.owner = "";
+      riskFields.justification = "";
+      riskFields.mitigation = "";
+      riskFields.expires_at = "";
+    }
     applyButton.disabled = true;
     try {
       const result = await api("cve.set_cve_status", {
         cve_id: cveId,
         status,
-        note
+        note,
+        ...riskFields
       });
       const updated = Number(result.updated || 0);
       $("cve-bulk-note").value = "";
+      if (status === "accepted_risk") {
+        $("cve-bulk-owner").value = "";
+        $("cve-bulk-justification").value = "";
+        $("cve-bulk-mitigation").value = "";
+        $("cve-bulk-expires").value = "";
+      }
       toast(
         `Updated ${updated} match${updated === 1 ? "" : "es"} for ${cveId} to ${CVE_STATUS_LABELS[status] || status}.`,
         "success"

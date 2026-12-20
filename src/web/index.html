@@ -358,6 +358,39 @@
         <div id="cve-summary-cards" class="summary-cards"></div>
         <p id="cve-unlinked-note" class="hint hidden"></p>
 
+        <div class="card cve-history-card">
+          <div class="detail-heading">
+            <div>
+              <h3>Posture history</h3>
+              <p class="muted small-text">Snapshots captured after feed syncs and manual captures show posture trends as findings are patched, handled, or accepted.</p>
+            </div>
+            <div class="button-row">
+              <button id="cve-history-capture" type="button" class="secondary small">Capture snapshot</button>
+            </div>
+          </div>
+          <div id="cve-history-chart" class="cve-history-chart" aria-label="Vulnerability posture trend"></div>
+          <div class="table-wrap compact">
+            <table>
+              <thead>
+                <tr>
+                  <th>Captured</th>
+                  <th>Trigger</th>
+                  <th>Affected CIs</th>
+                  <th>Handled CIs</th>
+                  <th>Actionable</th>
+                  <th>Handled</th>
+                  <th>Critical risk</th>
+                  <th>High risk</th>
+                  <th>KEV</th>
+                  <th>Risk score</th>
+                </tr>
+              </thead>
+              <tbody id="cve-history-table"></tbody>
+            </table>
+          </div>
+          <p id="cve-history-empty" class="empty hidden">No posture snapshots captured yet. Capture one now or wait for the next feed sync.</p>
+        </div>
+
         <div class="card cve-report-card">
           <div class="detail-heading">
             <div>
@@ -368,6 +401,8 @@
               <button id="cve-export-pdf" type="button" class="secondary small">PDF</button>
               <button id="cve-export-csv" type="button" class="secondary small">CSV</button>
               <button id="cve-export-json" type="button" class="secondary small">JSON</button>
+              <button id="cve-import-vex" type="button" class="secondary small">Import VEX/CSAF</button>
+              <input id="cve-vex-file" type="file" accept=".json,application/json" class="hidden" aria-label="Choose OpenVEX or CSAF JSON document">
               <button id="cve-sources-toggle" type="button" class="secondary small" aria-expanded="false">Sources</button>
             </div>
           </div>
@@ -407,6 +442,7 @@
             <option value="">All statuses</option>
             <option value="open">Open</option>
             <option value="acknowledged">Acknowledged</option>
+            <option value="accepted_risk">Accepted risk</option>
             <option value="vendor_wont_fix">Vendor won't fix</option>
             <option value="false_positive">False positive</option>
             <option value="ignored">Ignored</option>
@@ -445,6 +481,7 @@
                   <th>EPSS</th>
                   <th>Title</th>
                   <th>Affected hosts / CIs</th>
+                  <th>Risk</th>
                   <th>Status</th>
                   <th class="actions-col">Actions</th>
                 </tr>
@@ -1406,7 +1443,7 @@
       <div id="cve-bulk-triage" class="cve-bulk-triage">
         <div class="cve-bulk-copy">
           <strong>Bulk triage for this CVE</strong>
-          <p class="muted small-text">Apply one status and note to every active match for this CVE. <strong>Vendor won't fix</strong> marks the CVE handled across hosts and is inherited by future matches; choose <strong>Open</strong> to clear that disposition.
+          <p class="muted small-text">Apply one status and metadata to every active match for this CVE. <strong>Vendor won't fix</strong> and <strong>Accepted risk</strong> mark the CVE handled across hosts and are inherited by future matches; choose <strong>Open</strong> to clear that disposition and reopen the queue.
             <span id="cve-bulk-count"></span>
           </p>
         </div>
@@ -1418,6 +1455,20 @@
             <input id="cve-bulk-note" type="text" maxlength="1023" placeholder="Optional, e.g. Ubuntu will not backport a fix">
           </label>
           <button id="cve-bulk-apply" type="button" class="primary small">Apply to all matches</button>
+        </div>
+        <div id="cve-bulk-risk-fields" class="cve-risk-fields hidden">
+          <label>Risk owner
+            <input id="cve-bulk-owner" type="text" maxlength="127" placeholder="Accountable owner">
+          </label>
+          <label>Justification
+            <input id="cve-bulk-justification" type="text" maxlength="1023" placeholder="Why the residual risk is acceptable">
+          </label>
+          <label>Mitigation
+            <input id="cve-bulk-mitigation" type="text" maxlength="1023" placeholder="Compensating controls">
+          </label>
+          <label>Expires
+            <input id="cve-bulk-expires" type="date">
+          </label>
         </div>
       </div>
       <div id="cve-modal-matches" class="cve-match-list"></div>

@@ -52,17 +52,27 @@ type cveAdvisory struct {
 }
 
 type cveMatch struct {
-	CVEID          string
-	AgentID        string
-	AppKey         string
-	PackageName    string
-	PackageVersion string
-	PackageSource  string
-	SourcePackage  string
-	FixedVersion   string
-	Confidence     string
-	Evidence       string
-	SourceID       string
+	CVEID              string
+	AgentID            string
+	AppKey             string
+	PackageName        string
+	PackageVersion     string
+	PackageSource      string
+	SourcePackage      string
+	FixedVersion       string
+	Confidence         string
+	Evidence           string
+	SourceID           string
+	VendorStatus       string
+	VendorStatusSource string
+	VendorStatusNote   string
+}
+
+func fixedVendorStatus(fixed string) string {
+	if strings.TrimSpace(fixed) != "" {
+		return "fixed"
+	}
+	return "no_fix_yet"
 }
 
 type cveApp struct {
@@ -144,18 +154,21 @@ type cveFeedAdvisory struct {
 }
 
 type cveFeedMatch struct {
-	Type           string `json:"type"`
-	CVEID          string `json:"cve_id"`
-	AgentID        string `json:"agent_id"`
-	AppKey         string `json:"app_key"`
-	PackageName    string `json:"package_name"`
-	PackageVersion string `json:"package_version"`
-	PackageSource  string `json:"package_source"`
-	SourcePackage  string `json:"source_package"`
-	FixedVersion   string `json:"fixed_version"`
-	Confidence     string `json:"confidence"`
-	Evidence       string `json:"evidence"`
-	SourceID       string `json:"source_id"`
+	Type               string `json:"type"`
+	CVEID              string `json:"cve_id"`
+	AgentID            string `json:"agent_id"`
+	AppKey             string `json:"app_key"`
+	PackageName        string `json:"package_name"`
+	PackageVersion     string `json:"package_version"`
+	PackageSource      string `json:"package_source"`
+	SourcePackage      string `json:"source_package"`
+	FixedVersion       string `json:"fixed_version"`
+	Confidence         string `json:"confidence"`
+	Evidence           string `json:"evidence"`
+	SourceID           string `json:"source_id"`
+	VendorStatus       string `json:"vendor_status,omitempty"`
+	VendorStatusSource string `json:"vendor_status_source,omitempty"`
+	VendorStatusNote   string `json:"vendor_status_note,omitempty"`
 }
 
 func newCVESync(rpc *rpcClient, interval time.Duration) *cveSync {
@@ -694,18 +707,21 @@ func (c *cveSync) writeAndImport(meta cveFeedMeta, advisories map[string]*cveAdv
 				continue
 			}
 			if err := encode(cveFeedMatch{
-				Type:           "match",
-				CVEID:          match.CVEID,
-				AgentID:        match.AgentID,
-				AppKey:         cveLimit(match.AppKey, 255),
-				PackageName:    cveLimit(match.PackageName, 255),
-				PackageVersion: cveLimit(match.PackageVersion, 255),
-				PackageSource:  cveLimit(match.PackageSource, 31),
-				SourcePackage:  cveLimit(match.SourcePackage, 255),
-				FixedVersion:   cveLimit(match.FixedVersion, 255),
-				Confidence:     cveLimit(match.Confidence, 15),
-				Evidence:       cveLimit(match.Evidence, 1023),
-				SourceID:       meta.SourceID,
+				Type:               "match",
+				CVEID:              match.CVEID,
+				AgentID:            match.AgentID,
+				AppKey:             cveLimit(match.AppKey, 255),
+				PackageName:        cveLimit(match.PackageName, 255),
+				PackageVersion:     cveLimit(match.PackageVersion, 255),
+				PackageSource:      cveLimit(match.PackageSource, 31),
+				SourcePackage:      cveLimit(match.SourcePackage, 255),
+				FixedVersion:       cveLimit(match.FixedVersion, 255),
+				Confidence:         cveLimit(match.Confidence, 15),
+				Evidence:           cveLimit(match.Evidence, 1023),
+				SourceID:           meta.SourceID,
+				VendorStatus:       cveLimit(match.VendorStatus, 31),
+				VendorStatusSource: cveLimit(match.VendorStatusSource, 63),
+				VendorStatusNote:   cveLimit(match.VendorStatusNote, 1023),
 			}); err != nil {
 				file.Close()
 				return err
@@ -743,10 +759,24 @@ func (c *cveSync) importMetaOnly(sourceID, name, kind, url, status, errText, las
 	return c.writeAndImport(meta, nil, nil, nil)
 }
 
+func (c *cveSync) finishSyncPostSteps() {
+	var expired map[string]any
+	if err := c.rpc.callResult("cve.expire_risks", map[string]any{},
+		"cve-sync", &expired); err != nil {
+		log.Printf("cve-sync: expire accepted risks failed: %v", err)
+	}
+	var captured map[string]any
+	if err := c.rpc.callResult("cve.history_capture",
+		map[string]any{"trigger": "sync"}, "cve-sync", &captured); err != nil {
+		log.Printf("cve-sync: capture posture history failed: %v", err)
+	}
+}
+
 func (c *cveSync) syncOnce(ctx context.Context) {
 	c.running.Store(true)
 	c.lastAttemptAt.Store(time.Now().Unix())
 	defer c.running.Store(false)
+	defer c.finishSyncPostSteps()
 	startedAll := time.Now()
 	agents, err := c.loadAgents()
 	if err != nil {
@@ -858,6 +888,7 @@ func (c *cveSync) syncOnce(ctx context.Context) {
 	c.syncCVEList(ctx)
 	c.syncOSVEnrichment(ctx)
 	c.syncEUVD(ctx)
+	c.syncUbuntuVendorStatuses(ctx)
 	kevStatus, kevErrText := "ok", ""
 	if kevErr != nil {
 		kevStatus, kevErrText = "error", kevErr.Error()

@@ -683,7 +683,7 @@ static void test_cve_products(const char *dir) {
     char schema[32];
     TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                      sizeof(schema), &err) == 0);
-    TEST_ASSERT(strcmp(schema, "13") == 0);
+    TEST_ASSERT(strcmp(schema, "14") == 0);
     TEST_ASSERT(cve_write_product_feed(feed_path, firewall_id, 1, 0, "ok",
                                        NULL) == 0);
     TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
@@ -1324,7 +1324,7 @@ static void test_cve_v12_migration(const char *dir) {
   }
   TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                    sizeof(schema), &err) == 0);
-  TEST_ASSERT(strcmp(schema, "13") == 0);
+  TEST_ASSERT(strcmp(schema, "14") == 0);
   TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
               0);
   TEST_ASSERT(match_count == 2);
@@ -1395,7 +1395,7 @@ static void test_cve_v11_migration(const char *dir) {
   }
   TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                    sizeof(schema), &err) == 0);
-  TEST_ASSERT(strcmp(schema, "13") == 0);
+  TEST_ASSERT(strcmp(schema, "14") == 0);
   TEST_ASSERT(cmdb_types_find_by_name(db, "Firewall", &firewall_type,
                                       &err) == 0);
   TEST_ASSERT(cmdb_type_fields_list(db, firewall_type.id, &fields,
@@ -1426,6 +1426,597 @@ static void test_cve_v11_migration(const char *dir) {
   (void)remove(feed_path);
   cmdb_db_close(db);
   test_cleanup_db(dir, "cve-v11.cmdb");
+}
+
+
+static int cve_create_context_ci(cmdb_db_t *db, const char *name,
+                                 const char *environment,
+                                 const char *criticality,
+                                 const char *business_service,
+                                 const char *exposure, char out_id[37]) {
+  cmdb_ci_type_t type;
+  cmdb_ci_input_t input;
+  cmdb_attr_input_t attrs[1];
+  cmdb_error_t err;
+  size_t count = 0;
+
+  cmdb_error_clear(&err);
+  if (cmdb_types_find_by_name(db, "Linux Server", &type, &err) != 0) {
+    return -1;
+  }
+  if (exposure != NULL && exposure[0] != '\0') {
+    attrs[count].key = "exposure";
+    attrs[count].value = exposure;
+    count++;
+  }
+  memset(&input, 0, sizeof(input));
+  input.name = name;
+  input.type_id = type.id;
+  input.environment = environment;
+  input.criticality = criticality;
+  input.business_service = business_service;
+  input.attrs = attrs;
+  input.attr_count = count;
+  return cmdb_ci_create(db, &input, out_id, &err);
+}
+
+static int cve_write_risk_feed(const char *path, const char *a1,
+                               const char *a2, const char *a3,
+                               const char *fixed_cve1,
+                               const char *fixed_cve2) {
+  FILE *file = fopen(path, "wb");
+  const char *agents[3] = {a1, a2, a3};
+  const char *fixed1 = fixed_cve1 != NULL ? fixed_cve1 : "";
+  const char *fixed2 = fixed_cve2 != NULL ? fixed_cve2 : "";
+  const char *vendor1 = fixed1[0] != '\0' ? "fixed" : "no_fix_yet";
+  const char *vendor2 = fixed2[0] != '\0' ? "fixed" : "no_fix_yet";
+  size_t i;
+  int rc = 0;
+
+  if (file == NULL) {
+    return -1;
+  }
+  if (fprintf(
+        file,
+        "{\"type\":\"meta\",\"source_id\":\"ubuntu:24.04\","
+        "\"name\":\"Ubuntu 24.04 LTS\",\"kind\":\"ubuntu-oval\","
+        "\"url\":\"https://example.test/noble.oval\",\"status\":\"ok\","
+        "\"error\":\"\",\"synced_at\":\"2026-12-17T10:00:00Z\","
+        "\"last_modified\":\"\",\"checksum\":\"\",\"advisory_count\":2,"
+        "\"match_count\":6,\"duration_ms\":100}\n"
+        "{\"type\":\"advisory\",\"cve_id\":\"CVE-2030-0001\","
+        "\"title\":\"Risk ranking high issue\","
+        "\"description\":\"High risk test vulnerability.\","
+        "\"severity\":\"high\",\"cvss_score\":7.5,"
+        "\"cvss_vector\":\"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H\","
+        "\"published\":\"2026-12-01T00:00:00Z\","
+        "\"modified\":\"2026-12-02T00:00:00Z\",\"kev\":true,"
+        "\"epss\":0.4,\"references\":[],"
+        "\"source_id\":\"ubuntu:24.04\"}\n"
+        "{\"type\":\"advisory\",\"cve_id\":\"CVE-2030-0002\","
+        "\"title\":\"Risk ranking medium issue\","
+        "\"description\":\"Medium risk test vulnerability.\","
+        "\"severity\":\"medium\",\"cvss_score\":4.0,"
+        "\"cvss_vector\":\"CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N\","
+        "\"published\":\"2026-12-01T00:00:00Z\","
+        "\"modified\":\"2026-12-02T00:00:00Z\",\"kev\":false,"
+        "\"epss\":0.01,\"references\":[],"
+        "\"source_id\":\"ubuntu:24.04\"}\n") < 0) {
+    rc = -1;
+  }
+  for (i = 0; rc == 0 && i < 3; i++) {
+    if (agents[i] == NULL) {
+      continue;
+    }
+    if (fprintf(
+          file,
+          "{\"type\":\"match\",\"cve_id\":\"CVE-2030-0001\","
+          "\"agent_id\":\"%s\",\"app_key\":\"deb:openssl:amd64\","
+          "\"package_name\":\"openssl\",\"package_version\":\"3.0.2-1\","
+          "\"package_source\":\"deb\",\"source_package\":\"openssl\","
+          "\"fixed_version\":\"%s\",\"confidence\":\"high\","
+          "\"evidence\":\"OVAL match for openssl\","
+          "\"vendor_status\":\"%s\","
+          "\"vendor_status_source\":\"ubuntu:24.04\","
+          "\"source_id\":\"ubuntu:24.04\"}\n"
+          "{\"type\":\"match\",\"cve_id\":\"CVE-2030-0002\","
+          "\"agent_id\":\"%s\",\"app_key\":\"deb:openssl:amd64\","
+          "\"package_name\":\"openssl\",\"package_version\":\"3.0.2-1\","
+          "\"package_source\":\"deb\",\"source_package\":\"openssl\","
+          "\"fixed_version\":\"%s\",\"confidence\":\"high\","
+          "\"evidence\":\"OVAL match for openssl\","
+          "\"vendor_status\":\"%s\","
+          "\"vendor_status_source\":\"ubuntu:24.04\","
+          "\"source_id\":\"ubuntu:24.04\"}\n",
+          agents[i], fixed1, vendor1, agents[i], fixed2, vendor2) < 0) {
+      rc = -1;
+    }
+  }
+  if (fclose(file) != 0) {
+    rc = -1;
+  }
+  return rc;
+}
+
+static const cmdb_cve_match_t *cve_find_match(const cmdb_cve_match_t *items,
+                                              size_t count,
+                                              const char *cve_id,
+                                              const char *ci_name) {
+  size_t i;
+  for (i = 0; i < count; i++) {
+    if (strcmp(items[i].cve_id, cve_id) == 0 &&
+        strcmp(items[i].ci_name, ci_name) == 0) {
+      return &items[i];
+    }
+  }
+  return NULL;
+}
+
+static void test_cve_accepted_risk_history_vex(const char *dir) {
+  char db_path[4096];
+  char feed_path[4096];
+  char csv_path[4096];
+  char json_path[4096];
+  char pdf_path[4096];
+  char high_ci[37];
+  char medium_ci[37];
+  char low_ci[37];
+  char high_agent[37];
+  char medium_agent[37];
+  char low_agent[37];
+  cmdb_db_t *db;
+  cmdb_error_t err;
+  cmdb_agent_t agent;
+  cmdb_agent_app_t app;
+  cmdb_cve_match_t *matches = NULL;
+  size_t match_count = 0;
+  const cmdb_cve_match_t *match;
+  cmdb_cve_ci_assessment_t *assessments = NULL;
+  size_t assessment_count = 0;
+  const cmdb_cve_ci_assessment_t *item;
+  cmdb_cve_triage_t triage;
+  cmdb_cve_history_t *history = NULL;
+  size_t history_count = 0;
+  cmdb_cve_event_t *events = NULL;
+  size_t event_count = 0;
+  size_t updated = 0;
+  size_t expanded = 0;
+  size_t statements = 0;
+  size_t matches_updated = 0;
+  int valid = 0;
+  static const char openvex[] =
+    "{\"@context\":\"https://openvex.dev/ns/v0.2.0\","
+    "\"@id\":\"https://example.test/vex/1\",\"timestamp\":\"2026-12-10T00:00:00Z\","
+    "\"statements\":[{\"vulnerability\":{\"name\":\"CVE-2030-0002\"},"
+    "\"products\":[\"pkg:deb/ubuntu/openssl@3.0.2-1\"],"
+    "\"status\":\"not_affected\",\"justification\":\"component_not_present\","
+    "\"impact_statement\":\"Not in this build\","
+    "\"action_statement\":\"No action required\"}]}";
+  static const char csaf_vex[] =
+    "{\"document\":{\"title\":\"CSAF test\",\"tracking\":{"
+    "\"id\":\"CSAF-TEST-1\",\"current_release_date\":\"2026-12-11T00:00:00Z\"}},"
+    "\"product_tree\":{\"full_product_names\":[{\"product_id\":\"P1\","
+    "\"name\":\"OpenSSL\"}]},"
+    "\"vulnerabilities\":[{\"cve\":\"CVE-2030-0002\","
+    "\"product_status\":{\"known_not_affected\":[\"P1\"]}}]}";
+
+  db = test_create_db(dir, "cve-v14.cmdb", db_path, sizeof(db_path));
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT(cve_create_context_ci(db, "Risk High", "Production",
+                                    "Critical", "Payments", "Internet",
+                                    high_ci) == 0);
+  TEST_ASSERT(cve_create_context_ci(db, "Risk Medium", "Staging", "Medium",
+                                    "Orders", "DMZ", medium_ci) == 0);
+  TEST_ASSERT(cve_create_context_ci(db, "Risk Low", "Test", "Low", "", "",
+                                    low_ci) == 0);
+  cve_make_app(&app, "deb:openssl:amd64", "openssl", "3.0.2-1", "deb");
+  TEST_ASSERT(cve_create_agent(db, "risk-high", "machine-risk-high",
+                               "Ubuntu 24.04.1 LTS", "24.04", &app, 1,
+                               &agent) == 0);
+  (void)cmdb_str_copy(high_agent, sizeof(high_agent), agent.id);
+  TEST_ASSERT(cmdb_agent_link_ci(db, high_agent, high_ci, &err) == 0);
+  TEST_ASSERT(cve_create_agent(db, "risk-medium", "machine-risk-medium",
+                               "Ubuntu 24.04.1 LTS", "24.04", &app, 1,
+                               &agent) == 0);
+  (void)cmdb_str_copy(medium_agent, sizeof(medium_agent), agent.id);
+  TEST_ASSERT(cmdb_agent_link_ci(db, medium_agent, medium_ci, &err) == 0);
+  TEST_ASSERT(cve_create_agent(db, "risk-low", "machine-risk-low",
+                               "Ubuntu 24.04.1 LTS", "24.04", &app, 1,
+                               &agent) == 0);
+  (void)cmdb_str_copy(low_agent, sizeof(low_agent), agent.id);
+  TEST_ASSERT(cmdb_agent_link_ci(db, low_agent, low_ci, &err) == 0);
+
+  test_path(feed_path, sizeof(feed_path), dir, "risk-feed.ndjson");
+  TEST_ASSERT(cve_write_risk_feed(feed_path, high_agent, medium_agent,
+                                  low_agent, NULL, NULL) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 6);
+  TEST_ASSERT(strcmp(matches[0].cve_id, "CVE-2030-0001") == 0);
+  TEST_ASSERT(strcmp(matches[0].ci_name, "Risk High") == 0);
+  TEST_ASSERT(matches[0].risk_score == 92);
+  TEST_ASSERT(strcmp(matches[0].risk_band, "critical") == 0);
+  TEST_ASSERT(strcmp(matches[0].criticality, "Critical") == 0);
+  TEST_ASSERT(strcmp(matches[0].environment, "Production") == 0);
+  TEST_ASSERT(strcmp(matches[0].business_service, "Payments") == 0);
+  TEST_ASSERT(strcmp(matches[0].exposure, "Internet") == 0);
+  TEST_ASSERT(strcmp(matches[0].vendor_status, "no_fix_yet") == 0);
+  TEST_ASSERT(strcmp(matches[0].vendor_status_source, "ubuntu:24.04") == 0);
+  match = cve_find_match(matches, match_count, "CVE-2030-0001", "Risk Medium");
+  TEST_ASSERT(match != NULL && match->risk_score == 81);
+  match = cve_find_match(matches, match_count, "CVE-2030-0001", "Risk Low");
+  TEST_ASSERT(match != NULL && match->risk_score == 73);
+  match = cve_find_match(matches, match_count, "CVE-2030-0002", "Risk High");
+  TEST_ASSERT(match != NULL && match->risk_score == 48 &&
+              strcmp(match->risk_band, "medium") == 0);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  /* History captures posture trends. */
+  TEST_ASSERT(cmdb_cve_history_capture(db, "import", &err) == 0);
+  TEST_ASSERT(cmdb_cve_history_list(db, 10, &history, &history_count, &err) ==
+              0);
+  TEST_ASSERT(history_count == 1);
+  TEST_ASSERT(history[0].total_cis == 3 && history[0].affected_cis == 3);
+  TEST_ASSERT(history[0].handled_cis == 0 && history[0].active_matches == 6);
+  TEST_ASSERT(history[0].actionable_matches == 6 &&
+              history[0].handled_matches == 0);
+  TEST_ASSERT(history[0].critical_risk_matches == 1 &&
+              history[0].high_risk_matches == 2);
+  TEST_ASSERT(history[0].risk_score == 360);
+  TEST_ASSERT(strcmp(history[0].trigger, "import") == 0);
+  cmdb_cve_history_free(history);
+  history = NULL;
+
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  {
+    char match1[37];
+    char match2[37];
+    match = cve_find_match(matches, match_count, "CVE-2030-0001", "Risk High");
+    TEST_ASSERT(match != NULL);
+    (void)cmdb_str_copy(match1, sizeof(match1), match != NULL ? match->id : "");
+    match = cve_find_match(matches, match_count, "CVE-2030-0002", "Risk High");
+    TEST_ASSERT(match != NULL);
+    (void)cmdb_str_copy(match2, sizeof(match2), match != NULL ? match->id : "");
+    cmdb_cve_matches_free(matches);
+    matches = NULL;
+
+    /* Accepted risk requires owner, justification, and expiry. */
+    memset(&triage, 0, sizeof(triage));
+    triage.status = "accepted_risk";
+    triage.note = "compensating control";
+    triage.owner = "SecOps";
+    triage.justification = "Isolated host";
+    triage.expires_at = "";
+    cmdb_error_clear(&err);
+    TEST_ASSERT(cmdb_cve_match_set_triage(db, match1, &triage, &err) != 0);
+    TEST_ASSERT(err.code == CMDB_ERR_VALIDATION);
+    triage.expires_at = "2027-02-30";
+    TEST_ASSERT(cmdb_cve_match_set_triage(db, match1, &triage, &err) != 0);
+    triage.expires_at = "2026-12-31";
+    triage.mitigation = "WAF rules";
+    cmdb_audit_set_actor("risk-owner");
+    TEST_ASSERT(cmdb_cve_match_set_triage(db, match1, &triage, &err) == 0);
+    /* Second match on the same CI accepted so the CI is handled. */
+    triage.note = "second accepted";
+    triage.expires_at = "2026-12-31";
+    TEST_ASSERT(cmdb_cve_match_set_triage(db, match2, &triage, &err) == 0);
+  }
+  TEST_ASSERT(cmdb_cve_assessments_list(db, &assessments,
+                                        &assessment_count, &err) == 0);
+  item = cve_find_assessment(assessments, assessment_count, high_ci);
+  TEST_ASSERT(item != NULL && strcmp(item->assessment, "handled") == 0);
+  item = cve_find_assessment(assessments, assessment_count, medium_ci);
+  TEST_ASSERT(item != NULL && strcmp(item->assessment, "affected") == 0);
+  cmdb_cve_assessments_free(assessments);
+  assessments = NULL;
+
+  /* Bulk accepted risk sets metadata, disposition, and future inheritance. */
+  memset(&triage, 0, sizeof(triage));
+  triage.status = "accepted_risk";
+  triage.note = "bulk accepted";
+  triage.owner = "";
+  triage.justification = "No external exposure";
+  triage.mitigation = "Monitoring";
+  triage.expires_at = "2026-11-30";
+  cmdb_error_clear(&err);
+  TEST_ASSERT(cmdb_cve_set_cve_triage(db, "CVE-2030-0001", &triage, &updated,
+                                      &err) != 0);
+  TEST_ASSERT(err.code == CMDB_ERR_VALIDATION);
+  triage.owner = "CISO";
+  cmdb_error_clear(&err);
+  TEST_ASSERT(cmdb_cve_set_cve_triage(db, "CVE-2030-0001", &triage, &updated,
+                                      &err) == 0);
+  TEST_ASSERT(updated == 3);
+  TEST_ASSERT(cmdb_cve_history_capture(db, "triage", &err) == 0);
+  TEST_ASSERT(cmdb_cve_history_list(db, 10, &history, &history_count, &err) ==
+              0);
+  TEST_ASSERT(history_count == 2);
+  TEST_ASSERT(history[0].affected_cis == 2 && history[0].handled_cis == 1);
+  TEST_ASSERT(history[0].actionable_matches == 2 &&
+              history[0].handled_matches == 4);
+  TEST_ASSERT(history[0].critical_risk_matches == 0 &&
+              history[0].high_risk_matches == 0);
+  TEST_ASSERT(history[0].risk_score == 66);
+  cmdb_cve_history_free(history);
+  history = NULL;
+
+  /* Expiry auto-reopens matches, clears metadata, and clears disposition. */
+  TEST_ASSERT(cmdb_cve_expire_risks(db, "2026-12-01", &expanded, &err) == 0);
+  TEST_ASSERT(expanded == 3);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  {
+    size_t cve1_reopened = 0;
+    size_t i;
+    for (i = 0; i < match_count; i++) {
+      if (strcmp(matches[i].cve_id, "CVE-2030-0001") == 0) {
+        TEST_ASSERT(strcmp(matches[i].status, "open") == 0);
+        TEST_ASSERT(matches[i].owner[0] == '\0');
+        TEST_ASSERT(matches[i].justification[0] == '\0');
+        TEST_ASSERT(matches[i].expires_at[0] == '\0');
+        cve1_reopened++;
+      }
+    }
+    TEST_ASSERT(cve1_reopened == 3);
+    match = cve_find_match(matches, match_count, "CVE-2030-0002", "Risk High");
+    TEST_ASSERT(match != NULL && strcmp(match->status, "accepted_risk") == 0);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(cmdb_cve_history_capture(db, "expiry", &err) == 0);
+  TEST_ASSERT(cmdb_cve_history_list(db, 10, &history, &history_count, &err) ==
+              0);
+  TEST_ASSERT(history_count == 3);
+  TEST_ASSERT(strcmp(history[0].trigger, "expiry") == 0);
+  TEST_ASSERT(history[0].handled_cis == 0 && history[0].affected_cis == 3);
+  cmdb_cve_history_free(history);
+  history = NULL;
+
+  /* VEX/CSAF ingestion updates vendor status on active matches. */
+  TEST_ASSERT(cmdb_cve_import_vex(db, openvex, "TestVendor", &statements,
+                                  &matches_updated, &err) == 0);
+  TEST_ASSERT(statements == 1 && matches_updated == 3);
+  TEST_ASSERT(cmdb_cve_import_vex(db, openvex, "TestVendor", &statements,
+                                  &matches_updated, &err) == 0);
+  TEST_ASSERT(statements == 1 && matches_updated == 3);
+  TEST_ASSERT(cmdb_cve_import_vex(db, csaf_vex, "CSAFVendor", &statements,
+                                  &matches_updated, &err) == 0);
+  TEST_ASSERT(statements == 1 && matches_updated == 3);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  match = cve_find_match(matches, match_count, "CVE-2030-0002", "Risk High");
+  TEST_ASSERT(match != NULL);
+  if (match != NULL) {
+    TEST_ASSERT(strcmp(match->vendor_status, "not_affected") == 0);
+    TEST_ASSERT(strcmp(match->vendor_status_source, "vex:CSAFVendor") == 0);
+    TEST_ASSERT(strstr(match->vendor_status_note, "CSAF") != NULL ||
+                match->vendor_status_note[0] == '\0');
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  cmdb_error_clear(&err);
+  TEST_ASSERT(cmdb_cve_import_vex(db, "{\"bad\":true}", "x", &statements,
+                                  &matches_updated, &err) != 0);
+  TEST_ASSERT(err.code == CMDB_ERR_VALIDATION);
+
+  /* Bulk vendor_wont_fix disposition is cleared when a fix appears. */
+  memset(&triage, 0, sizeof(triage));
+  triage.status = "vendor_wont_fix";
+  triage.note = "Upstream refuses backport";
+  TEST_ASSERT(cmdb_cve_set_cve_triage(db, "CVE-2030-0001", &triage, &updated,
+                                      &err) == 0);
+  TEST_ASSERT(updated == 3);
+  TEST_ASSERT(cve_write_risk_feed(feed_path, high_agent, medium_agent,
+                                  low_agent, "1.5.0", NULL) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  {
+    size_t i;
+    size_t reopened = 0;
+    for (i = 0; i < match_count; i++) {
+      if (strcmp(matches[i].cve_id, "CVE-2030-0001") == 0) {
+        TEST_ASSERT(strcmp(matches[i].status, "open") == 0);
+        TEST_ASSERT(strcmp(matches[i].fixed_version, "1.5.0") == 0);
+        TEST_ASSERT(strcmp(matches[i].vendor_status, "fixed") == 0);
+        reopened++;
+      }
+    }
+    TEST_ASSERT(reopened == 3);
+  }
+  match = cve_find_match(matches, match_count, "CVE-2030-0002", "Risk High");
+  TEST_ASSERT(match != NULL &&
+              strcmp(match->vendor_status, "not_affected") == 0 &&
+              strcmp(match->vendor_status_source, "vex:CSAFVendor") == 0);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  /* Look up event history using the first CVE-2030-0001 match ID. */
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  {
+    char match_id[37] = "";
+    match = cve_find_match(matches, match_count, "CVE-2030-0001", "Risk High");
+    TEST_ASSERT(match != NULL);
+    if (match != NULL) {
+      (void)cmdb_str_copy(match_id, sizeof(match_id), match->id);
+    }
+    cmdb_cve_matches_free(matches);
+    matches = NULL;
+    TEST_ASSERT(cmdb_cve_match_events(db, match_id, &events, &event_count,
+                                      &err) == 0);
+    TEST_ASSERT(event_count >= 3);
+    if (event_count >= 3) {
+      const cmdb_cve_event_t *last = &events[event_count - 1];
+      TEST_ASSERT(strcmp(last->event_type, "reopened") == 0);
+      TEST_ASSERT(strcmp(last->old_status, "vendor_wont_fix") == 0);
+      TEST_ASSERT(strcmp(last->new_status, "open") == 0);
+      TEST_ASSERT(strstr(last->note, "Fixed version published: 1.5.0") !=
+                  NULL);
+    }
+    cmdb_cve_events_free(events);
+    events = NULL;
+  }
+
+  TEST_ASSERT(cmdb_audit_verify(db, &valid, &err) == 0 && valid == 1);
+
+  /* Exports include risk, accepted-risk metadata, vendor VEX status. */
+  test_path(csv_path, sizeof(csv_path), dir, "v14-report.csv");
+  test_path(json_path, sizeof(json_path), dir, "v14-report.json");
+  test_path(pdf_path, sizeof(pdf_path), dir, "v14-report.pdf");
+  TEST_ASSERT(cmdb_export_save(db, CMDB_EXPORT_CVE_CSV, csv_path, &err) == 0);
+  TEST_ASSERT(test_file_contains(csv_path,
+                                 "risk_score,risk_band,ci_criticality"));
+  TEST_ASSERT(test_file_contains(csv_path, "owner,justification,mitigation"));
+  TEST_ASSERT(test_file_contains(csv_path, "vendor_status,vendor_status_source"));
+  TEST_ASSERT(test_file_contains(csv_path, ",not_affected,vex:CSAFVendor,"));
+  TEST_ASSERT(cmdb_export_save(db, CMDB_EXPORT_CVE_JSON, json_path, &err) ==
+              0);
+  TEST_ASSERT(test_file_contains(json_path, "\"risk_score\":"));
+  TEST_ASSERT(test_file_contains(json_path, "\"risk_band\":"));
+  TEST_ASSERT(test_file_contains(json_path, "\"vendor_status\":\"not_affected\""));
+  TEST_ASSERT(test_file_contains(json_path, "\"business_service\":\"Payments\""));
+  TEST_ASSERT(test_file_contains(json_path, "\"handled_ci_count\":"));
+  TEST_ASSERT(cmdb_export_save(db, CMDB_EXPORT_CVE_PDF, pdf_path, &err) == 0);
+  TEST_ASSERT(test_file_contains(pdf_path, "(Risk)"));
+  TEST_ASSERT(test_file_contains(pdf_path, "(critical 92)"));
+
+  (void)remove(csv_path);
+  (void)remove(json_path);
+  (void)remove(pdf_path);
+  (void)remove(feed_path);
+  cmdb_db_close(db);
+  test_cleanup_db(dir, "cve-v14.cmdb");
+}
+
+static void test_cve_v13_migration(const char *dir) {
+  char db_path[4096];
+  char feed_path[4096];
+  char ci_id[37];
+  char agent_id[37];
+  char match_id[37];
+  char schema[32];
+  cmdb_db_t *db;
+  cmdb_error_t err;
+  cmdb_agent_t agent;
+  cmdb_agent_app_t app;
+  cmdb_cve_match_t *matches = NULL;
+  size_t match_count = 0;
+  cmdb_cve_event_t *events = NULL;
+  size_t event_count = 0;
+  cmdb_cve_triage_t triage;
+  cmdb_cve_history_t *history = NULL;
+  size_t history_count = 0;
+  size_t updated = 0;
+  int valid = 0;
+
+  db = test_create_db(dir, "cve-v13.cmdb", db_path, sizeof(db_path));
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT(cve_create_ci(db, "Linux Server", "Migrated v13",
+                            ci_id) == 0);
+  cve_make_app(&app, "deb:openssl:amd64", "openssl", "3.0.2-1", "deb");
+  TEST_ASSERT(cve_create_agent(db, "v13-host", "machine-v13",
+                               "Ubuntu 24.04.1 LTS", "24.04", &app, 1,
+                               &agent) == 0);
+  (void)cmdb_str_copy(agent_id, sizeof(agent_id), agent.id);
+  TEST_ASSERT(cmdb_agent_link_ci(db, agent_id, ci_id, &err) == 0);
+  test_path(feed_path, sizeof(feed_path), dir, "v13-feed.ndjson");
+  TEST_ASSERT(cve_write_feed(feed_path, agent_id, 1, "ok", NULL) == 0);
+  TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 1);
+  (void)cmdb_str_copy(match_id, sizeof(match_id), matches[0].id);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(cmdb_cve_set_cve_status(db, "CVE-2024-0001", "vendor_wont_fix",
+                                      "v13 disposition", &updated, &err) == 0);
+  TEST_ASSERT(updated == 1);
+
+  /* Remove v14 objects so reopening performs a real v13 -> v14 migration. */
+  cmdb_error_clear(&err);
+  TEST_ASSERT_MSG(cmdb_db_exec(
+    db,
+    "ALTER TABLE cve_matches DROP COLUMN owner;"
+    "ALTER TABLE cve_matches DROP COLUMN justification;"
+    "ALTER TABLE cve_matches DROP COLUMN mitigation;"
+    "ALTER TABLE cve_matches DROP COLUMN expires_at;"
+    "ALTER TABLE cve_matches DROP COLUMN vendor_status;"
+    "ALTER TABLE cve_matches DROP COLUMN vendor_status_source;"
+    "ALTER TABLE cve_matches DROP COLUMN vendor_status_note;"
+    "ALTER TABLE cve_product_matches DROP COLUMN owner;"
+    "ALTER TABLE cve_product_matches DROP COLUMN justification;"
+    "ALTER TABLE cve_product_matches DROP COLUMN mitigation;"
+    "ALTER TABLE cve_product_matches DROP COLUMN expires_at;"
+    "ALTER TABLE cve_product_matches DROP COLUMN vendor_status;"
+    "ALTER TABLE cve_product_matches DROP COLUMN vendor_status_source;"
+    "ALTER TABLE cve_product_matches DROP COLUMN vendor_status_note;"
+    "ALTER TABLE cve_dispositions DROP COLUMN owner;"
+    "ALTER TABLE cve_dispositions DROP COLUMN justification;"
+    "ALTER TABLE cve_dispositions DROP COLUMN mitigation;"
+    "ALTER TABLE cve_dispositions DROP COLUMN expires_at;"
+    "DROP TABLE cve_posture_history;"
+    "DROP TABLE cve_vex_statements;"
+    "UPDATE app_meta SET value = '13' WHERE key = 'schema_version';",
+    &err) == 0, err.message);
+  cmdb_db_close(db);
+  db = test_open_db(db_path);
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
+                                   sizeof(schema), &err) == 0);
+  TEST_ASSERT(strcmp(schema, "14") == 0);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 1);
+  TEST_ASSERT(strcmp(matches[0].status, "vendor_wont_fix") == 0);
+  TEST_ASSERT(strcmp(matches[0].note, "") == 0 ||
+              strcmp(matches[0].note, "v13 disposition") == 0);
+  TEST_ASSERT(matches[0].owner[0] == '\0');
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(cmdb_cve_match_events(db, match_id, &events, &event_count,
+                                    &err) == 0);
+  TEST_ASSERT(event_count == 2);
+  cmdb_cve_events_free(events);
+  events = NULL;
+  memset(&triage, 0, sizeof(triage));
+  triage.status = "accepted_risk";
+  triage.note = "post migration";
+  triage.owner = "SecOps";
+  triage.justification = "Accepted after migration";
+  triage.mitigation = "Monitor";
+  triage.expires_at = "2027-01-31";
+  TEST_ASSERT(cmdb_cve_set_cve_triage(db, "CVE-2024-0001", &triage, &updated,
+                                      &err) == 0);
+  TEST_ASSERT(updated == 1);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(strcmp(matches[0].status, "accepted_risk") == 0);
+  TEST_ASSERT(strcmp(matches[0].owner, "SecOps") == 0);
+  TEST_ASSERT(strcmp(matches[0].expires_at, "2027-01-31") == 0);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(cmdb_cve_history_capture(db, "migration", &err) == 0);
+  TEST_ASSERT(cmdb_cve_history_list(db, 10, &history, &history_count, &err) ==
+              0);
+  TEST_ASSERT(history_count == 1);
+  cmdb_cve_history_free(history);
+  history = NULL;
+  TEST_ASSERT(cmdb_audit_verify(db, &valid, &err) == 0 && valid == 1);
+  (void)remove(feed_path);
+  cmdb_db_close(db);
+  test_cleanup_db(dir, "cve-v13.cmdb");
 }
 
 void test_cve(void) {
@@ -1470,7 +2061,7 @@ void test_cve(void) {
   cmdb_error_clear(&err);
   TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                    sizeof(schema), &err) == 0);
-  TEST_ASSERT(strcmp(schema, "13") == 0);
+  TEST_ASSERT(strcmp(schema, "14") == 0);
 
   TEST_ASSERT(cve_create_ci(db, "Linux Server", "Affected Server",
                             apps[0]) == 0);
@@ -1907,5 +2498,7 @@ void test_cve(void) {
   test_cve_v11_migration(dir);
   test_cve_bulk_vendor_wont_fix(dir);
   test_cve_v12_migration(dir);
+  test_cve_accepted_risk_history_vex(dir);
+  test_cve_v13_migration(dir);
   free(dir);
 }

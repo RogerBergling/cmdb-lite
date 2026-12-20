@@ -23,14 +23,15 @@ passwords, tokens, command lines, or user documents.
 
 | Platform | Collector | Package |
 |---|---|---|
-| Windows 11, Windows Server 2019 and later | 64-bit and 32-bit uninstall registry views (`HKLM`) | MSI and portable ZIP |
-| Ubuntu, Kali, Debian family | `/var/lib/dpkg/status` installed stanzas | DEB, TGZ |
-| Fedora | `rpm -qa` with a fixed query format | RPM, TGZ |
+| Windows 11, Windows Server 2019 and later | 64-bit and 32-bit uninstall registry views (`HKLM`) plus loaded per-user `HKEY_USERS` hives | MSI and portable ZIP |
+| Ubuntu, Kali, Debian family | `/var/lib/dpkg/status` installed stanzas, plus Flatpak and Snap applications when installed | DEB, TGZ |
+| Fedora | `rpm -qa` with a fixed query format, plus Flatpak and Snap applications when installed | RPM, TGZ |
 
-CI builds x86_64 artifacts. Windows Store/Appx, Snap, Flatpak, per-user `HKCU`
-applications, running processes, and installed services are **not** collected in
-this version. Windows applications installed only for one user are therefore
-invisible to the service account.
+CI builds x86_64 artifacts. Windows Store/Appx packages, ephemeral container
+filesystems/SBOMs, running processes, and installed services are not collected
+in this version. Per-user Windows uninstall entries are collected from loaded
+`HKEY_USERS` registry hives; an application installed for an unloaded user hive
+is not visible until that user signs in and the hive is loaded.
 
 ## Data collected
 
@@ -41,11 +42,14 @@ Each report contains host facts and an application list:
   IP address, serial number where readable, logical CPU count, total memory,
   and kernel/build version;
 - application: stable source key, name, version, publisher, source (`deb`,
-  `rpm`, or `windows`), architecture, install date where available, install
-  location where available, and size in KiB. Linux packages also report the
-  source package and source version (`source_package`, `source_version`);
-  dpkg reports the `Source` field when present and otherwise falls back to the
-  binary package name and version.
+  `rpm`, `windows`, `flatpak`, or `snap`), architecture, install date where
+  available, install location where available, and size in KiB. Linux packages
+  also report the source package and source version (`source_package`,
+  `source_version`); dpkg reports the `Source` field when present and otherwise
+  falls back to the binary package name and version. Flatpak entries use the
+  application ID as `source_package` with branch/arch/origin/installation
+  metadata; Snap entries use the snap name/version, publisher, and tracking
+  channel.
 
 Linux serial numbers come from DMI (`/sys/class/dmi/id/product_serial`). Many
 distributions restrict that file to root, so an unprivileged agent may report no
@@ -185,7 +189,7 @@ prompt before using the short `cmdb-agent.exe` command.
 The command writes `%ProgramData%\cmdb-lite\agent.json` with an ACL restricted to
 `SYSTEM` and `Administrators`, creates the `cmdb-agent` Windows service, and
 starts it. The service runs as `LocalSystem` because it reads the machine-wide
-uninstall registry.
+uninstall registry and loaded per-user `HKEY_USERS` hives.
 
 For automated deployment, the MSI also accepts public properties:
 
@@ -287,8 +291,9 @@ applications that were absent from that report.
 
 ## Security notes
 
-- The agent is a read-only collector. It executes only `rpm` with a fixed argv
-  (Linux) and reads registry keys directly (Windows); it never invokes a shell.
+- The agent is a read-only collector. On Linux it executes only `rpm -qa`,
+  `flatpak list`, and `snap list` with fixed argv and reads status files; on
+  Windows it reads registry keys directly. It never invokes a shell.
 - XML/CSV readers are not involved. Package data is parsed with bounded loops
   and field limits.
 - Report data is untrusted input. The server validates sizes and characters; the
@@ -317,7 +322,8 @@ applications that were absent from that report.
 | TLS certificate error | Install the internal CA in the OS trust store or pass `--ca-file`. |
 | Service does not start on Linux | `/etc/cmdb-lite-agent/agent.json` must exist; check `systemctl status cmdb-agent`. |
 | No applications on Fedora | `rpm -qa` must work for the `cmdb-agent` user and the RPM database must be healthy. |
-| No applications on Windows | Only machine-wide uninstall entries are collected; per-user apps are out of scope. |
+| Missing Flatpak/Snap apps | Confirm `flatpak`/`snap` CLI tools are on `PATH` and their user/system installations are readable by the agent. |
+| No applications on Windows | Machine-wide and loaded per-user uninstall entries are collected; Store/Appx packages and unloaded user hives are not enumerated. |
 | Host status is Stale | No report for more than 48 hours. Check service status and network access. |
 | History is missing | Retention defaults to 365 days / 90 reports; adjust the server flags. |
 

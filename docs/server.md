@@ -260,6 +260,7 @@ feed URLs documented in [`vulnerabilities.md`](vulnerabilities.md). The
 following outbound HTTPS hosts must be reachable when sync is enabled:
 
 - `security-metadata.canonical.com` (Ubuntu OVAL)
+- `ubuntu.com` (Ubuntu per-CVE vendor status)
 - `www.debian.org` (Debian OVAL)
 - `security-tracker.debian.org` (Kali / Debian Security Tracker JSON)
 - `osv-vulnerabilities.storage.googleapis.com` (Red Hat, AlmaLinux, Rocky Linux,
@@ -283,21 +284,27 @@ from errors, or after six days, and `CVE-modified.json.xz` in between when the
 mapping fingerprint is unchanged; see
 [`vulnerabilities.md`](vulnerabilities.md#nvd-product-matching-and-sync-strategy).
 The NVD pass also matches Windows agent OS builds and curated uninstall
-registry applications against the same CPE feed. After feed matching, the
-server runs bounded per-CVE enrichment for active matches from CVE List V5/CISA-ADP,
-OSV.dev, GitHub Advisory Database, and ENISA EUVD, caching outcomes in
-`cve_enrichment` for seven days. Only CVE IDs and
-public lookups leave the server; no inventory or CMDB data is sent. GitHub's
-unauthenticated API rate limit can defer pending lookups to a later sync.
+registry applications (machine-wide HKLM and loaded per-user HKEY_USERS hives)
+and recognized Linux Flatpak/Snap applications against the same CPE feed. After
+feed matching, the server runs bounded per-CVE enrichment for active matches
+from CVE List V5/CISA-ADP, OSV.dev, GitHub Advisory Database, and ENISA EUVD,
+caching outcomes in `cve_enrichment` for seven days, then refreshes Ubuntu CVE
+vendor statuses for active Ubuntu matches. Every sync pass finishes by
+auto-reopening expired `accepted_risk` matches and capturing a
+`cve_posture_history` snapshot; only CVE IDs and public lookups leave the
+server; no inventory or CMDB data is sent. GitHub's unauthenticated API rate
+limit can defer pending lookups to a later sync.
 
 Authenticated users with the normal ready session can call the vulnerability
 RPC methods (`cve.assessments_list`, `cve.sources_list`, `cve.matches_list`,
-`cve.advisory_get`, `cve.match_set_status`, `cve.set_cve_status`, and
-`cve.match_events`) through the
-server RPC allowlist. Administrators can trigger a manual sync from the
-**Vulnerabilities** tab; the `cve.sync_now` and `cve.sync_state` calls are
-handled by the server without exposing the internal feed import/export methods
-(`cve.import_file`, `cve.export_file`) to browsers.
+`cve.advisory_get`, `cve.match_set_status`, `cve.set_cve_status`,
+`cve.match_events`, `cve.history_list`, `cve.history_capture`, and
+`cve.import_vex`) through the server RPC allowlist. Administrators can trigger a
+manual sync from the **Vulnerabilities** tab; the `cve.sync_now` and
+`cve.sync_state` calls are handled by the server without exposing the internal
+feed import/export methods (`cve.import_file`, `cve.export_file`,
+`cve.expire_risks`) to browsers. Internal sync calls run `cve.expire_risks`
+and `cve.history_capture` directly through the RPC bridge.
 
 Reports are downloaded from `GET /api/v1/cve/report?format=pdf|csv|json`. The
 route requires a ready authenticated session, generates the report inside a
@@ -475,18 +482,22 @@ procedure or a filesystem snapshot that is consistent with SQLite WAL.
 5. Log in, verify inventory and relationships, and run **Audit verify**.
 6. Keep the previous package and backup until validation is complete.
 
-The schema is currently version 13. Schema migrations are performed by the C core
+The schema is currently version 14. Schema migrations are performed by the C core
 on open and create a pre-migration backup next to the database before migrating;
 the server logs the `db.open` result. Schema v9 added the vulnerability tables
 and agent source-package metadata, schema v10 added CI product match tables,
 schema v11 added advisory enrichment fields, the `cve_enrichment` cache, and
-seeded CPE fields, schema v12 added product-match `fixed_version` values, and
-schema v13 adds `vendor_wont_fix`, rebuilds match status constraints preserving
-history, and adds CVE-level bulk triage dispositions. When upgrading from schema
+seeded CPE fields, schema v12 added product-match `fixed_version` values,
+schema v13 added `vendor_wont_fix`, rebuilt match status constraints preserving
+history, and added CVE-level bulk triage dispositions, and schema v14 adds
+`accepted_risk` plus owner/justification/mitigation/expiry and vendor-status
+metadata, rebuilds match/disposition tables preserving rows and history, and
+adds `cve_posture_history` and `cve_vex_statements`. When upgrading from schema
 v8 or earlier, upgrade agents as well as the server so Debian and Kali hosts
-report dpkg source-package metadata. Restarting the
-server invalidates all sessions. Rollback means restoring the database pair and
-the previous package; never open a migrated database with an older binary.
+report dpkg source-package metadata; upgrade agents for Flatpak/Snap and
+per-user Windows app coverage. Restarting the server invalidates all sessions.
+Rollback means restoring the database pair and the previous package; never open
+a migrated database with an older binary.
 
 ## Monitoring, logs, and availability
 

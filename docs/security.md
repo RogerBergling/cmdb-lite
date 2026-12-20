@@ -248,11 +248,11 @@ database locally therefore bypasses server accounts.
   capability set, `NoNewPrivileges`, a read-only system view, and a restricted
   address-family list;
 - the Windows service runs as `LocalSystem` because it reads machine-wide
-  uninstall registry keys; its config is ACL-restricted to SYSTEM and
-  Administrators;
-- the agent executes only `rpm -qa` with a fixed argv on Fedora and reads the
-  Windows registry directly; it never invokes a shell and accepts no remote
-  commands.
+  uninstall registry keys and loaded per-user `HKEY_USERS` hives; its config is
+  ACL-restricted to SYSTEM and Administrators;
+- the agent executes only fixed-argv package/desktop queries (`rpm -qa`,
+  `flatpak list`, `snap list`) on Linux and reads the Windows registry directly;
+  it never invokes a shell and accepts no remote commands.
 
 An agent token is a bearer credential. A host compromise can read it, and a
 stolen token can submit false inventory for that one host. It cannot read the

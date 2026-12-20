@@ -97,13 +97,18 @@ subnets.
   applications against NVD CPE data, and vendor/product/version attributes
   (including curated UniFi UDM/Dream Machine and OPNsense CPE aliases) on CIs.
   NVD-derived matches show fixed build/version boundaries where NVD lists them
-  (`versionEndExcluding`/`versionEndIncluding`). The **Vulnerabilities** tab
-  shows all CIs (unassessed ones included), matches by CI and by CVE,
-  collapsible CI cards and host finding cards, advisory detail with
-  CWE/SSVC/aliases/EUVD enrichment, triage statuses (including **Vendor won't
-  fix** and bulk CVE-wide status updates with inherited dispositions) with
-  audit/history, **Handled** CI assessment for non-actionable findings, feed
-  status, administrator **Sync now**, and PDF/CSV/JSON reports.
+  (`versionEndExcluding`/`versionEndIncluding`). Ubuntu vendor statuses and
+  imported OpenVEX/CSAF VEX documents annotate matches; risk scores combine
+  CVSS/KEV/EPSS with CI criticality, environment, and exposure for prioritized
+  queues; and posture history snapshots show trends as findings are patched or
+  handled. The **Vulnerabilities** tab shows all CIs (unassessed ones
+  included), matches by CI and by CVE, collapsible CI cards and host finding
+  cards, advisory detail with CWE/SSVC/aliases/EUVD enrichment, triage statuses
+  (including **Accepted risk** with owner/justification/expiry auto-reopen,
+  **Vendor won't fix**, and bulk CVE-wide status updates with inherited
+  dispositions) with audit/history, **Handled** CI assessment for non-actionable
+  findings, risk/vendor columns, posture history chart/table, feed status,
+  administrator **Sync now**, and PDF/CSV/JSON reports.
 - **IP planning:** subnets and address ranges with DHCP pool, DHCP reservation,
   and static/hard-set assignments; optional CI and port links; and a local
   IPv4/IPv6 calculator with subnet splitting and reverse-DNS details.
@@ -464,7 +469,7 @@ in the same encrypted database and is included in backups. Retention defaults to
 | Data | Location | Contains secrets? |
 |---|---|---|
 | Inventory database | The `.cmdb` path you choose | Encrypted inventory, diagrams, audit log, and agent inventory/history. The passphrase is never stored. |
-| Vulnerability data | Inside the encrypted `.cmdb` database (`cve_sources`, `cve_advisories`, `cve_matches`, `cve_match_events`, `cve_product_matches`, `cve_product_match_events`, `cve_dispositions`, `cve_enrichment`) | Feed status, public advisory metadata, CWE/SSVC/aliases/EUVD enrichment, matched package/product/Windows versions, derived fixed versions, CPE/vendor mapping evidence, statuses, notes, bulk triage dispositions, and match history. No passwords or tokens. |
+| Vulnerability data | Inside the encrypted `.cmdb` database (`cve_sources`, `cve_advisories`, `cve_matches`, `cve_match_events`, `cve_product_matches`, `cve_product_match_events`, `cve_dispositions`, `cve_enrichment`, `cve_posture_history`, `cve_vex_statements`) | Feed status, public advisory metadata, CWE/SSVC/aliases/EUVD enrichment, matched package/product/Windows/Flatpak/Snap versions, derived fixed versions, CPE/vendor mapping evidence, statuses, accepted-risk/vendor metadata, VEX/CSAF statements, posture snapshots, bulk triage dispositions, and match history. No passwords or tokens. |
 | KDF sidecar | `<database>.cmdb.meta` next to the database | Salt and KDF parameters only; required to open the database. |
 | Recent-database settings (desktop-local) | Linux: `$XDG_CONFIG_HOME/cmdb-lite/config.json` (normally `~/.config/cmdb-lite/config.json`). Windows: `%APPDATA%\cmdb-lite\config.json` | Database paths only; no passphrase or key. |
 | Server database | Operator path, typically `/var/lib/cmdb-lite/inventory.cmdb` | Encrypted inventory, audit log, `auth.state` (accounts, Argon2id hashes, TOTP secrets, recovery-code hashes), and agent inventory/history. |
@@ -546,34 +551,39 @@ Application upgrades replace the executable only. Your database and `.meta`
 sidecar stay where they are. The application remembers the last database and
 shows recent databases on the unlock screen.
 
-Schema version 13 is current. A v12 database opens with a one-time migration
-that rebuilds `cve_matches` and `cve_product_matches` to allow the
-`vendor_wont_fix` status while preserving match rows and event history, and
-creates `cve_dispositions` for CVE-level bulk triage inheritance. A v11
-database first receives v12, which adds `fixed_version` to `cve_product_matches`
-so existing NVD product findings show derived fixed versions after the next
-full NVD sync, and then v13. A v10 database first receives v11, which adds
-advisory enrichment columns (`cwe_json`, `ssvc_json`, `aliases_json`, `euvd_id`,
-`enrichment_json`) to `cve_advisories`, creates the `cve_enrichment` lookup
-cache table, and seeds optional `cpe`, `cpe_vendor`, `cpe_product`, and
-`cpe_version` fields on Router, Switch, and Firewall CI types, then v12/v13. A
-v9 database first receives v10 (CI product match tables `cve_product_matches`
-and `cve_product_match_events`) and then v11/v12/v13. A v8 database first
-receives v9 and then v10/v11/v12/v13; v9 adds the vulnerability assessment
-tables (`cve_sources`, `cve_advisories`, `cve_matches`, and
-`cve_match_events`) and the agent `source_package` and `source_version` columns.
-Existing inventory, relationships, diagrams, scans, authentication, agents, IP
-plan, CVE, match history, and audit data is preserved. Update agents as well so
-Debian and Kali hosts report dpkg source-package metadata; existing agent rows
-fall back to binary package names/versions until their next report. Product
-matches, advisory enrichment, and NVD derived fixed versions are populated by
-the next feed sync runs. A v7 database also receives the v8 migration that adds
-multi-port service records (`ip_address_ports`) and an optional network CI link
-on subnets. A v6 database also receives the v7 IP planner tables. A v5 database
-also receives the v6 host-fact migration: agent IP address, serial number, CPU,
-memory, and kernel fields, plus a `kernel_version` attribute on the seeded
-compute CI types. v0.7.3 released schema v8; a v0.7.0, v0.7.1, or v0.7.2
-database opens with the v6/v7/v8/v9/v10/v11/v12/v13 migrations. v0.7.0 migrated the database from schema
+Schema version 14 is current. A v13 database opens with a one-time migration
+that rebuilds `cve_matches`, `cve_product_matches`, and `cve_dispositions` to
+add `accepted_risk` plus owner/justification/mitigation/expiry and vendor-status
+metadata while preserving match rows, dispositions, and event history, and
+creates `cve_posture_history` and `cve_vex_statements`. A v12 database first
+receives v13, which rebuilds match tables for `vendor_wont_fix` and adds
+`cve_dispositions`, then v14. A v11 database first receives v12, which adds
+`fixed_version` to `cve_product_matches` so existing NVD product findings show
+derived fixed versions after the next full NVD sync, and then v13/v14. A v10
+database first receives v11, which adds advisory enrichment columns (`cwe_json`,
+`ssvc_json`, `aliases_json`, `euvd_id`, `enrichment_json`) to `cve_advisories`,
+creates the `cve_enrichment` lookup cache table, and seeds optional `cpe`,
+`cpe_vendor`, `cpe_product`, and `cpe_version` fields on Router, Switch, and
+Firewall CI types, then v12/v13/v14. A v9 database first receives v10 (CI
+product match tables `cve_product_matches` and `cve_product_match_events`) and
+then v11/v12/v13/v14. A v8 database first receives v9 and then
+v10/v11/v12/v13/v14; v9 adds the vulnerability assessment tables
+(`cve_sources`, `cve_advisories`, `cve_matches`, and `cve_match_events`) and the
+agent `source_package` and `source_version` columns. Existing inventory,
+relationships, diagrams, scans, authentication, agents, IP plan, CVE, match
+history, dispositions, and audit data is preserved. Update agents as well so
+Debian/Kali hosts report dpkg source-package metadata and Flatpak/Snap plus
+per-user Windows applications are collected; existing agent rows fall back to
+binary package names/versions until their next report. Product matches,
+advisory enrichment, vendor statuses, posture history, and NVD derived fixed
+versions are populated by the next feed sync runs. A v7 database also receives
+the v8 migration that adds multi-port service records (`ip_address_ports`) and
+an optional network CI link on subnets. A v6 database also receives the v7 IP
+planner tables. A v5 database also receives the v6 host-fact migration: agent
+IP address, serial number, CPU, memory, and kernel fields, plus a
+`kernel_version` attribute on the seeded compute CI types. v0.7.3 released
+schema v8; a v0.7.0, v0.7.1, or v0.7.2 database opens with the
+v6/v7/v8/v9/v10/v11/v12/v13/v14 migrations. v0.7.0 migrated the database from schema
 version 4 to version 5. It added the application inventory agent tables, the
 Linux server package, and authenticated server mode. Existing databases open
 normally and keep the same passphrase. A pre-migration backup is created and
@@ -666,24 +676,30 @@ password vault instead.
   by IP, MAC, hostname, and CI name. The operator chooses create, merge (fill
   empty fields or overwrite scan fields), or ignore for each host.
 - **Application inventory agent** for Windows 11/Server 2019+, Ubuntu, Kali, and
-  Fedora: installed DEB/RPM packages and Windows uninstall registry entries,
-  per-host token enrollment, revocable access, current software, a bounded
-  added/removed/updated timeline, optional CI linking with a one-shot
-  **Fill CI from agent** action, and a dedicated Applications view.
+  Fedora: installed DEB/RPM packages, Flatpak/Snap applications, and machine-wide
+  plus per-user Windows uninstall registry entries, per-host token enrollment,
+  revocable access, current software, a bounded added/removed/updated timeline,
+  optional CI linking with a one-shot **Fill CI from agent** action, and a
+  dedicated Applications view.
 - **Vulnerability assessment** for Ubuntu, Debian, Red Hat Enterprise Linux,
-  AlmaLinux, Rocky Linux, SUSE, openSUSE, Kali, Fedora, and Windows agents, plus
-  CIs with vendor/product/version or CPE attributes (including UniFi UDM/Dream
-  Machine and OPNsense aliases): scheduled HTTPS sync of public
-  OVAL/OSV/tracker/updateinfo feeds, NVD CPE product/Windows data, and CVE List
+  AlmaLinux, Rocky Linux, SUSE, openSUSE, Kali, Fedora, Linux Flatpak/Snap, and
+  Windows agents, plus CIs with vendor/product/version or CPE/firmware
+  attributes (including UniFi UDM/Dream Machine and OPNsense aliases):
+  scheduled HTTPS sync of public OVAL/OSV/tracker/updateinfo feeds, NVD CPE
+  product/Windows/desktop-app data, Ubuntu CVE vendor statuses, and CVE List
   V5/CISA-ADP, OSV.dev/GitHub Advisory, ENISA EUVD, CISA KEV, and FIRST EPSS
-  enrichment; package/product/Windows version matching with installed/fixed or
-  mapped versions and evidence; CWE/SSVC/aliases/EUVD advisory detail; a
-  dedicated **Vulnerabilities** tab (By CI and By CVE) with collapsible CI and
-  host finding cards; unassessed coverage for other CIs; triage statuses
-  (including **Vendor won't fix** and bulk CVE-wide updates inherited by future
-  matches) audited with per-match history; **Handled** CI assessment for
+  enrichment; package/product/Windows/Flatpak/Snap version matching with
+  installed/fixed or mapped versions and evidence; CWE/SSVC/aliases/EUVD
+  advisory detail; a dedicated **Vulnerabilities** tab (By CI and By CVE) with
+  collapsible CI and host finding cards plus risk and vendor-status columns;
+  unassessed coverage for other CIs; risk prioritization using CVSS, KEV, EPSS,
+  and CI criticality/environment/exposure; triage statuses including
+  **Accepted risk** (owner, justification, mitigation, expiry auto-reopen) and
+  **Vendor won't fix**, bulk CVE-wide updates inherited by future matches, and
+  fixed-version reopen audited with per-match history; OpenVEX/CSAF import;
+  posture history trend chart and snapshots; **Handled** CI assessment for
   non-actionable findings; source status; administrator **Sync now**; and
-  PDF/CSV/JSON reports.
+  PDF/CSV/JSON reports with risk, triage, and vendor metadata.
 - **IP planner** for IPv4 and IPv6: named subnets with CIDR, gateway, VLAN,
   description, and an optional network CI; single addresses and inclusive
   ranges; DHCP pool, DHCP reservation, and static/hard-set assignment modes;
@@ -761,9 +777,8 @@ environments you intend to support.
 
 ### Next milestones
 
-- Agent: Store/Appx, Snap, and Flatpak enumeration; per-user Windows application
-  visibility; application/history export; and automated end-to-end
-  enrollment/report tests.
+- Agent: Windows Store/Appx enumeration, container/SBOM collection, and
+  application/history export; automated end-to-end enrollment/report tests.
 - Server: flags/config file beyond the packaged systemd unit, online
   backup/restore, browser export/download, role-change UI, active-session
   management, and server HTTP integration tests.
@@ -956,8 +971,10 @@ tables, schema v8 added multi-port IP records and the subnet-to-network-CI
 link, schema v9 added vulnerability assessment tables and agent source package
 fields, schema v10 added CI product match tables, schema v11 added advisory
 enrichment fields, lookup caching, and seeded CPE fields, schema v12 added
-product-match fixed versions, and schema v13 adds `vendor_wont_fix` and bulk
-triage dispositions, but user authentication state stays in that JSON document.
+product-match fixed versions, schema v13 added `vendor_wont_fix` and bulk
+triage dispositions, and schema v14 adds accepted-risk metadata, vendor
+statuses, posture history, and VEX/CSAF statements, but user authentication
+state stays in that JSON document.
 Sessions are memory-only. The desktop client does not start the server
 automatically, and Windows server support is future work. See
 [`docs/authentication.md`](docs/authentication.md) for architecture, flags,
@@ -1177,9 +1194,10 @@ prompt before using the short `cmdb-agent.exe` command.
 
 The enrollment command writes a protected configuration, creates/starts the
 service, and sends the first report immediately. Supported collectors are DEB
-packages, RPM packages, and the 64/32-bit Windows uninstall registry. Windows
-Store/Appx, Snap, Flatpak, per-user Windows applications, running processes, and
-services are not collected in this version.
+packages, Flatpak and Snap applications on Linux, and the 64/32-bit Windows
+machine-wide uninstall registry plus loaded per-user HKEY_USERS uninstall hives.
+Windows Store/Appx packages, running processes, services, and ephemeral
+containers are not collected in this version.
 
 The **Applications** tab shows each host's current software with search, a
 fleet-wide application search (for example, find every host with `vim`), an
@@ -1230,28 +1248,38 @@ enrichment, affected hosts/CIs, and status counts. Open any CVE for its advisory
 description, references, package/product evidence, vendor/CPE criteria, and
 per-match status/history controls.
 
-Statuses are `open`, `acknowledged`, `vendor_wont_fix`, `false_positive`,
-`ignored`, and `resolved`. `vendor_wont_fix` marks a CVE that the vendor or
-distribution will not fix/backport as handled; CIs whose active matches are all
-non-actionable (`vendor_wont_fix`, `false_positive`, `ignored`, or `resolved`)
-show **Handled** instead of red **Affected**. The CVE detail dialog includes a
-bulk triage action to apply one status/note to every active match for a CVE,
-and non-open bulk dispositions are inherited by future matches. Every manual
-change is written to the audit log and match history. Automatic sync transitions
-record `imported`, `resolved`, `reopened`, and `reappeared` events; a failed
-sync keeps previous matches and records the source error.
+Statuses are `open`, `acknowledged`, `accepted_risk`, `vendor_wont_fix`,
+`false_positive`, `ignored`, and `resolved`. `vendor_wont_fix` and
+`accepted_risk` mark a CVE as handled; accepted risk requires an owner,
+justification, and expiry date, and automatically reopens to `open` after
+expiry. CIs whose active matches are all non-actionable (`accepted_risk`,
+`vendor_wont_fix`, `false_positive`, `ignored`, or `resolved`) show **Handled**
+instead of red **Affected**. Fixed-version arrival reopens
+`vendor_wont_fix`, `accepted_risk`, and `ignored` matches and clears inherited
+dispositions. The CVE detail dialog includes a bulk triage action to apply one
+status/note and accepted-risk metadata to every active match for a CVE; non-open
+bulk dispositions are inherited by future matches. Every manual change is
+written to the audit log and match history. Automatic sync transitions record
+`imported`, `resolved`, `reopened`, `reappeared`, and `expired` events; a failed
+sync keeps previous matches and records the source error. Risk scoring combines
+CVSS/KEV/EPSS with CI criticality, environment, business service context, and
+exposure; posture history snapshots captured after syncs and manually feed the
+trend chart/table.
 
 `cmdb-server` pulls and parses public feeds for supported Ubuntu, Debian, Red
-Hat Enterprise Linux, AlmaLinux, Rocky Linux, SUSE, openSUSE, Kali, and Fedora
-releases; matches CIs with complete product/version mappings and Windows agents
-(OS build and curated uninstall-registry applications) against NVD CPE data
-(with curated aliases for Ubiquiti UniFi UDM/Dream Machine and OPNsense);
+Hat Enterprise Linux, AlmaLinux, Rocky Linux, SUSE, openSUSE, Kali, Fedora, and
+Ubuntu CVE vendor statuses; matches CIs with complete product/version mappings,
+Windows agents (OS build plus machine-wide and loaded per-user uninstall
+applications), and recognized Linux Flatpak/Snap applications against NVD CPE
+data (with curated aliases for Ubiquiti UniFi UDM/Dream Machine and OPNsense);
 enriches active matched CVEs from CVE List V5/CISA-ADP, OSV.dev, GitHub
-Advisory Database, and ENISA EUVD; applies CISA KEV and FIRST EPSS; and imports
+Advisory Database, and ENISA EUVD; applies CISA KEV and FIRST EPSS; imports
+OpenVEX/CSAF documents on demand; and imports
 normalized results in a transaction. Only public feed GETs and bounded per-CVE
 enrichment lookups leave the server; no inventory or CMDB data is uploaded.
-Matching covers DEB/RPM package versions, Windows OS builds and curated Windows
-applications, and NVD CPE product mappings; unmapped CI platforms remain
+Matching covers DEB/RPM package versions, Windows OS builds and curated
+machine-wide/per-user Windows applications, recognized Flatpak/Snap apps, and
+NVD CPE product/cloud/SaaS/firmware mappings; unmapped CI platforms remain
 unassessed. NVD product and Windows matches store the derived fixed version from
 `versionEndExcluding`/`versionEndIncluding` when NVD provides a boundary. Kali
 uses the Debian testing (`forky`) security tracker as an approximation, Fedora
@@ -1266,7 +1294,8 @@ Advisory enrichment caches results for seven days and processes a bounded batch
 of active CVEs per sync.
 
 PDF, CSV, and JSON reports include all CIs and active agent/product matches;
-CSV/JSON include CWE, aliases, SSVC, EUVD, and enrichment fields. Desktop-local
+CSV/JSON include CWE, aliases, SSVC, EUVD, enrichment, risk/CI context,
+accepted-risk, and vendor/VEX status fields, and PDF includes the risk band. Desktop-local
 mode saves through the native file dialog; server mode downloads through the
 authenticated `/api/v1/cve/report` endpoint. Reports are plaintext and audited.
 See [`docs/vulnerabilities.md`](docs/vulnerabilities.md) for exact feed URLs,
@@ -1491,7 +1520,8 @@ file through a native save dialog. The embedded editor is a lightweight
 - Linux configuration is `root:cmdb-agent`, mode `0640`; the service runs as the
   unprivileged `cmdb-agent` user with an empty capability set and a read-only
   system view. Windows configuration is ACL-restricted to SYSTEM and
-  Administrators; the service runs as `LocalSystem` to read machine-wide
+  Administrators; the service runs as `LocalSystem` to read machine-wide and
+  loaded per-user
   uninstall keys.
 - Revocation clears the token hash immediately. A revoked agent receives HTTP 401
   on its next report.
@@ -2088,19 +2118,23 @@ cmdb_tests                       ok
 
 `cmdb_server_tests` runs the Go unit tests (`auth_test.go`, `server_test.go`,
 `agent_test.go`, `cve_test.go`, `cve_report_test.go`,
-`cve_sources_test.go`, `cve_enrich_test.go`, and `cve_win_test.go`). The CVE
-tests cover Debian/RPM/CPE version ordering, CVSS scoring,
-OVAL/OSV/Fedora/Kali/NVD/CVE List/EUVD/GitHub parser and matching fixtures, OSV
-Alma/Rocky/SUSE/openSUSE matching, Windows OS/application NVD mapping and fixed
+`cve_sources_test.go`, `cve_enrich_test.go`, `cve_ubuntu_test.go`, and
+`cve_win_test.go`). The CVE tests cover Debian/RPM/CPE version ordering, CVSS
+scoring, OVAL/OSV/Fedora/Kali/NVD/CVE List/EUVD/GitHub parser and matching
+fixtures, OSV Alma/Rocky/SUSE/openSUSE matching, Ubuntu vendor-status mapping,
+Flatpak/Snap NVD app mappings, Windows OS/application NVD mapping and fixed
 versions, product mapping normalization/aliases/fingerprinting, target
 detection, and report format validation. The C suite `test_cve` covers feed
 import, advisory enrichment import/merge/cache pending, status/history/audit
-behavior, coverage assessment, product mapping attributes/aliases and product
-match import/incremental resolution, schema v11/v12/v13 migration with
-preserved event history, bulk vendor-disposition/handled assessment and
-inheritance, CSV/JSON/PDF exports, PDF pagination, and the CVE API handlers.
-`cmdb_agent_tests` runs the agent Go tests, including the dpkg/RPM parsers,
-config permissions, HTTP enrollment/report contract, and token/validation logic.
+behavior, coverage assessment, risk scoring, accepted-risk validation/expiry
+auto-reopen, fixed-version reopen, posture history, OpenVEX/CSAF ingestion,
+product mapping attributes/aliases and product match import/incremental
+resolution, real v13→v14 migration with preserved rows/events/dispositions,
+bulk vendor-disposition/handled assessment and inheritance, CSV/JSON/PDF
+exports with schema v14 fields, PDF pagination, and the CVE API handlers.
+`cmdb_agent_tests` runs the agent Go tests, including the dpkg/RPM,
+Flatpak/Snap, and user-hive parsing helpers, config permissions, HTTP
+enrollment/report contract, and token/validation logic.
 The development validation also exercised a fresh-database end-to-end flow
 (first-run setup, mandatory TOTP enrollment, mandatory recovery codes, forced
 password change, login/MFA/recovery, one-admin guard, restart/session
@@ -2269,10 +2303,10 @@ Ready-to-use examples are in [`examples/`](examples/):
 - The first-run setup token is printed to stdout/journald. Restrict access to the
   server console and journal while no users exist.
 - Discovery never merges automatically; the operator must choose every action.
-- The application inventory agent collects only installed DEB/RPM packages and
-  machine-wide Windows uninstall registry entries. Windows Store/Appx, Snap,
-  Flatpak, per-user Windows apps, running processes, and services are out of
-  scope for this version.
+- The application inventory agent collects installed DEB/RPM packages, Flatpak
+  and Snap applications on Linux, and machine-wide plus loaded per-user Windows
+  uninstall registry entries. Windows Store/Appx, ephemeral containers/SBOMs,
+  running processes, and services are out of scope for this version.
 - Agent reports are self-asserted and have no host attestation or client
   certificate. A stolen per-host token can only poison that host's own
   application inventory, but the server cannot prove the report is truthful.

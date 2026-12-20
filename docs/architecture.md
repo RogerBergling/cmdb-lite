@@ -173,7 +173,7 @@ source database remains open and consistent.
 
 ```text
 cmdb-agent (Windows service / systemd)
-  dpkg status | rpm query | Windows uninstall registry
+  dpkg status | rpm query | Flatpak/Snap lists | Windows HKLM+HKEY_USERS uninstall
         │ bounded JSON over HTTPS
         ▼
 cmdb-server /api/v1/agent/{enroll,report}

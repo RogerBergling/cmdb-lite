@@ -2052,3 +2052,205 @@ html[data-theme="light"] .badge.sev-low { color: #1d4ed8; }
   .cve-match-controls { grid-template-columns: 1fr; }
   .cve-ci-meta { align-items: flex-start; text-align: left; }
 }
+
+/* Schema v14: risk prioritization, accepted risk, vendor status, history. */
+.badge.risk-critical,
+.badge.vstatus-affected {
+  border-color: rgba(248, 113, 113, 0.4);
+  background: rgba(248, 113, 113, 0.12);
+  color: var(--danger);
+}
+
+.badge.risk-high,
+.badge.vstatus-no_fix_yet {
+  border-color: rgba(251, 146, 60, 0.42);
+  background: rgba(251, 146, 60, 0.12);
+  color: #fdba74;
+}
+
+.badge.risk-medium,
+.badge.vstatus-under_investigation,
+.badge.status-accepted_risk {
+  border-color: rgba(251, 191, 36, 0.38);
+  background: rgba(251, 191, 36, 0.10);
+  color: var(--warning);
+}
+
+.badge.risk-low {
+  border-color: rgba(96, 165, 250, 0.38);
+  background: rgba(96, 165, 250, 0.10);
+  color: #93c5fd;
+}
+
+.badge.vstatus-fixed,
+.badge.vstatus-not_affected,
+.badge.vstatus-will_not_fix {
+  border-color: rgba(74, 222, 128, 0.35);
+  background: rgba(74, 222, 128, 0.10);
+  color: var(--ok);
+}
+
+.badge.vstatus-unknown {
+  border-color: var(--line);
+  background: var(--report-stat-bg);
+  color: var(--muted);
+}
+
+html[data-theme="light"] .badge.risk-high,
+html[data-theme="light"] .badge.vstatus-no_fix_yet { color: #c2410c; }
+html[data-theme="light"] .badge.risk-low { color: #1d4ed8; }
+
+.cve-ci-card table { min-width: 64rem; }
+
+.cve-history-card {
+  margin-bottom: 1rem;
+  padding: 0.8rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--report-stat-bg);
+}
+
+.cve-history-card .detail-heading { margin-bottom: 0.4rem; }
+.cve-history-card h3 { margin-bottom: 0.15rem; }
+
+.cve-history-chart {
+  display: flex;
+  align-items: stretch;
+  gap: 0.35rem;
+  min-height: 120px;
+  padding: 0.5rem 0.15rem 0.1rem;
+  margin: 0.4rem 0 0.65rem;
+  overflow-x: auto;
+}
+
+.cve-trend-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  min-width: 2.1rem;
+  flex: 1 0 2.1rem;
+}
+
+.cve-trend-bars {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  height: 86px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.cve-trend-bar {
+  width: 8px;
+  min-height: 2px;
+  border-radius: 3px 3px 0 0;
+  background: var(--accent);
+}
+
+.cve-trend-bar.actionable { background: var(--danger); }
+.cve-trend-bar.handled { background: var(--ok); }
+.cve-trend-bar.affected { background: var(--warning); }
+
+.cve-trend-label {
+  font-size: 0.64rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.cve-trend-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin-bottom: 0.35rem;
+}
+
+.cve-trend-legend span::before {
+  content: "";
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-right: 0.3rem;
+  border-radius: 2px;
+  vertical-align: -0.05rem;
+  background: var(--accent);
+}
+
+.cve-trend-legend .legend-actionable::before { background: var(--danger); }
+.cve-trend-legend .legend-handled::before { background: var(--ok); }
+.cve-trend-legend .legend-affected::before { background: var(--warning); }
+
+.cve-risk-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.55rem 0.75rem;
+  margin-top: 0.65rem;
+  padding-top: 0.6rem;
+  border-top: 1px dashed var(--line-soft);
+}
+
+.cve-risk-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.cve-risk-fields input {
+  width: 100%;
+  min-width: 0;
+  padding: 0.42rem 0.5rem;
+  font-size: 0.82rem;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 400;
+}
+
+.cve-match-card .cve-risk-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 900px) {
+  .cve-risk-fields { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 620px) {
+  .cve-risk-fields,
+  .cve-match-card .cve-risk-fields { grid-template-columns: 1fr; }
+}
+
+.cve-trend-svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  color: var(--muted);
+}
+
+.cve-trend-axis {
+  stroke: var(--line-soft);
+  stroke-width: 1;
+}
+
+.cve-trend-label,
+.cve-trend-trigger {
+  fill: var(--muted);
+  font-size: 9px;
+  font-family: inherit;
+}
+
+.cve-trend-trigger {
+  font-size: 8px;
+  opacity: 0.8;
+}
+.cve-trend-rect { fill: var(--accent); }
+.cve-trend-rect.actionable { fill: var(--danger); }
+.cve-trend-rect.handled { fill: var(--ok); }
+.cve-trend-rect.affected { fill: var(--warning); }

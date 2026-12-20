@@ -972,6 +972,97 @@ void test_api(void) {
     }
 
     response = api_call(app,
+      "{\"id\":723,\"method\":\"cve.enrichment_pending\",\"params\":{"
+      "\"source_id\":\"ubuntu-cve\",\"match_prefix\":\"ubuntu:\","
+      "\"limit\":10}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      TEST_ASSERT(cJSON_IsTrue(ok));
+      cJSON_Delete(response);
+    }
+
+    response = api_call(app,
+      "{\"id\":724,\"method\":\"cve.history_list\",\"params\":{"
+      "\"limit\":5}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      result = cJSON_GetObjectItemCaseSensitive(response, "result");
+      TEST_ASSERT(cJSON_IsTrue(ok));
+      items = cJSON_GetObjectItemCaseSensitive(result, "items");
+      TEST_ASSERT(cJSON_IsArray(items) && cJSON_GetArraySize(items) == 0);
+      cJSON_Delete(response);
+    }
+
+    response = api_call(app,
+      "{\"id\":725,\"method\":\"cve.history_capture\",\"params\":{"
+      "\"trigger\":\"api-test\"}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      result = cJSON_GetObjectItemCaseSensitive(response, "result");
+      TEST_ASSERT(cJSON_IsTrue(ok));
+      TEST_ASSERT(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
+        result, "captured")));
+      cJSON_Delete(response);
+    }
+
+    response = api_call(app,
+      "{\"id\":726,\"method\":\"cve.history_list\",\"params\":{}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      result = cJSON_GetObjectItemCaseSensitive(response, "result");
+      TEST_ASSERT(cJSON_IsTrue(ok));
+      items = cJSON_GetObjectItemCaseSensitive(result, "items");
+      TEST_ASSERT(cJSON_IsArray(items) && cJSON_GetArraySize(items) >= 1);
+      if (cJSON_IsArray(items) && cJSON_GetArraySize(items) >= 1) {
+        item = cJSON_GetArrayItem(items, 0);
+        TEST_ASSERT(strcmp(cJSON_GetObjectItemCaseSensitive(
+          item, "trigger")->valuestring, "api-test") == 0);
+      }
+      cJSON_Delete(response);
+    }
+
+    response = api_call(app,
+      "{\"id\":727,\"method\":\"cve.import_vex\",\"params\":{"
+      "\"content\":\"{\\\"statements\\\":[]}\","
+      "\"source_name\":\"api-vex\"}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      result = cJSON_GetObjectItemCaseSensitive(response, "result");
+      TEST_ASSERT(cJSON_IsTrue(ok));
+      TEST_ASSERT(cJSON_GetObjectItemCaseSensitive(result, "statements")
+                    ->valueint == 0);
+      cJSON_Delete(response);
+    }
+
+    response = api_call(app,
+      "{\"id\":728,\"method\":\"cve.import_vex\",\"params\":{"
+      "\"content\":\"not-json\"}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      TEST_ASSERT(cJSON_IsFalse(
+        cJSON_GetObjectItemCaseSensitive(response, "ok")));
+      cJSON_Delete(response);
+    }
+
+    response = api_call(app,
+      "{\"id\":729,\"method\":\"cve.expire_risks\",\"params\":{"
+      "\"today\":\"2026-12-20\"}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      result = cJSON_GetObjectItemCaseSensitive(response, "result");
+      TEST_ASSERT(cJSON_IsTrue(ok));
+      TEST_ASSERT(cJSON_GetObjectItemCaseSensitive(result, "expired")
+                    ->valueint == 0);
+      cJSON_Delete(response);
+    }
+
+    response = api_call(app,
       "{\"id\":720,\"method\":\"cve.enrichment_pending\",\"params\":{"
       "\"source_id\":\"cve-list\"}}");
     TEST_ASSERT(response != NULL);

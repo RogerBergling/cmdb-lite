@@ -3,6 +3,7 @@
 package main
 
 import (
+	"runtime"
 	"testing"
 )
 
@@ -103,5 +104,50 @@ func TestParseRPMOutput(t *testing.T) {
 	}
 	if apps[1].Key != "rpm:kernel:x86_64" {
 		t.Fatalf("unexpected kernel record: %#v", apps[1])
+	}
+}
+
+func TestParseFlatpakListOutput(t *testing.T) {
+	output := "org.mozilla.firefox\tFirefox\t134.0.2\tstable\tx86_64\tflathub\tsystem\n" +
+		"org.gnome.Calculator\tCalculator\t\tstable\taarch64\tflathub\tuser\n" +
+		"malformed-line\n"
+	apps, errs := parseFlatpakListOutput(output)
+	if len(errs) != 1 {
+		t.Fatalf("errors = %#v", errs)
+	}
+	if len(apps) != 2 {
+		t.Fatalf("apps = %#v", apps)
+	}
+	if apps[0].Key != "flatpak:org.mozilla.firefox:x86_64" ||
+		apps[0].Source != "flatpak" || apps[0].Name != "Firefox" ||
+		apps[0].Version != "134.0.2" ||
+		apps[0].SourcePackage != "org.mozilla.firefox" {
+		t.Fatalf("unexpected flatpak app: %#v", apps[0])
+	}
+	if apps[1].Key != "flatpak:org.gnome.Calculator:aarch64" ||
+		apps[1].Name != "Calculator" || apps[1].Architecture != "aarch64" {
+		t.Fatalf("unexpected flatpak app: %#v", apps[1])
+	}
+}
+
+func TestParseSnapListOutput(t *testing.T) {
+	output := "Name               Version           Rev    Tracking       Publisher   Notes\n" +
+		"firefox            134.0.2-1         5432   latest/stable  mozilla✓    -\n" +
+		"code               1.96.2            123    latest/stable  vscode✓     classic\n" +
+		"bad\n"
+	apps, errs := parseSnapListOutput(output)
+	if len(errs) != 1 {
+		t.Fatalf("errors = %#v", errs)
+	}
+	if len(apps) != 2 {
+		t.Fatalf("apps = %#v", apps)
+	}
+	if apps[0].Key != "snap:firefox:"+normalizedArchitecture(runtime.GOARCH) ||
+		apps[0].Source != "snap" || apps[0].Version != "134.0.2-1" ||
+		apps[0].Publisher != "mozilla" || apps[0].SourcePackage != "firefox" {
+		t.Fatalf("unexpected snap app: %#v", apps[0])
+	}
+	if apps[1].Name != "code" || apps[1].InstallLocation != "latest/stable" {
+		t.Fatalf("unexpected snap app: %#v", apps[1])
 	}
 }
