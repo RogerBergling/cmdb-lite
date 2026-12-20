@@ -1511,7 +1511,7 @@ static int cve_write_risk_feed(const char *path, const char *a1,
     if (fprintf(
           file,
           "{\"type\":\"match\",\"cve_id\":\"CVE-2030-0001\","
-          "\"agent_id\":\"%s\",\"app_key\":\"deb:openssl:amd64\","
+          "\"agent_id\":\"%s\",\"app_key\":\"docker:web:deb:openssl:amd64\","
           "\"package_name\":\"openssl\",\"package_version\":\"3.0.2-1\","
           "\"package_source\":\"deb\",\"source_package\":\"openssl\","
           "\"fixed_version\":\"%s\",\"confidence\":\"high\","
@@ -1520,7 +1520,7 @@ static int cve_write_risk_feed(const char *path, const char *a1,
           "\"vendor_status_source\":\"ubuntu:24.04\","
           "\"source_id\":\"ubuntu:24.04\"}\n"
           "{\"type\":\"match\",\"cve_id\":\"CVE-2030-0002\","
-          "\"agent_id\":\"%s\",\"app_key\":\"deb:openssl:amd64\","
+          "\"agent_id\":\"%s\",\"app_key\":\"docker:web:deb:openssl:amd64\","
           "\"package_name\":\"openssl\",\"package_version\":\"3.0.2-1\","
           "\"package_source\":\"deb\",\"source_package\":\"openssl\","
           "\"fixed_version\":\"%s\",\"confidence\":\"high\","
@@ -1875,6 +1875,7 @@ static void test_cve_accepted_risk_history_vex(const char *dir) {
   TEST_ASSERT(test_file_contains(csv_path, "owner,justification,mitigation"));
   TEST_ASSERT(test_file_contains(csv_path, "vendor_status,vendor_status_source"));
   TEST_ASSERT(test_file_contains(csv_path, ",not_affected,vex:CSAFVendor,"));
+  TEST_ASSERT(test_file_contains(csv_path, ",web\n"));
   TEST_ASSERT(cmdb_export_save(db, CMDB_EXPORT_CVE_JSON, json_path, &err) ==
               0);
   TEST_ASSERT(test_file_contains(json_path, "\"risk_score\":"));
@@ -1882,7 +1883,9 @@ static void test_cve_accepted_risk_history_vex(const char *dir) {
   TEST_ASSERT(test_file_contains(json_path, "\"vendor_status\":\"not_affected\""));
   TEST_ASSERT(test_file_contains(json_path, "\"business_service\":\"Payments\""));
   TEST_ASSERT(test_file_contains(json_path, "\"handled_ci_count\":"));
+  TEST_ASSERT(test_file_contains(json_path, "\"container\":\"web\""));
   TEST_ASSERT(cmdb_export_save(db, CMDB_EXPORT_CVE_PDF, pdf_path, &err) == 0);
+  TEST_ASSERT(test_file_contains(pdf_path, "(Container)"));
   TEST_ASSERT(test_file_contains(pdf_path, "(Risk)"));
   TEST_ASSERT(test_file_contains(pdf_path, "(critical 92)"));
 

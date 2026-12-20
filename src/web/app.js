@@ -3485,7 +3485,7 @@ function renderAgentApps() {
   const query = $("agent-app-search").value.trim().toLowerCase();
   const matches = [];
   for (const app of state.agentApps) {
-    const haystack = `${app.name} ${app.version} ${app.publisher} ${app.source} ${app.architecture} ${app.source_package || ""} ${app.source_version || ""}`.toLowerCase();
+    const haystack = `${app.name} ${app.version} ${app.publisher} ${app.source} ${app.architecture} ${app.source_package || ""} ${app.source_version || ""} ${app.install_location || ""}`.toLowerCase();
     if (query && !haystack.includes(query)) {
       continue;
     }
@@ -3494,8 +3494,18 @@ function renderAgentApps() {
   const limit = 500;
   const shown = matches.slice(0, limit);
   for (const app of shown) {
+    const dockerMeta = dockerPackageAppMeta(app);
+    const appCell = el("td", {}, [
+      el("span", { text: app.name }),
+      dockerMeta
+        ? el("div", {
+          class: "muted small-text",
+          text: `container ${dockerMeta.container || "\u2014"} \u00b7 ${dockerMeta.image || "\u2014"}`
+        })
+        : null
+    ]);
     tbody.append(el("tr", {}, [
-      el("td", { text: app.name }),
+      appCell,
       el("td", { text: app.version || "\u2014" }),
       el("td", { text: app.publisher || "\u2014" }),
       el("td", { text: app.source || "\u2014" }),
@@ -5140,6 +5150,28 @@ function assessmentHaystack(item) {
   ].filter(Boolean).join(" ").toLowerCase();
 }
 
+function cveDockerContainer(match) {
+  const key = String((match && match.app_key) || "");
+  if (!key.startsWith("docker:")) {
+    return "";
+  }
+  const end = key.indexOf(":", 7);
+  return end > 7 ? key.slice(7, end) : "";
+}
+
+function dockerPackageAppMeta(app) {
+  const location = String((app && app.install_location) || "");
+  if (!location.startsWith("docker-pkg:")) {
+    return null;
+  }
+  try {
+    const meta = JSON.parse(location.slice("docker-pkg:".length));
+    return meta && typeof meta === "object" ? meta : null;
+  } catch (error) {
+    return null;
+  }
+}
+
 function matchHaystack(match) {
   return [
     match.cve_id,
@@ -5160,6 +5192,8 @@ function matchHaystack(match) {
     match.fixed_version,
     match.evidence,
     match.source_name,
+    match.app_key,
+    cveDockerContainer(match),
     match.status,
     CVE_STATUS_LABELS[match.status] || "",
     match.severity,
@@ -5412,9 +5446,11 @@ function buildCveMatchTable(matches, options = {}) {
     const nvdApp = match.source_id === "nvd-cpe" && !productMatch
       ? (nvdAppLabels[match.package_source] || "")
       : "";
+    const dockerContainer = match.container || cveDockerContainer(match);
     const packageNote = [
       productMatch && match.vendor ? match.vendor : "",
       productMatch ? "CPE product mapping" : (nvdApp || match.package_source),
+      dockerContainer ? `container ${dockerContainer}` : "",
       !productMatch && match.source_package && match.source_package !== match.package_name
         ? `source ${match.source_package}`
         : ""
@@ -6003,6 +6039,10 @@ function buildCveMatchCard(match) {
   ];
   if (isProduct && match.cpe) {
     gridItems.push(el("span", { class: "mono", text: `CPE: ${match.cpe}` }));
+  }
+  const dockerContainer = match.container || cveDockerContainer(match);
+  if (dockerContainer) {
+    gridItems.push(el("span", { text: `Container: ${dockerContainer}` }));
   }
   const riskContext = [
     match.criticality ? `criticality ${match.criticality}` : "",

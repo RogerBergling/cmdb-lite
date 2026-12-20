@@ -285,8 +285,9 @@ mapping fingerprint is unchanged; see
 [`vulnerabilities.md`](vulnerabilities.md#nvd-product-matching-and-sync-strategy).
 The NVD pass also matches Windows agent OS builds and curated uninstall
 registry applications (machine-wide HKLM and loaded per-user HKEY_USERS hives)
-recognized Flatpak/Snap applications, and common Docker container images against
-the same CPE feed. After
+recognized Flatpak/Snap applications, common Docker container images against
+the same CPE feed, and packages scanned inside containers against each
+container's distro feed (including Alpine OSV). After
 feed matching, the server runs bounded per-CVE enrichment for active matches
 from CVE List V5/CISA-ADP, OSV.dev, GitHub Advisory Database, and ENISA EUVD,
 caching outcomes in `cve_enrichment` for seven days, then refreshes Ubuntu CVE
@@ -496,7 +497,7 @@ metadata, rebuilds match/disposition tables preserving rows and history, and
 adds `cve_posture_history` and `cve_vex_statements`. When upgrading from schema
 v8 or earlier, upgrade agents as well as the server so Debian and Kali hosts
 report dpkg source-package metadata; upgrade agents for Flatpak/Snap,
-per-user Windows, and optional Docker container/image coverage. Restarting the server invalidates all sessions.
+per-user Windows, and optional Docker container/image/package-scan coverage. Restarting the server invalidates all sessions.
 Rollback means restoring the database pair and the previous package; never open
 a migrated database with an older binary.
 

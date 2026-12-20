@@ -270,6 +270,104 @@ func compareRPMVersion(a, b string) int {
 	return rpmVerCmp(releaseA, releaseB)
 }
 
+func splitAPKRevision(version string) (string, string) {
+	index := strings.LastIndex(version, "-r")
+	if index < 0 || index+2 >= len(version) {
+		return version, ""
+	}
+	return version[:index], version[index+2:]
+}
+
+func splitAPKSuffix(version string) (string, string) {
+	if index := strings.IndexByte(version, '_'); index >= 0 {
+		return version[:index], version[index+1:]
+	}
+	return version, ""
+}
+
+func apkSuffixRank(suffix string) (int, int) {
+	suffix = strings.ToLower(strings.TrimSpace(suffix))
+	name := suffix
+	digits := ""
+	for i := len(suffix) - 1; i >= 0; i-- {
+		if suffix[i] >= '0' && suffix[i] <= '9' {
+			digits = suffix[i:]
+		} else {
+			break
+		}
+	}
+	if digits != "" {
+		name = suffix[:len(suffix)-len(digits)]
+	}
+	rank := 0
+	switch name {
+	case "":
+		rank = 0
+	case "alpha":
+		rank = -4
+	case "beta":
+		rank = -3
+	case "pre":
+		rank = -2
+	case "rc":
+		rank = -1
+	case "cvs":
+		rank = 1
+	case "svn":
+		rank = 2
+	case "git":
+		rank = 3
+	case "hg":
+		rank = 4
+	case "p":
+		rank = 5
+	default:
+		rank = 0
+	}
+	number := 0
+	if digits != "" {
+		if parsed, err := strconv.Atoi(digits); err == nil {
+			number = parsed
+		}
+	}
+	return rank, number
+}
+
+func compareAPKVersion(a, b string) int {
+	baseA, revisionA := splitAPKRevision(a)
+	baseB, revisionB := splitAPKRevision(b)
+	coreA, suffixA := splitAPKSuffix(baseA)
+	coreB, suffixB := splitAPKSuffix(baseB)
+	if cmp := rpmVerCmp(coreA, coreB); cmp != 0 {
+		return cmp
+	}
+	rankA, numA := apkSuffixRank(suffixA)
+	rankB, numB := apkSuffixRank(suffixB)
+	if rankA != rankB {
+		if rankA < rankB {
+			return -1
+		}
+		return 1
+	}
+	if numA != numB {
+		if numA < numB {
+			return -1
+		}
+		return 1
+	}
+	if cmp := rpmVerCmp("r"+revisionA, "r"+revisionB); cmp != 0 {
+		return cmp
+	}
+	return 0
+}
+
+func compareOSVPackageVersion(packageSource, a, b string) int {
+	if strings.EqualFold(packageSource, "apk") {
+		return compareAPKVersion(a, b)
+	}
+	return compareRPMVersion(a, b)
+}
+
 func cveSeverityFromScore(score float64) string {
 	switch {
 	case score >= 9.0:

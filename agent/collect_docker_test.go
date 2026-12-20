@@ -1,7 +1,11 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
+	"encoding/json"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -73,5 +77,111 @@ not-json
 	if apps[3].SourcePackage != "nextcloud" || apps[3].Version != "30.0.2" ||
 		apps[3].SourceVersion != "30.0.2" {
 		t.Fatalf("unexpected label-version app: %#v", apps[3])
+	}
+}
+
+func TestParseDockerOSReleaseAndAPK(t *testing.T) {
+	info := parseDockerOSRelease([]byte(`NAME="Alpine Linux"
+PRETTY_NAME="Alpine Linux v3.19"
+ID=alpine
+VERSION_ID=3.19.1
+`))
+	if info.ID != "alpine" || info.Name != "Alpine Linux v3.19" ||
+		info.Version != "3.19.1" {
+		t.Fatalf("unexpected os-release: %#v", info)
+	}
+	info = parseDockerOSRelease([]byte("PRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\nID=ubuntu\nVERSION_ID=\"24.04\"\nVERSION_CODENAME=noble\n"))
+	if info.ID != "ubuntu" || info.Codename != "noble" ||
+		info.Version != "24.04" || dockerPackageManager(info) != "deb" {
+		t.Fatalf("unexpected Ubuntu os-release: %#v", info)
+	}
+	if dockerPackageManager(dockerOSInfo{ID: "fedora"}) != "rpm" ||
+		dockerPackageManager(dockerOSInfo{ID: "debian"}) != "deb" ||
+		dockerPackageManager(dockerOSInfo{ID: "scratch"}) != "" {
+		t.Fatal("unexpected package manager mapping")
+	}
+	apk := `C:Q1
+P:musl
+V:1.2.4-r2
+A:x86_64
+S:400000
+I:600000
+m:Timo Teras <timo@iki.fi>
+o:musl
+`
+	apk += "\n" + `C:Q2
+P:busybox
+V:1.36.1-r29
+A:x86_64
+o:busybox
+`
+	apps, errs := parseAPKInstalled([]byte(apk))
+	if len(errs) != 0 || len(apps) != 2 {
+		t.Fatalf("apk apps=%#v errs=%#v", apps, errs)
+	}
+	if apps[0].Key != "apk:musl:x86_64" || apps[0].Name != "musl" ||
+		apps[0].Version != "1.2.4-r2" || apps[0].Source != "apk" ||
+		apps[0].SourcePackage != "musl" || apps[0].SizeKB != 585 ||
+		apps[0].Publisher != "Timo Teras <timo@iki.fi>" {
+		t.Fatalf("unexpected musl apk app: %#v", apps[0])
+	}
+}
+
+func TestDockerPackageArchiveAndScope(t *testing.T) {
+	var archive bytes.Buffer
+	writer := tar.NewWriter(&archive)
+	content := []byte("Package: openssl\nStatus: install ok installed\nArchitecture: amd64\nVersion: 3.0.13-0ubuntu3\n\n")
+	if err := writer.WriteHeader(&tar.Header{Name: "status", Mode: 0600, Size: int64(len(content))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := extractDockerArchiveEntry(&archive, 1024)
+	if err != nil || string(entry.data) != string(content) {
+		t.Fatalf("archive extract = %q, %v", entry.data, err)
+	}
+	var linkArchive bytes.Buffer
+	linkWriter := tar.NewWriter(&linkArchive)
+	if err := linkWriter.WriteHeader(&tar.Header{Name: "os-release", Typeflag: tar.TypeSymlink, Linkname: "../usr/lib/os-release"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := linkWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	linkEntry, err := extractDockerArchiveEntry(&linkArchive, 1024)
+	if err != nil || linkEntry.linkTarget != "../usr/lib/os-release" {
+		t.Fatalf("symlink extract = %#v, %v", linkEntry, err)
+	}
+
+	container := dockerContainer{name: "web", image: "ubuntu:24.04", id: "abc123"}
+	info := dockerOSInfo{ID: "ubuntu", Name: "Ubuntu 24.04.1 LTS", Version: "24.04", Codename: "noble"}
+	packages, _ := parseDpkgStatus(strings.NewReader(
+		"Package: openssl\nStatus: install ok installed\nArchitecture: amd64\nVersion: 3.0.13-0ubuntu3\n\n"))
+	scoped := scopeDockerPackageApps(container, info, packages)
+	if len(scoped) != 1 {
+		t.Fatalf("scoped = %#v", scoped)
+	}
+	app := scoped[0]
+	if app.Key != "docker:web:deb:openssl:amd64" || app.Source != "docker-deb" ||
+		app.Name != "openssl" || app.Version != "3.0.13-0ubuntu3" ||
+		!strings.HasPrefix(app.InstallLocation, "docker-pkg:") {
+		t.Fatalf("unexpected scoped app: %#v", app)
+	}
+	var meta dockerPackageMeta
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(app.InstallLocation, "docker-pkg:")), &meta); err != nil {
+		t.Fatal(err)
+	}
+	if meta.Container != "web" || meta.Image != "ubuntu:24.04" ||
+		meta.OSID != "ubuntu" || meta.OSVersion != "24.04" ||
+		meta.Codename != "noble" {
+		t.Fatalf("unexpected docker package metadata: %#v", meta)
+	}
+	longKey := dockerScopedPackageKey(strings.Repeat("c", 200), "deb:"+strings.Repeat("p", 200))
+	if len(longKey) > 255 || !strings.HasPrefix(longKey, "docker:") {
+		t.Fatalf("long key = %q", longKey)
 	}
 }

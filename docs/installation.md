@@ -347,7 +347,8 @@ Windows 11 and Windows Server 2019 or later are supported. The agent collects
 machine-wide and loaded per-user uninstall registry entries. Windows Store/Appx
 packages, processes, and services are not collected; Linux agents also collect
 Flatpak and Snap applications when the CLI tools are available, and Docker
-container/image metadata when the Docker CLI can reach the daemon.
+container/image metadata plus container package databases (dpkg, apk, and
+running-container RPM queries) when the Docker CLI can reach the daemon.
 
 ## 12. Verify the installation
 
@@ -445,7 +446,7 @@ database is opened. See [`upgrading.md`](upgrading.md) and
 | Agent enrollment returns 401 | The token expired, was used, or was revoked. Create a new token. |
 | Agent enrollment returns 503 | The server has no administrator yet; complete first-run setup. |
 | Agent cannot verify TLS | Install the internal CA in the OS trust store or pass `--ca-file`. |
-| Agent has no applications | Check the collector warning in **History**; Fedora needs a readable RPM database, Linux Flatpak/Snap need their CLI tools on `PATH`, optional Docker entries need `docker` plus daemon/socket access, and Windows reads machine-wide plus loaded per-user uninstall hives. |
+| Agent has no applications | Check the collector warning in **History**; Fedora needs a readable RPM database, Linux Flatpak/Snap need their CLI tools on `PATH`, optional Docker entries/package scans need `docker` plus daemon/socket access (RPM-container scans need the container running with `rpm`), and Windows reads machine-wide plus loaded per-user uninstall hives. |
 | Host is Stale | No report for more than 48 hours; check the agent service and network path. |
 | Host is Partial | The collector could not read the complete package database; current applications are retained. Check the report warning. |
 

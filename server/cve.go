@@ -76,14 +76,15 @@ func fixedVendorStatus(fixed string) string {
 }
 
 type cveApp struct {
-	Key           string `json:"key"`
-	Name          string `json:"name"`
-	Version       string `json:"version"`
-	Publisher     string `json:"publisher"`
-	Source        string `json:"source"`
-	SourcePackage string `json:"source_package"`
-	SourceVersion string `json:"source_version"`
-	Architecture  string `json:"architecture"`
+	Key             string `json:"key"`
+	Name            string `json:"name"`
+	Version         string `json:"version"`
+	Publisher       string `json:"publisher"`
+	Source          string `json:"source"`
+	SourcePackage   string `json:"source_package"`
+	SourceVersion   string `json:"source_version"`
+	Architecture    string `json:"architecture"`
+	InstallLocation string `json:"install_location"`
 }
 
 type cveAgent struct {
@@ -413,6 +414,18 @@ func detectCVETarget(agent cveAgent) *cveTarget {
 			Kind:     "debian",
 			URL:      fmt.Sprintf(cveDebianOVALBase, codename),
 		}
+	case strings.Contains(name, "alpine"):
+		major, minor := cveVersionParts(version)
+		if major == "" || minor == "" || !hasSourceApps(&agent, "apk") {
+			return nil
+		}
+		return &cveTarget{
+			SourceID: "alpine:" + major + "." + minor,
+			Name:     "Alpine Linux " + major + "." + minor + " (OSV)",
+			Kind:     "alpine",
+			URL:      cveAlpineOSVURL,
+			Major:    "Alpine:v" + major + "." + minor,
+		}
 	case strings.Contains(name, "fedora"):
 		major := version
 		if dot := strings.IndexByte(major, '.'); dot >= 0 {
@@ -465,17 +478,23 @@ func detectCVETarget(agent cveAgent) *cveTarget {
 
 func buildCVETargets(agents []cveAgent) map[string]*cveTarget {
 	targets := make(map[string]*cveTarget)
-	for i := range agents {
-		target := detectCVETarget(agents[i])
+	add := func(agent cveAgent) {
+		target := detectCVETarget(agent)
 		if target == nil {
-			continue
+			return
 		}
 		existing, ok := targets[target.SourceID]
 		if !ok {
 			targets[target.SourceID] = target
 			existing = target
 		}
-		existing.Agents = append(existing.Agents, agents[i])
+		existing.Agents = append(existing.Agents, agent)
+	}
+	for i := range agents {
+		add(agents[i])
+		for _, containerAgent := range containerAgentsFor(agents[i]) {
+			add(containerAgent)
+		}
 	}
 	return targets
 }
@@ -838,7 +857,7 @@ func (c *cveSync) syncOnce(ctx context.Context) {
 			metaKind = "redhat-osv"
 			lastModified, checksum, err = c.fetchRedHatOSV(ctx, target.URL, sourceID,
 				target.Major, target.Agents, advisories, matches, &order, osvCache)
-		case "almalinux", "rocky", "suse", "opensuse":
+		case "alpine", "almalinux", "rocky", "suse", "opensuse":
 			metaKind = target.Kind + "-osv"
 			lastModified, checksum, err = c.fetchOSVFeed(ctx, target.URL,
 				sourceID, target.Kind, target.Major, target.Agents, advisories,

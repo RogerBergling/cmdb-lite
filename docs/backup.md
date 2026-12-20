@@ -34,7 +34,8 @@ schema v12 added product-match `fixed_version` values, schema v13 added
 schema v14 adds accepted-risk metadata, vendor/VEX statuses, posture history
 snapshots, and VEX statements. A database backup therefore includes
 authentication state, agent identity, current software (including Flatpak/Snap,
-Docker container/image metadata, and per-user Windows apps), history, planned IP addresses, ports, network links,
+Docker container/image metadata and scanned container packages, and per-user
+Windows apps), history, planned IP addresses, ports, network links,
 vulnerability matches/status history, risk/triage/vendor metadata, posture
 history, product matches, bulk triage dispositions, VEX statements, and advisory
 enrichment data. Restore tests must include login, TOTP, recovery-code validation, the

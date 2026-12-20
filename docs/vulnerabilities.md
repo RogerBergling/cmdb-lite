@@ -16,6 +16,7 @@ and CMDB data are never uploaded to a feed provider. Each sync only sends HTTPS
 | Ubuntu Canonical OVAL CVE definitions | `ubuntu:<major.minor>` / `ubuntu-oval` | `https://security-metadata.canonical.com/oval/com.ubuntu.<codename>.cve.oval.xml.bz2` | Binary package version matching for Ubuntu releases (for example `noble` for 24.04). |
 | Ubuntu CVE vendor statuses | `ubuntu-cve` / `ubuntu-cve-status` | `https://ubuntu.com/security/cves/<CVE>.json` | Per-CVE package/release vendor status for active Ubuntu matches (`released` → `fixed`, `not-affected`/`DNE` → `not_affected`, `needs-triage` → `under_investigation`, `ignored` → `will_not_fix`, `deferred` → `no_fix_yet`). |
 | Debian OVAL definitions | `debian:<codename>` / `debian-oval` | `https://www.debian.org/security/oval/oval-definitions-<codename>.xml.bz2` | Source-package version matching for Debian 10–13 (`buster`, `bullseye`, `bookworm`, `trixie`). |
+| Alpine OSV archive | `alpine:<major>.<minor>` / `alpine-osv` | `https://osv-vulnerabilities.storage.googleapis.com/Alpine/all.zip` | APK matching for Alpine Linux containers/releases using OSV `Alpine:v<major>.<minor>` records and APK version ordering. |
 | Red Hat OSV static archive | `redhat:<major>` / `redhat-osv` | `https://osv-vulnerabilities.storage.googleapis.com/Red%20Hat/all.zip` | RPM matching for Red Hat Enterprise Linux 8, 9, and 10 packages. |
 | AlmaLinux OSV archive | `almalinux:<major>` / `almalinux-osv` | `https://osv-vulnerabilities.storage.googleapis.com/AlmaLinux/all.zip` | RPM matching for AlmaLinux 8, 9, and 10. |
 | Rocky Linux OSV archive | `rocky:<major>` / `rocky-osv` | `https://osv-vulnerabilities.storage.googleapis.com/Rocky%20Linux/all.zip` | RPM matching for Rocky Linux 8, 9, and 10. |
@@ -107,7 +108,7 @@ product attributes:
 | Any CI with complete product mapping attributes | NVD CPE product matching | Uses `nvd-cpe` plus the CPE aliases below; no agent is required. |
 | Windows 10/11 and Windows Server 2016–2025 agents | Windows OS build + curated machine-wide and per-user uninstall-registry application catalog | Uses the same `nvd-cpe` feed for OS build thresholds and mapped installed applications collected from HKLM and loaded HKEY_USERS hives. |
 | Flatpak and Snap applications on Linux agents | Agent app inventory + curated NVD CPE application catalog | Reports application ID, name, version, branch, architecture, origin, and installation as `flatpak`/`snap` sources; recognized desktop apps map to NVD CPE vendor/product/version (for example Firefox, Chrome, Edge, VLC, LibreOffice, Wireshark, Git). |
-| Docker containers/images on agent hosts | Docker CLI inventory + curated NVD CPE image catalog | Collects all local containers (`docker ps --all`) when the agent can reach the daemon; image repository and numeric tag/OCI version map common server images (nginx, Apache HTTP Server, PostgreSQL, MySQL, MariaDB, Redis, MongoDB, Memcached, RabbitMQ, Node.js, Python, Go, PHP, WordPress, Nextcloud, Grafana, Prometheus, Elasticsearch/Kibana/Logstash, Traefik, Caddy, HAProxy, Vault, Consul, MinIO, Jenkins, Gitea, Ghost, InfluxDB, Keycloak, SonarQube, Portainer, Pi-hole, Synapse, Vaultwarden). `latest`/digest-only/unrecognized images stay visible in Applications but are not matched. |
+| Docker containers/images on agent hosts | Docker CLI inventory + container package scan + curated NVD CPE image catalog | Collects all local containers (`docker ps --all`) when the agent can reach the daemon. Packages inside containers are read from the container's own package database (`docker cp` for dpkg status and Alpine apk database; fixed read-only `docker exec rpm -qa` for running RPM containers) and matched against that container OS's feed: Ubuntu/Debian OVAL, Alpine OSV, Fedora updateinfo, Red Hat/AlmaLinux/Rocky/SUSE/openSUSE OSV. Image repository and numeric tag/OCI version additionally map common server images (nginx, Apache HTTP Server, PostgreSQL, MySQL, MariaDB, Redis, MongoDB, Memcached, RabbitMQ, Node.js, Python, Go, PHP, WordPress, Nextcloud, Grafana, Prometheus, Elasticsearch/Kibana/Logstash, Traefik, Caddy, HAProxy, Vault, Consul, MinIO, Jenkins, Gitea, Ghost, InfluxDB, Keycloak, SonarQube, Portainer, Pi-hole, Synapse, Vaultwarden) to NVD CPE data. Container package findings remain linked to the host CI and include the container name; `latest`/digest-only/unrecognized images stay visible in Applications but are not NVD image-matched. Scratch/distroless containers and language dependencies outside the OS package database are not scanned. |
 | Cloud, SaaS, and appliance/firmware CIs | CI product mapping attributes | Any CI type (including Firewall, Router, Switch, Cloud Service, or Business Service) with complete vendor/product/version or CPE/firmware attributes is matched against NVD CPE data. |
 | Other platforms without a product mapping | Not supported | Appear as **Unassessed** until a supported feed/mapping or matching rule is available. |
 
@@ -232,10 +233,12 @@ version, architecture, and uninstall-registry applications.
   synthetic NVD matches, and product-like NVD matches remain an aid rather
   than a guarantee. The same curated application catalog is also consulted for
   recognized Flatpak and Snap applications reported by Linux agents and Docker
-  container images reported by agents with optional Docker access. Docker
-  matching uses image repository/tag metadata only; it does not inspect
-  packages inside container filesystems, and only numeric tags/OCI versions
-  with curated image mappings are matched.
+  container images/packages reported by agents with optional Docker access.
+  Container package matching uses each container's `/etc/os-release` and actual
+  package database, so upgrades made inside a container are reflected on the
+  next report; image-level NVD matching uses repository/tag/OCI metadata and
+  numeric tags with curated image mappings. Language dependencies/SBOM contents
+  and scratch/distroless containers remain outside this package-database scan.
 
 ### NVD product matching and sync strategy
 
@@ -383,12 +386,13 @@ inventory size while still converging to full coverage.
   packages or products appears as separate match entries.
 
 Matching uses package versions, desktop/Flatpak/Snap application inventory, and
-Docker container/image metadata from agent reports at the time of the latest
-report and CI attributes at sync time. Container filesystem package contents,
-SBOM files, kernel module internals, and software installed outside the
-collected package databases/desktop/Docker metadata are not part of agent
-matching; cloud, SaaS, and firmware products with complete CI mapping
-attributes are covered through NVD CPE product matching. The feeds are upstream data; review source advisories and evidence
+Docker container/image metadata plus packages scanned inside containers from
+agent reports at the time of the latest report and CI attributes at sync time.
+Container findings use the container's OS/release and APK/DPKG/RPM package
+databases; language-dependency SBOM files, kernel module internals, and software
+installed outside the collected package databases/desktop/Docker metadata are
+not part of agent matching; cloud, SaaS, and firmware products with complete CI
+mapping attributes are covered through NVD CPE product matching. The feeds are upstream data; review source advisories and evidence
 before making critical remediation decisions.
 
 ## Risk-based prioritization
@@ -582,21 +586,23 @@ inventory or CMDB data is uploaded.
 The Vulnerabilities tab exports the current assessment as PDF, CSV, or JSON:
 
 - **PDF:** a simple landscape A4 table with CI, assessment, CVE, severity,
-  CVSS, KEV, product/package, installed/mapped version, fixed version, status,
-  and risk band/score.
+  CVSS, KEV, product/package, container name (for Docker container findings),
+  installed/mapped version, fixed version, status, and risk band/score.
 - **CSV:** one row per active match (agent or product) plus one row for each
   no-match or unassessed CI, and handled CIs with their matches. Columns include
   `vendor`, `cpe`, `cwe`, `aliases`, `euvd_id`, fixed version, severity,
   enrichment, evidence, plus schema v14 columns `risk_score`, `risk_band`,
   `ci_criticality`, `ci_environment`, `ci_business_service`, `ci_exposure`,
   `owner`, `justification`, `mitigation`, `expires_at`, `vendor_status`,
-  `vendor_status_source`, and `vendor_status_note`. Cells beginning with
+  `vendor_status_source`, `vendor_status_note`, and `container`. Cells beginning with
   spreadsheet formula characters are neutralized.
 - **JSON:** summary counts (including `handled_ci_count`), feed source status,
   all CIs with assessment, reason, product mapping, and agent metadata, and all
   active matches with advisory/package/vendor/CPE/CWE/alias/SSVC/EUVD/
   fixed-version/enrichment plus risk, CI context, accepted-risk, and vendor/VEX
-  status fields. Product, Windows, Flatpak/Snap, and Docker matches carry
+  status fields. Container package matches also include a `container` column
+  derived from the scoped agent key. Product, Windows, Flatpak/Snap, and Docker
+  matches carry
   `fixed_version` when NVD provides a `versionEndExcluding`/
   `versionEndIncluding` boundary.
 
@@ -621,7 +627,10 @@ tables and dispositions, rebuilds those tables while preserving rows/events,
 and adds `cve_posture_history` and `cve_vex_statements`. Windows
 OS/application matching uses `cve_matches` with `package_source='windows'` and
 `source_id='nvd-cpe'`; Flatpak/Snap/Docker NVD matches use their collected
-source values.
+source values. Container package matches use `package_source='deb'`, `'apk'`,
+or `'rpm'` with container-scoped app keys and the corresponding distro
+`source_id` (Ubuntu/Debian OVAL, Alpine OSV, Fedora updateinfo, Red Hat/Alma/
+Rocky/SUSE/openSUSE OSV).
 
 - `cve_sources`, `cve_advisories`, `cve_matches`, `cve_match_events`
 - `cve_product_matches` (including `fixed_version`, triage and vendor metadata), `cve_product_match_events`
@@ -648,12 +657,14 @@ error handling. `tests/test_api.c` covers the CVE API (including bulk status
 routing, history capture/list, VEX import, risk expiry, and filtered enrichment
 pending), and export methods. Server Go tests cover Debian/RPM/CPE version
 ordering, CVSS scoring, OVAL/OSV/Fedora/Kali/NVD/CVE List/EUVD/GitHub parser
-and matching fixtures, new OSV ecosystem targets (AlmaLinux, Rocky Linux, SUSE,
-openSUSE), Ubuntu CVE vendor-status mapping, Flatpak/Snap/Docker NVD app
-mappings, Windows OS/application NVD CPE mapping and fixed-version tests, target
+and matching fixtures, new OSV ecosystem targets (Alpine, AlmaLinux, Rocky
+Linux, SUSE, openSUSE), Alpine APK version ordering, Ubuntu CVE vendor-status
+mapping, Flatpak/Snap/Docker NVD app mappings, Docker container package target
+grouping and per-container OS matching, Windows OS/application NVD CPE mapping
+and fixed-version tests, target
 detection, product mapping normalization/aliases/fingerprinting, and report
-route validation. Agent Go tests cover Flatpak/Snap/Docker parsers, dpkg/RPM
-parsers, user-hive filtering, config permissions, enrollment/report contract,
+route validation. Agent Go tests cover Flatpak/Snap/Docker parsers, container
+OS-release/APK/archive parsing, dpkg/RPM/APK parsers, user-hive filtering, config permissions, enrollment/report contract,
 and token validation.
 
 Optional live Go tests are skipped unless the environment variables are set:

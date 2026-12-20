@@ -252,11 +252,16 @@ database locally therefore bypasses server accounts.
   ACL-restricted to SYSTEM and Administrators;
 - the agent executes only fixed-argv package/desktop queries (`rpm -qa`,
   `flatpak list`, `snap list`, optional `docker ps --all --no-trunc --format
-  '{{json .}}'`) on Linux and reads the Windows registry directly (plus the same
-  optional Docker query); it never invokes a shell or enters containers and
-  accepts no remote commands. Docker collection is skipped silently when the
-  daemon or socket permission is unavailable; granting socket access is
-  root-equivalent and should be a deliberate choice or use rootless Docker.
+  '{{json .}}'`, read-only `docker cp ... -` file extraction, and fixed
+  `docker exec <container> rpm -qa --qf ...` for running RPM containers) on
+  Linux and reads the Windows registry directly (plus the same optional Docker
+  queries); it never invokes a shell inside a container and accepts no remote
+  commands. Docker collection is skipped silently when the daemon or socket
+  permission is unavailable; granting socket access is root-equivalent and
+  should be a deliberate choice or use rootless Docker. Running `rpm` inside a
+  container executes code from that container's filesystem with container
+  privileges, so only grant the agent Docker access when container images are
+  trusted or isolated appropriately.
 
 An agent token is a bearer credential. A host compromise can read it, and a
 stolen token can submit false inventory for that one host. It cannot read the

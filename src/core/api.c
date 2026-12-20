@@ -4499,6 +4499,23 @@ static cJSON *cve_match_to_json(const cmdb_cve_match_t *match) {
   cJSON_AddStringToObject(obj, "ci_name", match->ci_name);
   cJSON_AddStringToObject(obj, "ci_type_name", match->ci_type_name);
   cJSON_AddStringToObject(obj, "app_key", match->app_key);
+  {
+    char container[256] = "";
+    const char *key = match->app_key;
+    if (strncmp(key, "docker:", 7) == 0) {
+      const char *start = key + 7;
+      const char *end = strchr(start, ':');
+      if (end != NULL && end > start) {
+        size_t len = (size_t)(end - start);
+        if (len >= sizeof(container)) {
+          len = sizeof(container) - 1;
+        }
+        memcpy(container, start, len);
+        container[len] = '\0';
+      }
+    }
+    cJSON_AddStringToObject(obj, "container", container);
+  }
   cJSON_AddStringToObject(obj, "package_name", match->package_name);
   cJSON_AddStringToObject(obj, "package_version", match->package_version);
   cJSON_AddStringToObject(obj, "package_source", match->package_source);

@@ -62,10 +62,12 @@ type osvRecord struct {
 }
 
 type osvInstalledApp struct {
-	AgentID string
-	AppKey  string
-	Name    string
-	Version string
+	AgentID       string
+	AppKey        string
+	Name          string
+	Version       string
+	PackageSource string
+	SourcePackage string
 }
 
 func osvCVEList(record *osvRecord) []string {
@@ -140,23 +142,30 @@ func osvEcosystemMatches(ecosystem, major string) bool {
 }
 
 func osvVersionAffected(version string, events []map[string]string) (bool, string) {
+	return osvVersionAffectedFor("rpm", version, events)
+}
+
+func osvVersionAffectedFor(packageSource, version string,
+	events []map[string]string) (bool, string) {
 	affected := false
 	bestFixed := ""
 	for _, event := range events {
 		if value, ok := event["introduced"]; ok {
-			if value == "0" || compareRPMVersion(version, value) >= 0 {
+			if value == "0" ||
+				compareOSVPackageVersion(packageSource, version, value) >= 0 {
 				affected = true
 			}
 		}
 		if value, ok := event["fixed"]; ok {
-			if compareRPMVersion(version, value) >= 0 {
+			if compareOSVPackageVersion(packageSource, version, value) >= 0 {
 				affected = false
-			} else if bestFixed == "" || compareRPMVersion(value, bestFixed) < 0 {
+			} else if bestFixed == "" ||
+				compareOSVPackageVersion(packageSource, value, bestFixed) < 0 {
 				bestFixed = value
 			}
 		}
 		if value, ok := event["last_affected"]; ok {
-			if compareRPMVersion(version, value) > 0 {
+			if compareOSVPackageVersion(packageSource, version, value) > 0 {
 				affected = false
 			}
 		}
@@ -165,6 +174,7 @@ func osvVersionAffected(version string, events []map[string]string) (bool, strin
 }
 
 const (
+	cveAlpineOSVURL    = "https://osv-vulnerabilities.storage.googleapis.com/Alpine/all.zip"
 	cveAlmaLinuxOSVURL = "https://osv-vulnerabilities.storage.googleapis.com/AlmaLinux/all.zip"
 	cveRockyOSVURL     = "https://osv-vulnerabilities.storage.googleapis.com/Rocky%20Linux/all.zip"
 	cveSUSEOSVURL      = "https://osv-vulnerabilities.storage.googleapis.com/SUSE/all.zip"
@@ -293,6 +303,9 @@ func detectOSVExtraTarget(name, version string, agent *cveAgent) *cveTarget {
 
 func osvTargetSettings(kind, major string) (osvEcosystemMatcher, string, bool) {
 	switch kind {
+	case "alpine":
+		return func(ecosystem string) bool { return ecosystem == major },
+			"Alpine OSV", false
 	case "almalinux":
 		target := "AlmaLinux:" + major
 		return func(ecosystem string) bool { return ecosystem == target },
@@ -331,15 +344,24 @@ func osvMatchArchive(archive []byte, sourceID string, agents []cveAgent,
 		agent := &agents[i]
 		for j := range agent.Apps {
 			app := &agent.Apps[j]
-			if !strings.EqualFold(app.Source, "rpm") {
+			source := strings.ToLower(strings.TrimSpace(app.Source))
+			if source != "rpm" && source != "apk" {
 				continue
 			}
-			appsByPackage[app.Name] = append(appsByPackage[app.Name], osvInstalledApp{
-				AgentID: agent.ID,
-				AppKey:  app.Key,
-				Name:    app.Name,
-				Version: app.Version,
-			})
+			installed := osvInstalledApp{
+				AgentID:       agent.ID,
+				AppKey:        app.Key,
+				Name:          app.Name,
+				Version:       app.Version,
+				PackageSource: source,
+				SourcePackage: strings.TrimSpace(app.SourcePackage),
+			}
+			appsByPackage[app.Name] = append(appsByPackage[app.Name], installed)
+			if installed.SourcePackage != "" &&
+				!strings.EqualFold(installed.SourcePackage, app.Name) {
+				appsByPackage[installed.SourcePackage] = append(
+					appsByPackage[installed.SourcePackage], installed)
+			}
 		}
 	}
 	if len(appsByPackage) == 0 {
@@ -421,7 +443,7 @@ func osvMatchArchive(archive []byte, sourceID string, agents []cveAgent,
 					for binaryName, fixedVersion := range affected.EcosystemSpecific.Binaries {
 						installedApps := appsByPackage[binaryName]
 						for _, app := range installedApps {
-							if compareRPMVersion(app.Version, fixedVersion) >= 0 {
+							if compareOSVPackageVersion(app.PackageSource, app.Version, fixedVersion) >= 0 {
 								continue
 							}
 							evidence := fmt.Sprintf(
@@ -430,7 +452,7 @@ func osvMatchArchive(archive []byte, sourceID string, agents []cveAgent,
 							key := cveID + "\x00" + app.AgentID + "\x00" + app.AppKey
 							if existing, ok := matches[key]; ok {
 								if existing.FixedVersion == "" ||
-									compareRPMVersion(fixedVersion, existing.FixedVersion) < 0 {
+									compareOSVPackageVersion(app.PackageSource, fixedVersion, existing.FixedVersion) < 0 {
 									existing.FixedVersion = fixedVersion
 									existing.Evidence = cveLimit(evidence, 1023)
 									existing.Confidence = "high"
@@ -445,7 +467,7 @@ func osvMatchArchive(archive []byte, sourceID string, agents []cveAgent,
 								AppKey:             app.AppKey,
 								PackageName:        app.Name,
 								PackageVersion:     app.Version,
-								PackageSource:      "rpm",
+								PackageSource:      app.PackageSource,
 								FixedVersion:       fixedVersion,
 								Confidence:         "high",
 								Evidence:           cveLimit(evidence, 1023),
@@ -464,13 +486,15 @@ func osvMatchArchive(archive []byte, sourceID string, agents []cveAgent,
 					matched := false
 					fixed := ""
 					for _, versionRange := range affected.Ranges {
-						rangeAffected, rangeFixed := osvVersionAffected(app.Version, versionRange.Events)
+						rangeAffected, rangeFixed := osvVersionAffectedFor(app.PackageSource,
+							app.Version, versionRange.Events)
 						if !rangeAffected {
 							continue
 						}
 						matched = true
 						if rangeFixed != "" &&
-							(fixed == "" || compareRPMVersion(rangeFixed, fixed) < 0) {
+							(fixed == "" ||
+								compareOSVPackageVersion(app.PackageSource, rangeFixed, fixed) < 0) {
 							fixed = rangeFixed
 						}
 					}
@@ -502,7 +526,7 @@ func osvMatchArchive(archive []byte, sourceID string, agents []cveAgent,
 						AppKey:             app.AppKey,
 						PackageName:        app.Name,
 						PackageVersion:     app.Version,
-						PackageSource:      "rpm",
+						PackageSource:      app.PackageSource,
 						FixedVersion:       fixed,
 						Confidence:         confidence,
 						Evidence:           cveLimit(evidence, 1023),

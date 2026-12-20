@@ -314,7 +314,11 @@ Current application state per host.
 | `removed_at` | TEXT | Empty while installed; set when absent from a report. |
 
 Primary key: `(agent_id, app_key)`. Reinstalling the same key clears
-`removed_at` and creates a new `added` event.
+`removed_at` and creates a new `added` event. Docker container package rows use
+`sources` `docker-deb`, `docker-apk`, or `docker-rpm` and a `docker-pkg:` JSON
+`install_location` carrying container name, image, container OS identity, and
+architecture; the server normalizes them to per-container `deb`/`apk`/`rpm`
+targets while keeping host-linked matches and container-scoped keys.
 
 ### `agent_app_events`
 
@@ -465,7 +469,7 @@ inactive matches preserve history.
 | `agent_id` | TEXT | FK to `agents.id`, cascade delete. |
 | `app_key` | TEXT | Application key from the agent report. |
 | `package_name`, `package_version` | TEXT | Installed package matched. |
-| `package_source` | TEXT | `deb`, `rpm`, `windows` (Windows OS/application NVD CPE matches), `flatpak`, `snap`, `docker` (Docker container/image NVD CPE matches), or `cpe` for product-match rows from `cve_product_matches`. |
+| `package_source` | TEXT | `deb`, `rpm`, `apk` (Alpine container packages), `windows` (Windows OS/application NVD CPE matches), `flatpak`, `snap`, `docker` (Docker container/image NVD CPE matches), or `cpe` for product-match rows from `cve_product_matches`. |
 | `source_package` | TEXT | Debian/Kali source package where applicable. |
 | `fixed_version` | TEXT | Derived fixed version; for NVD CPE matches this uses `versionEndExcluding` (or `> versionEndIncluding`), empty when NVD/other sources do not list one. |
 | `confidence` | TEXT | `high` or `medium`. |
