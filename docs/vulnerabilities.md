@@ -107,6 +107,7 @@ product attributes:
 | Any CI with complete product mapping attributes | NVD CPE product matching | Uses `nvd-cpe` plus the CPE aliases below; no agent is required. |
 | Windows 10/11 and Windows Server 2016–2025 agents | Windows OS build + curated machine-wide and per-user uninstall-registry application catalog | Uses the same `nvd-cpe` feed for OS build thresholds and mapped installed applications collected from HKLM and loaded HKEY_USERS hives. |
 | Flatpak and Snap applications on Linux agents | Agent app inventory + curated NVD CPE application catalog | Reports application ID, name, version, branch, architecture, origin, and installation as `flatpak`/`snap` sources; recognized desktop apps map to NVD CPE vendor/product/version (for example Firefox, Chrome, Edge, VLC, LibreOffice, Wireshark, Git). |
+| Docker containers/images on agent hosts | Docker CLI inventory + curated NVD CPE image catalog | Collects all local containers (`docker ps --all`) when the agent can reach the daemon; image repository and numeric tag/OCI version map common server images (nginx, Apache HTTP Server, PostgreSQL, MySQL, MariaDB, Redis, MongoDB, Memcached, RabbitMQ, Node.js, Python, Go, PHP, WordPress, Nextcloud, Grafana, Prometheus, Elasticsearch/Kibana/Logstash, Traefik, Caddy, HAProxy, Vault, Consul, MinIO, Jenkins, Gitea, Ghost, InfluxDB, Keycloak, SonarQube, Portainer, Pi-hole, Synapse, Vaultwarden). `latest`/digest-only/unrecognized images stay visible in Applications but are not matched. |
 | Cloud, SaaS, and appliance/firmware CIs | CI product mapping attributes | Any CI type (including Firewall, Router, Switch, Cloud Service, or Business Service) with complete vendor/product/version or CPE/firmware attributes is matched against NVD CPE data. |
 | Other platforms without a product mapping | Not supported | Appear as **Unassessed** until a supported feed/mapping or matching rule is available. |
 
@@ -230,7 +231,11 @@ version, architecture, and uninstall-registry applications.
   curated catalog remain visible in **Applications** but do not create
   synthetic NVD matches, and product-like NVD matches remain an aid rather
   than a guarantee. The same curated application catalog is also consulted for
-  recognized Flatpak and Snap applications reported by Linux agents.
+  recognized Flatpak and Snap applications reported by Linux agents and Docker
+  container images reported by agents with optional Docker access. Docker
+  matching uses image repository/tag metadata only; it does not inspect
+  packages inside container filesystems, and only numeric tags/OCI versions
+  with curated image mappings are matched.
 
 ### NVD product matching and sync strategy
 
@@ -377,13 +382,13 @@ inventory size while still converging to full coverage.
   CVE, source, CI, and normalized product key. The same CVE affecting multiple
   packages or products appears as separate match entries.
 
-Matching uses package versions and desktop/Flatpak/Snap application inventory
-from agent reports at the time of the latest report and CI attributes at sync
-time. Ephemeral container filesystems, SBOM files, kernel module internals, and
-software installed outside the collected package databases/Flatpak/Snap
-inventories are not part of agent matching; cloud, SaaS, and firmware products
-with complete CI mapping attributes are covered through NVD CPE product
-matching. The feeds are upstream data; review source advisories and evidence
+Matching uses package versions, desktop/Flatpak/Snap application inventory, and
+Docker container/image metadata from agent reports at the time of the latest
+report and CI attributes at sync time. Container filesystem package contents,
+SBOM files, kernel module internals, and software installed outside the
+collected package databases/desktop/Docker metadata are not part of agent
+matching; cloud, SaaS, and firmware products with complete CI mapping
+attributes are covered through NVD CPE product matching. The feeds are upstream data; review source advisories and evidence
 before making critical remediation decisions.
 
 ## Risk-based prioritization
@@ -591,7 +596,7 @@ The Vulnerabilities tab exports the current assessment as PDF, CSV, or JSON:
   all CIs with assessment, reason, product mapping, and agent metadata, and all
   active matches with advisory/package/vendor/CPE/CWE/alias/SSVC/EUVD/
   fixed-version/enrichment plus risk, CI context, accepted-risk, and vendor/VEX
-  status fields. Product, Windows, and Flatpak/Snap matches carry
+  status fields. Product, Windows, Flatpak/Snap, and Docker matches carry
   `fixed_version` when NVD provides a `versionEndExcluding`/
   `versionEndIncluding` boundary.
 
@@ -615,8 +620,8 @@ owner/justification/mitigation/expiry and vendor-status columns on both match
 tables and dispositions, rebuilds those tables while preserving rows/events,
 and adds `cve_posture_history` and `cve_vex_statements`. Windows
 OS/application matching uses `cve_matches` with `package_source='windows'` and
-`source_id='nvd-cpe'`; Flatpak/Snap NVD matches use their collected source
-values.
+`source_id='nvd-cpe'`; Flatpak/Snap/Docker NVD matches use their collected
+source values.
 
 - `cve_sources`, `cve_advisories`, `cve_matches`, `cve_match_events`
 - `cve_product_matches` (including `fixed_version`, triage and vendor metadata), `cve_product_match_events`
@@ -644,10 +649,10 @@ routing, history capture/list, VEX import, risk expiry, and filtered enrichment
 pending), and export methods. Server Go tests cover Debian/RPM/CPE version
 ordering, CVSS scoring, OVAL/OSV/Fedora/Kali/NVD/CVE List/EUVD/GitHub parser
 and matching fixtures, new OSV ecosystem targets (AlmaLinux, Rocky Linux, SUSE,
-openSUSE), Ubuntu CVE vendor-status mapping, Flatpak/Snap NVD app mappings,
-Windows OS/application NVD CPE mapping and fixed-version tests, target
+openSUSE), Ubuntu CVE vendor-status mapping, Flatpak/Snap/Docker NVD app
+mappings, Windows OS/application NVD CPE mapping and fixed-version tests, target
 detection, product mapping normalization/aliases/fingerprinting, and report
-route validation. Agent Go tests cover Flatpak/Snap list parsers, dpkg/RPM
+route validation. Agent Go tests cover Flatpak/Snap/Docker parsers, dpkg/RPM
 parsers, user-hive filtering, config permissions, enrollment/report contract,
 and token validation.
 

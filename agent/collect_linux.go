@@ -152,6 +152,9 @@ func collectApplications() ([]Application, []string) {
 	snapApps, snapErrs := readSnapApps(ctx)
 	apps = append(apps, snapApps...)
 	errs = append(errs, snapErrs...)
+	dockerApps, dockerErrs := readDockerApps(ctx)
+	apps = append(apps, dockerApps...)
+	errs = append(errs, dockerErrs...)
 	return apps, errs
 }
 

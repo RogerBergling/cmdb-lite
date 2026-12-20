@@ -80,8 +80,8 @@ objects) and an empty EUVD ID, and existing Router/Switch/Firewall types receive
 optional CPE fields; no custom fields or values are overwritten. Existing v13
 matches and dispositions receive empty owner/justification/mitigation/expiry and
 vendor-status fields; the next sync fills vendor statuses and history captures
-posture snapshots. Update agents to collect Flatpak/Snap and per-user Windows
-applications.
+posture snapshots. Update agents to collect Flatpak/Snap, per-user Windows, and
+optional Docker container/image entries.
 
 A v7 database first receives the v8 migration, then v9, v10, v11, v12, v13, and
 v14 (v14 adds accepted-risk metadata, vendor statuses, posture history, and VEX

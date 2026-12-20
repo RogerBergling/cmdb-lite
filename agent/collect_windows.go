@@ -255,8 +255,9 @@ func collectApplications() ([]Application, []string) {
 	apps64, errs64 := collectUninstallView(registry.WOW64_64KEY, "x86_64")
 	apps32, errs32 := collectUninstallView(registry.WOW64_32KEY, "x86")
 	userApps, userErrs := collectUserUninstallViews()
-	apps := append(append(apps64, apps32...), userApps...)
-	errs := append(append(errs64, errs32...), userErrs...)
+	dockerApps, dockerErrs := collectDockerApplications()
+	apps := append(append(append(apps64, apps32...), userApps...), dockerApps...)
+	errs := append(append(append(errs64, errs32...), userErrs...), dockerErrs...)
 	if len(apps) == 0 && len(errs) == 0 {
 		errs = append(errs, "no installed applications were found in the uninstall registry")
 	}

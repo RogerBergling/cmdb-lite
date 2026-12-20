@@ -465,7 +465,7 @@ inactive matches preserve history.
 | `agent_id` | TEXT | FK to `agents.id`, cascade delete. |
 | `app_key` | TEXT | Application key from the agent report. |
 | `package_name`, `package_version` | TEXT | Installed package matched. |
-| `package_source` | TEXT | `deb`, `rpm`, `windows` (Windows OS/application NVD CPE matches), `flatpak`, `snap`, or `cpe` for product-match rows from `cve_product_matches`. |
+| `package_source` | TEXT | `deb`, `rpm`, `windows` (Windows OS/application NVD CPE matches), `flatpak`, `snap`, `docker` (Docker container/image NVD CPE matches), or `cpe` for product-match rows from `cve_product_matches`. |
 | `source_package` | TEXT | Debian/Kali source package where applicable. |
 | `fixed_version` | TEXT | Derived fixed version; for NVD CPE matches this uses `versionEndExcluding` (or `> versionEndIncluding`), empty when NVD/other sources do not list one. |
 | `confidence` | TEXT | `high` or `medium`. |

@@ -464,6 +464,7 @@ func buildWindowsMappings(agents []cveAgent) []cveWindowsMapping {
 	var result []cveWindowsMapping
 	for i := range agents {
 		agent := agents[i]
+		result = append(result, dockerAppMappings(agent)...)
 		if !isWindowsAgent(agent) {
 			result = append(result, linuxDesktopAppMappings(agent)...)
 			continue

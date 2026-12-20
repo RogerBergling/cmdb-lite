@@ -251,8 +251,12 @@ database locally therefore bypasses server accounts.
   uninstall registry keys and loaded per-user `HKEY_USERS` hives; its config is
   ACL-restricted to SYSTEM and Administrators;
 - the agent executes only fixed-argv package/desktop queries (`rpm -qa`,
-  `flatpak list`, `snap list`) on Linux and reads the Windows registry directly;
-  it never invokes a shell and accepts no remote commands.
+  `flatpak list`, `snap list`, optional `docker ps --all --no-trunc --format
+  '{{json .}}'`) on Linux and reads the Windows registry directly (plus the same
+  optional Docker query); it never invokes a shell or enters containers and
+  accepts no remote commands. Docker collection is skipped silently when the
+  daemon or socket permission is unavailable; granting socket access is
+  root-equivalent and should be a deliberate choice or use rootless Docker.
 
 An agent token is a bearer credential. A host compromise can read it, and a
 stolen token can submit false inventory for that one host. It cannot read the

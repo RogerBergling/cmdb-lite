@@ -3485,7 +3485,7 @@ function renderAgentApps() {
   const query = $("agent-app-search").value.trim().toLowerCase();
   const matches = [];
   for (const app of state.agentApps) {
-    const haystack = `${app.name} ${app.version} ${app.publisher} ${app.source} ${app.architecture}`.toLowerCase();
+    const haystack = `${app.name} ${app.version} ${app.publisher} ${app.source} ${app.architecture} ${app.source_package || ""} ${app.source_version || ""}`.toLowerCase();
     if (query && !haystack.includes(query)) {
       continue;
     }
@@ -5403,10 +5403,18 @@ function buildCveMatchTable(matches, options = {}) {
       ]));
     }
     const productMatch = match.package_source === "cpe" || Boolean(match.cpe);
-    const windowsNvd = match.package_source === "windows" && match.source_id === "nvd-cpe";
+    const nvdAppLabels = {
+      windows: "Windows NVD CPE",
+      docker: "Docker image NVD CPE",
+      flatpak: "Flatpak NVD CPE",
+      snap: "Snap NVD CPE"
+    };
+    const nvdApp = match.source_id === "nvd-cpe" && !productMatch
+      ? (nvdAppLabels[match.package_source] || "")
+      : "";
     const packageNote = [
       productMatch && match.vendor ? match.vendor : "",
-      productMatch ? "CPE product mapping" : (windowsNvd ? "Windows NVD CPE" : match.package_source),
+      productMatch ? "CPE product mapping" : (nvdApp || match.package_source),
       !productMatch && match.source_package && match.source_package !== match.package_name
         ? `source ${match.source_package}`
         : ""

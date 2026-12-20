@@ -23,15 +23,21 @@ passwords, tokens, command lines, or user documents.
 
 | Platform | Collector | Package |
 |---|---|---|
-| Windows 11, Windows Server 2019 and later | 64-bit and 32-bit uninstall registry views (`HKLM`) plus loaded per-user `HKEY_USERS` hives | MSI and portable ZIP |
-| Ubuntu, Kali, Debian family | `/var/lib/dpkg/status` installed stanzas, plus Flatpak and Snap applications when installed | DEB, TGZ |
-| Fedora | `rpm -qa` with a fixed query format, plus Flatpak and Snap applications when installed | RPM, TGZ |
+| Windows 11, Windows Server 2019 and later | 64-bit and 32-bit uninstall registry views (`HKLM`) plus loaded per-user `HKEY_USERS` hives; optional Docker CLI | MSI and portable ZIP |
+| Ubuntu, Kali, Debian family | `/var/lib/dpkg/status` installed stanzas, plus Flatpak/Snap and optional Docker CLI | DEB, TGZ |
+| Fedora | `rpm -qa` with a fixed query format, plus Flatpak/Snap and optional Docker CLI | RPM, TGZ |
 
-CI builds x86_64 artifacts. Windows Store/Appx packages, ephemeral container
-filesystems/SBOMs, running processes, and installed services are not collected
+CI builds x86_64 artifacts. Windows Store/Appx packages, container filesystem
+package scans/SBOMs, running processes, and installed services are not collected
 in this version. Per-user Windows uninstall entries are collected from loaded
 `HKEY_USERS` registry hives; an application installed for an unloaded user hive
-is not visible until that user signs in and the hive is loaded.
+is not visible until that user signs in and the hive is loaded. Docker
+collection is best-effort: the agent runs `docker ps --all --no-trunc --format
+'{{json .}}'` when `docker` is on `PATH`; when the daemon is stopped or the
+unprivileged agent cannot access the socket, Docker entries are skipped without
+making the report partial. Rootless Docker or deliberate read access to the
+Docker socket enables it. Granting socket access is root-equivalent on many
+hosts.
 
 ## Data collected
 
@@ -42,14 +48,20 @@ Each report contains host facts and an application list:
   IP address, serial number where readable, logical CPU count, total memory,
   and kernel/build version;
 - application: stable source key, name, version, publisher, source (`deb`,
-  `rpm`, `windows`, `flatpak`, or `snap`), architecture, install date where
-  available, install location where available, and size in KiB. Linux packages
-  also report the source package and source version (`source_package`,
+  `rpm`, `windows`, `flatpak`, `snap`, or `docker`), architecture, install date
+  where available, install location where available, and size in KiB. Linux
+  packages also report the source package and source version (`source_package`,
   `source_version`); dpkg reports the `Source` field when present and otherwise
   falls back to the binary package name and version. Flatpak entries use the
   application ID as `source_package` with branch/arch/origin/installation
   metadata; Snap entries use the snap name/version, publisher, and tracking
-  channel.
+  channel. Docker entries use key `docker:<container name>`, display
+  `<image repo> (<container name>)`, `source_package` set to the normalized
+  image repository (for example `nginx` or `grafana/grafana`), `source_version`
+  set to the image tag/version label, and `install_location` recording the
+  container and image reference. Numeric image tags or OCI version labels feed
+  the version field; images tagged only `latest`/non-numeric or referenced only
+  by digest remain visible in Applications but are not NVD-matched.
 
 Linux serial numbers come from DMI (`/sys/class/dmi/id/product_serial`). Many
 distributions restrict that file to root, so an unprivileged agent may report no
@@ -292,8 +304,12 @@ applications that were absent from that report.
 ## Security notes
 
 - The agent is a read-only collector. On Linux it executes only `rpm -qa`,
-  `flatpak list`, and `snap list` with fixed argv and reads status files; on
-  Windows it reads registry keys directly. It never invokes a shell.
+  `flatpak list`, `snap list`, and optional `docker ps --all --no-trunc --format
+  '{{json .}}'` with fixed argv and reads status files; on Windows it reads
+  registry keys directly and may run the same fixed Docker CLI query. It never
+  invokes a shell or executes commands inside containers. Docker access is
+  optional and skipped when the socket is unavailable or permission is denied;
+  do not grant Docker socket access unless the operational risk is accepted.
 - XML/CSV readers are not involved. Package data is parsed with bounded loops
   and field limits.
 - Report data is untrusted input. The server validates sizes and characters; the
@@ -323,6 +339,7 @@ applications that were absent from that report.
 | Service does not start on Linux | `/etc/cmdb-lite-agent/agent.json` must exist; check `systemctl status cmdb-agent`. |
 | No applications on Fedora | `rpm -qa` must work for the `cmdb-agent` user and the RPM database must be healthy. |
 | Missing Flatpak/Snap apps | Confirm `flatpak`/`snap` CLI tools are on `PATH` and their user/system installations are readable by the agent. |
+| Missing Docker containers | Confirm `docker` is on the agent's `PATH` and the agent service user can reach the Docker daemon (rootless context or deliberate socket access). Stopped containers are included (`docker ps --all`); image package contents are not scanned. |
 | No applications on Windows | Machine-wide and loaded per-user uninstall entries are collected; Store/Appx packages and unloaded user hives are not enumerated. |
 | Host status is Stale | No report for more than 48 hours. Check service status and network access. |
 | History is missing | Retention defaults to 365 days / 90 reports; adjust the server flags. |
