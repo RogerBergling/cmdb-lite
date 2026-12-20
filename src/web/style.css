@@ -1665,6 +1665,16 @@ html[data-theme="light"] {
 
 .cve-report-card { margin-bottom: 1rem; }
 .cve-report-card .detail-heading { margin-bottom: 0.4rem; }
+.sbom-import-panel {
+  margin: 0.65rem 0 0.35rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+}
+.sbom-import-panel .hint { margin-top: 0; }
+.sbom-import-grid { margin-bottom: 0.55rem; }
+.sbom-import-panel .error:empty { display: none; }
 
 .cve-sources-panel { margin-top: 0.6rem; }
 

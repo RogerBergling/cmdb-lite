@@ -81,7 +81,10 @@ optional CPE fields; no custom fields or values are overwritten. Existing v13
 matches and dispositions receive empty owner/justification/mitigation/expiry and
 vendor-status fields; the next sync fills vendor statuses and history captures
 posture snapshots. Update agents to collect Flatpak/Snap, per-user Windows, and
-optional Docker container/image/package-scan entries.
+optional Docker container/image/package-scan and running-container language
+entries. CycloneDX/SPDX SBOM imports reuse the existing agent/report tables on
+schema v14 and need no migration; imported SBOM inventory and synthetic agents
+are included in normal backups.
 
 A v7 database first receives the v8 migration, then v9, v10, v11, v12, v13, and
 v14 (v14 adds accepted-risk metadata, vendor statuses, posture history, and VEX

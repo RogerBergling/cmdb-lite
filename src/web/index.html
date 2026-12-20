@@ -403,10 +403,30 @@
               <button id="cve-export-json" type="button" class="secondary small">JSON</button>
               <button id="cve-import-vex" type="button" class="secondary small">Import VEX/CSAF</button>
               <input id="cve-vex-file" type="file" accept=".json,application/json" class="hidden" aria-label="Choose OpenVEX or CSAF JSON document">
+              <button id="cve-import-sbom" type="button" class="secondary small" aria-expanded="false" aria-controls="sbom-import-panel">Import SBOM</button>
               <button id="cve-sources-toggle" type="button" class="secondary small" aria-expanded="false">Sources</button>
             </div>
           </div>
           <p id="cve-sync-note" class="hint"></p>
+          <div id="sbom-import-panel" class="sbom-import-panel hidden">
+            <p class="hint">Import a CycloneDX JSON or SPDX JSON SBOM (up to 32 MB) for an artifact. Re-importing the same CI and artifact updates its SBOM inventory and keeps history.</p>
+            <div class="form-grid sbom-import-grid">
+              <div>
+                <label for="sbom-ci">CI *</label>
+                <select id="sbom-ci" aria-label="CI for SBOM import"></select>
+              </div>
+              <div>
+                <label for="sbom-artifact">Artifact key (optional)</label>
+                <input id="sbom-artifact" type="text" maxlength="255" spellcheck="false" placeholder="e.g. web-api:1.4.0 (defaults to SBOM name)">
+              </div>
+            </div>
+            <div class="button-row">
+              <button id="sbom-import-file-button" type="button" class="primary small">Choose SBOM JSON...</button>
+              <button id="sbom-import-cancel" type="button" class="secondary small">Cancel</button>
+            </div>
+            <input id="sbom-file" type="file" accept=".json,application/json" class="hidden" aria-label="Choose CycloneDX or SPDX JSON SBOM">
+            <p id="sbom-import-error" class="error" role="alert"></p>
+          </div>
           <div id="cve-sources-panel" class="cve-sources-panel hidden">
             <div class="table-wrap compact">
               <table>

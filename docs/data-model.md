@@ -270,6 +270,13 @@ One row per enrolled host.
 | `ci_id` | TEXT | Optional linked CI; cleared by a trigger when the CI is deleted. |
 | `created_at`, `updated_at` | TEXT | ISO 8601 UTC. |
 
+Synthetic SBOM import agents reuse this table with `os_family='sbom'`, no token
+hash/prefix, and a deterministic `sbom:<hash>` `machine_id` derived from the CI
+and artifact key. They are created/updated by `sbom.import`, linked to the
+selected CI, and appear in Applications marked **SBOM import**. Re-importing the
+same CI + artifact updates the same agent and history; no schema migration is
+required.
+
 ### `agent_enrollment_tokens`
 
 Short-lived one-time tokens created by an administrator.
@@ -315,10 +322,17 @@ Current application state per host.
 
 Primary key: `(agent_id, app_key)`. Reinstalling the same key clears
 `removed_at` and creates a new `added` event. Docker container package rows use
-`sources` `docker-deb`, `docker-apk`, or `docker-rpm` and a `docker-pkg:` JSON
+`sources` `docker-deb`, `docker-apk`, `docker-rpm`, `docker-pypi`, `docker-npm`,
+`docker-rubygems`, or `docker-packagist` and a `docker-pkg:` JSON
 `install_location` carrying container name, image, container OS identity, and
-architecture; the server normalizes them to per-container `deb`/`apk`/`rpm`
-targets while keeping host-linked matches and container-scoped keys.
+architecture; the server normalizes them to per-container `deb`/`apk`/`rpm` or
+language targets while keeping host-linked matches and container-scoped keys.
+Synthetic SBOM agent rows use `source` values `pypi`, `npm`, `rubygems`,
+`packagist`, `golang`, `cargo`, `maven`, `nuget`, `deb`, `apk`, `rpm`, or
+generic `sbom`, with keys such as `sbom:pypi:requests` (long keys are hashed)
+and `install_location` recording the original `sbom:<purl>` where available.
+Component versions are stored in `version`/`source_version`; a version change on
+the same package source/name updates the row and records an `updated` event.
 
 ### `agent_app_events`
 
@@ -465,11 +479,11 @@ inactive matches preserve history.
 |---|---|---|
 | `id` | TEXT | UUID primary key. |
 | `cve_id` | TEXT | FK to `cve_advisories.cve_id`, cascade delete. |
-| `source_id` | TEXT | Feed source that produced the match. |
+| `source_id` | TEXT | Feed source that produced the match (`ubuntu:*`, `debian:*`, `alpine:*`, `fedora:*`, `redhat:*`, `almalinux:*`, `rocky:*`, `suse:*`, `opensuse:*`, `kali:rolling`, `osv:<language>` for language/SBOM ecosystem matches, `nvd-cpe`, etc.). |
 | `agent_id` | TEXT | FK to `agents.id`, cascade delete. |
 | `app_key` | TEXT | Application key from the agent report. |
 | `package_name`, `package_version` | TEXT | Installed package matched. |
-| `package_source` | TEXT | `deb`, `rpm`, `apk` (Alpine container packages), `windows` (Windows OS/application NVD CPE matches), `flatpak`, `snap`, `docker` (Docker container/image NVD CPE matches), or `cpe` for product-match rows from `cve_product_matches`. |
+| `package_source` | TEXT | `deb`, `rpm`, `apk` (Alpine container packages), `pypi`, `npm`, `rubygems`, `packagist`, `golang`, `cargo`, `maven`, `nuget` (container language / imported SBOM ecosystem matches), `windows` (Windows OS/application NVD CPE matches), `flatpak`, `snap`, `docker` (Docker container/image NVD CPE matches), or `cpe` for product-match rows from `cve_product_matches`. |
 | `source_package` | TEXT | Debian/Kali source package where applicable. |
 | `fixed_version` | TEXT | Derived fixed version; for NVD CPE matches this uses `versionEndExcluding` (or `> versionEndIncluding`), empty when NVD/other sources do not list one. |
 | `confidence` | TEXT | `high` or `medium`. |

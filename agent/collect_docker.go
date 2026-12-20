@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -425,6 +426,77 @@ func extractDockerArchiveEntry(reader io.Reader, maxBytes int64) (dockerArchiveE
 	}
 }
 
+func extractDockerArchiveFiles(reader io.Reader, maxBytes int64, maxFiles int) ([][]byte, error) {
+	tarReader := tar.NewReader(reader)
+	var files [][]byte
+	var total int64
+	for {
+		header, err := tarReader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA {
+			continue
+		}
+		if len(files) >= maxFiles {
+			return nil, fmt.Errorf("archive exceeds %d files", maxFiles)
+		}
+		data, err := io.ReadAll(io.LimitReader(tarReader, maxBytes-total+1))
+		if err != nil {
+			return nil, err
+		}
+		total += int64(len(data))
+		if total > maxBytes {
+			return nil, fmt.Errorf("archive exceeds %d bytes", maxBytes)
+		}
+		files = append(files, data)
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("archive contains no files")
+	}
+	return files, nil
+}
+
+func readDockerArchiveFiles(ctx context.Context, binary, containerID,
+	containerPath string, maxBytes int64, maxFiles int) ([][]byte, error) {
+	command := exec.CommandContext(ctx, binary, "cp", containerID+":"+containerPath, "-")
+	command.Env = append(os.Environ(), "LC_ALL=C")
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	if err := command.Start(); err != nil {
+		return nil, err
+	}
+	files, parseErr := extractDockerArchiveFiles(
+		io.LimitReader(stdout, maxBytes+(4<<20)), maxBytes, maxFiles)
+	if parseErr != nil {
+		_ = command.Process.Kill()
+	} else {
+		_, _ = io.Copy(io.Discard, io.LimitReader(stdout, 1<<20))
+	}
+	waitErr := command.Wait()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if parseErr != nil {
+		return nil, parseErr
+	}
+	if waitErr != nil {
+		detail := strings.TrimSpace(stderr.String())
+		if detail != "" {
+			return nil, fmt.Errorf("docker cp %s failed: %v: %s", containerPath, waitErr, detail)
+		}
+		return nil, fmt.Errorf("docker cp %s failed: %v", containerPath, waitErr)
+	}
+	return files, nil
+}
+
 func dockerCPFile(ctx context.Context, binary, containerID, containerPath string, maxBytes int64) (dockerArchiveEntry, error) {
 	command := exec.CommandContext(ctx, binary, "cp", containerID+":"+containerPath, "-")
 	command.Env = append(os.Environ(), "LC_ALL=C")
@@ -448,15 +520,15 @@ func dockerCPFile(ctx context.Context, binary, containerID, containerPath string
 	if ctx.Err() != nil {
 		return dockerArchiveEntry{}, ctx.Err()
 	}
+	if parseErr != nil {
+		return dockerArchiveEntry{}, parseErr
+	}
 	if waitErr != nil {
 		detail := strings.TrimSpace(stderr.String())
 		if detail != "" {
 			return dockerArchiveEntry{}, fmt.Errorf("docker cp %s failed: %v: %s", containerPath, waitErr, detail)
 		}
 		return dockerArchiveEntry{}, fmt.Errorf("docker cp %s failed: %v", containerPath, waitErr)
-	}
-	if parseErr != nil {
-		return dockerArchiveEntry{}, parseErr
 	}
 	return entry, nil
 }
@@ -496,40 +568,166 @@ func readDockerOSInfo(ctx context.Context, binary, containerID string) (dockerOS
 }
 
 func readDockerRPMQuery(ctx context.Context, binary, containerID string) ([]Application, []string) {
-	command := exec.CommandContext(ctx, binary, "exec", "-e", "LC_ALL=C",
-		containerID, "rpm", "-qa", "--qf", dockerRPMQuery)
-	command.Env = append(os.Environ(), "LC_ALL=C")
-	output, err := command.Output()
+	output, err := dockerExecCapture(ctx, binary, containerID, 30*time.Second,
+		"rpm", "-qa", "--qf", dockerRPMQuery)
 	if err != nil {
 		return nil, nil
 	}
 	return parseRPMOutput(string(output))
 }
 
+func readDockerDebPackages(ctx context.Context, binary, containerID string) ([]Application, []string) {
+	if data, err := readDockerFile(ctx, binary, containerID,
+		"/var/lib/dpkg/status", dockerMaxPackageBytes); err == nil {
+		apps, errs := parseDpkgStatus(bytes.NewReader(data))
+		if len(apps) > 0 {
+			return apps, errs
+		}
+	}
+	files, err := readDockerArchiveFiles(ctx, binary, containerID,
+		"/var/lib/dpkg/status.d", dockerMaxPackageBytes, 2000)
+	if err != nil {
+		return nil, nil
+	}
+	var apps []Application
+	seen := make(map[string]bool)
+	for _, file := range files {
+		parsed, _ := parseDpkgStatus(bytes.NewReader(file))
+		for _, app := range parsed {
+			if seen[app.Key] {
+				continue
+			}
+			seen[app.Key] = true
+			apps = append(apps, app)
+		}
+	}
+	return apps, nil
+}
+
+func readDockerAPKPackages(ctx context.Context, binary, containerID string) ([]Application, []string) {
+	data, err := readDockerFile(ctx, binary, containerID,
+		"/lib/apk/db/installed", dockerMaxPackageBytes)
+	if err != nil {
+		return nil, nil
+	}
+	return parseAPKInstalled(data)
+}
+
+func readDockerRPMViaHost(ctx context.Context, binary, containerID string) ([]Application, []string) {
+	rpm, err := exec.LookPath("rpm")
+	if err != nil {
+		return nil, nil
+	}
+	var data []byte
+	for _, source := range []string{
+		"/var/lib/rpm/rpmdb.sqlite",
+		"/usr/lib/sysimage/rpm/rpmdb.sqlite",
+	} {
+		data, err = readDockerFile(ctx, binary, containerID, source, dockerMaxPackageBytes)
+		if err == nil {
+			break
+		}
+	}
+	if err != nil || len(data) == 0 {
+		return nil, nil
+	}
+	dir, err := os.MkdirTemp("", "cmdb-rpmdb-*")
+	if err != nil {
+		return nil, nil
+	}
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, "rpmdb.sqlite"), data, 0600); err != nil {
+		return nil, nil
+	}
+	queryCtx, cancelQuery := context.WithTimeout(ctx, 15*time.Second)
+	defer cancelQuery()
+	queryCommand := exec.CommandContext(queryCtx, rpm, "--dbpath", dir,
+		"-qa", "--qf", dockerRPMQuery)
+	queryCommand.Env = append(os.Environ(), "LC_ALL=C")
+	output, err := queryCommand.Output()
+	if err != nil {
+		return nil, nil
+	}
+	return parseRPMOutput(string(output))
+}
+
+func readDockerRPMPackages(ctx context.Context, binary string,
+	container dockerContainer) ([]Application, []string) {
+	if strings.EqualFold(container.state, "running") {
+		apps, errs := readDockerRPMQuery(ctx, binary, container.id)
+		if len(apps) > 0 {
+			return apps, errs
+		}
+	}
+	return readDockerRPMViaHost(ctx, binary, container.id)
+}
+
+func fallbackDockerOSInfo(container dockerContainer) dockerOSInfo {
+	repo := strings.ToLower(strings.TrimSpace(container.repo))
+	parts := strings.Split(repo, "/")
+	base := parts[len(parts)-1]
+	tag := strings.TrimSpace(container.tag)
+	switch {
+	case repo == "ubuntu" || base == "ubuntu":
+		name := "Ubuntu " + tag
+		if tag == "" {
+			name = "Ubuntu"
+		}
+		return dockerOSInfo{ID: "ubuntu", Name: name, Version: tag}
+	case repo == "debian" || base == "debian":
+		name := "Debian GNU/Linux " + tag
+		if tag == "" {
+			name = "Debian GNU/Linux"
+		}
+		return dockerOSInfo{ID: "debian", Name: name, Version: tag}
+	case repo == "alpine" || base == "alpine":
+		name := "Alpine Linux v" + tag
+		if tag == "" {
+			name = "Alpine Linux"
+		}
+		return dockerOSInfo{ID: "alpine", Name: name, Version: tag}
+	case repo == "fedora" || base == "fedora":
+		name := "Fedora Linux " + tag
+		if tag == "" {
+			name = "Fedora Linux"
+		}
+		return dockerOSInfo{ID: "fedora", Name: name, Version: tag}
+	case repo == "almalinux" || strings.Contains(repo, "almalinux"):
+		return dockerOSInfo{ID: "almalinux", Name: strings.TrimSpace("AlmaLinux " + tag), Version: tag}
+	case repo == "rockylinux" || strings.Contains(repo, "rockylinux") || strings.Contains(repo, "rocky"):
+		return dockerOSInfo{ID: "rocky", Name: strings.TrimSpace("Rocky Linux " + tag), Version: tag}
+	case strings.HasPrefix(repo, "redhat/ubi") || strings.HasPrefix(repo, "ubi"):
+		version := strings.TrimPrefix(base, "ubi")
+		if version == "" {
+			version = tag
+		}
+		return dockerOSInfo{ID: "rhel", Name: strings.TrimSpace("Red Hat Enterprise Linux " + version), Version: version}
+	case repo == "opensuse/leap" || strings.HasPrefix(repo, "opensuse/leap"):
+		return dockerOSInfo{ID: "opensuse-leap", Name: strings.TrimSpace("openSUSE Leap " + tag), Version: tag}
+	case strings.Contains(repo, "tumbleweed"):
+		return dockerOSInfo{ID: "opensuse-tumbleweed", Name: "openSUSE Tumbleweed"}
+	default:
+		return dockerOSInfo{}
+	}
+}
+
 func readDockerContainerPackages(ctx context.Context, binary string,
 	container dockerContainer, info dockerOSInfo) ([]Application, []string) {
 	switch dockerPackageManager(info) {
 	case "deb":
-		data, err := readDockerFile(ctx, binary, container.id,
-			"/var/lib/dpkg/status", dockerMaxPackageBytes)
-		if err != nil {
-			return nil, nil
-		}
-		return parseDpkgStatus(bytes.NewReader(data))
+		return readDockerDebPackages(ctx, binary, container.id)
 	case "apk":
-		data, err := readDockerFile(ctx, binary, container.id,
-			"/lib/apk/db/installed", dockerMaxPackageBytes)
-		if err != nil {
-			return nil, nil
-		}
-		return parseAPKInstalled(data)
+		return readDockerAPKPackages(ctx, binary, container.id)
 	case "rpm":
-		if !strings.EqualFold(container.state, "running") {
-			return nil, nil
-		}
-		return readDockerRPMQuery(ctx, binary, container.id)
+		return readDockerRPMPackages(ctx, binary, container)
 	default:
-		return nil, nil
+		if apps, errs := readDockerDebPackages(ctx, binary, container.id); len(apps) > 0 {
+			return apps, errs
+		}
+		if apps, errs := readDockerAPKPackages(ctx, binary, container.id); len(apps) > 0 {
+			return apps, errs
+		}
+		return readDockerRPMPackages(ctx, binary, container)
 	}
 }
 
@@ -643,12 +841,19 @@ func readDockerApps(ctx context.Context) ([]Application, []string) {
 				if ctx.Err() != nil {
 					continue
 				}
-				info, err := readDockerOSInfo(ctx, binary, container.id)
-				if err != nil {
-					continue
+				info, osErr := readDockerOSInfo(ctx, binary, container.id)
+				if osErr != nil {
+					info = fallbackDockerOSInfo(container)
+					if info.Name == "" {
+						info.Name = container.repo
+					}
 				}
 				packages, packageErrs := readDockerContainerPackages(ctx, binary,
 					container, info)
+				if strings.EqualFold(container.state, "running") {
+					languagePackages, _ := readDockerLanguagePackages(ctx, binary, container.id)
+					packages = append(packages, languagePackages...)
+				}
 				scoped := scopeDockerPackageApps(container, info, packages)
 				if len(packageErrs) > 0 && len(scoped) > 0 {
 					packageErrs = nil

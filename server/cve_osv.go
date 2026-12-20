@@ -303,6 +303,10 @@ func detectOSVExtraTarget(name, version string, agent *cveAgent) *cveTarget {
 
 func osvTargetSettings(kind, major string) (osvEcosystemMatcher, string, bool) {
 	switch kind {
+	case "osvlang":
+		return func(ecosystem string) bool {
+			return strings.EqualFold(ecosystem, major)
+		}, major + " OSV", false
 	case "alpine":
 		return func(ecosystem string) bool { return ecosystem == major },
 			"Alpine OSV", false
@@ -345,7 +349,7 @@ func osvMatchArchive(archive []byte, sourceID string, agents []cveAgent,
 		for j := range agent.Apps {
 			app := &agent.Apps[j]
 			source := strings.ToLower(strings.TrimSpace(app.Source))
-			if source != "rpm" && source != "apk" {
+			if !isOSVSupportedSource(source) {
 				continue
 			}
 			installed := osvInstalledApp{
@@ -356,11 +360,13 @@ func osvMatchArchive(archive []byte, sourceID string, agents []cveAgent,
 				PackageSource: source,
 				SourcePackage: strings.TrimSpace(app.SourcePackage),
 			}
-			appsByPackage[app.Name] = append(appsByPackage[app.Name], installed)
-			if installed.SourcePackage != "" &&
-				!strings.EqualFold(installed.SourcePackage, app.Name) {
-				appsByPackage[installed.SourcePackage] = append(
-					appsByPackage[installed.SourcePackage], installed)
+			nameKey := osvPackageKey(source, app.Name)
+			appsByPackage[nameKey] = append(appsByPackage[nameKey], installed)
+			if installed.SourcePackage != "" {
+				sourceKey := osvPackageKey(source, installed.SourcePackage)
+				if sourceKey != nameKey {
+					appsByPackage[sourceKey] = append(appsByPackage[sourceKey], installed)
+				}
 			}
 		}
 	}
@@ -397,10 +403,12 @@ func osvMatchArchive(archive []byte, sourceID string, agents []cveAgent,
 			if !matcher(affected.Package.Ecosystem) {
 				continue
 			}
+			pkgSource := osvSourceForEcosystem(affected.Package.Ecosystem)
 			if useBinaries && len(affected.EcosystemSpecific.Binaries) > 0 {
 				found := false
 				for name := range affected.EcosystemSpecific.Binaries {
-					if len(appsByPackage[name]) > 0 {
+					key := osvPackageKey(pkgSource, name)
+					if len(appsByPackage[key]) > 0 {
 						found = true
 						break
 					}
@@ -408,7 +416,8 @@ func osvMatchArchive(archive []byte, sourceID string, agents []cveAgent,
 				if !found {
 					continue
 				}
-			} else if len(appsByPackage[affected.Package.Name]) == 0 {
+			} else if len(appsByPackage[osvPackageKey(pkgSource,
+				affected.Package.Name)]) == 0 {
 				continue
 			}
 			affectedPackages = append(affectedPackages, affected)
@@ -439,9 +448,10 @@ func osvMatchArchive(archive []byte, sourceID string, agents []cveAgent,
 			}
 			mergeCVEAdvisory(advisories, advisory)
 			for _, affected := range affectedPackages {
+				pkgSource := osvSourceForEcosystem(affected.Package.Ecosystem)
 				if useBinaries && len(affected.EcosystemSpecific.Binaries) > 0 {
 					for binaryName, fixedVersion := range affected.EcosystemSpecific.Binaries {
-						installedApps := appsByPackage[binaryName]
+						installedApps := appsByPackage[osvPackageKey(pkgSource, binaryName)]
 						for _, app := range installedApps {
 							if compareOSVPackageVersion(app.PackageSource, app.Version, fixedVersion) >= 0 {
 								continue
@@ -481,11 +491,17 @@ func osvMatchArchive(archive []byte, sourceID string, agents []cveAgent,
 					}
 					continue
 				}
-				installedApps := appsByPackage[affected.Package.Name]
+				installedApps := appsByPackage[osvPackageKey(pkgSource,
+					affected.Package.Name)]
 				for _, app := range installedApps {
 					matched := false
 					fixed := ""
 					for _, versionRange := range affected.Ranges {
+						rangeType := strings.ToUpper(strings.TrimSpace(versionRange.Type))
+						if rangeType != "" && rangeType != "ECOSYSTEM" &&
+							rangeType != "SEMVER" {
+							continue
+						}
 						rangeAffected, rangeFixed := osvVersionAffectedFor(app.PackageSource,
 							app.Version, versionRange.Events)
 						if !rangeAffected {
@@ -511,7 +527,10 @@ func osvMatchArchive(archive []byte, sourceID string, agents []cveAgent,
 					}
 					key := cveID + "\x00" + app.AgentID + "\x00" + app.AppKey
 					if existing, ok := matches[key]; ok {
-						if existing.FixedVersion == "" && fixed != "" {
+						if fixed != "" &&
+							(existing.FixedVersion == "" ||
+								compareOSVPackageVersion(app.PackageSource, fixed,
+									existing.FixedVersion) < 0) {
 							existing.FixedVersion = fixed
 							existing.Evidence = evidence
 							existing.Confidence = confidence

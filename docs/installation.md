@@ -347,8 +347,13 @@ Windows 11 and Windows Server 2019 or later are supported. The agent collects
 machine-wide and loaded per-user uninstall registry entries. Windows Store/Appx
 packages, processes, and services are not collected; Linux agents also collect
 Flatpak and Snap applications when the CLI tools are available, and Docker
-container/image metadata plus container package databases (dpkg, apk, and
-running-container RPM queries) when the Docker CLI can reach the daemon.
+container/image metadata plus deep container scans when the Docker CLI can
+reach the daemon: OS package databases (dpkg including `/var/lib/dpkg/status.d`
+fallback, apk, running-container RPM queries, and host-`rpm` stopped-container
+RPM database fallback) and fixed read-only language probes for Python, Node,
+Ruby, and PHP in running containers. Scratch/distroless containers without a
+package database or runtime can be covered with CI-linked SBOM import in the
+server UI.
 
 ## 12. Verify the installation
 
@@ -446,7 +451,7 @@ database is opened. See [`upgrading.md`](upgrading.md) and
 | Agent enrollment returns 401 | The token expired, was used, or was revoked. Create a new token. |
 | Agent enrollment returns 503 | The server has no administrator yet; complete first-run setup. |
 | Agent cannot verify TLS | Install the internal CA in the OS trust store or pass `--ca-file`. |
-| Agent has no applications | Check the collector warning in **History**; Fedora needs a readable RPM database, Linux Flatpak/Snap need their CLI tools on `PATH`, optional Docker entries/package scans need `docker` plus daemon/socket access (RPM-container scans need the container running with `rpm`), and Windows reads machine-wide plus loaded per-user uninstall hives. |
+| Agent has no applications | Check the collector warning in **History**; Fedora needs a readable RPM database, Linux Flatpak/Snap need their CLI tools on `PATH`, optional Docker entries/deep scans need `docker` plus daemon/socket access (running RPM or language probes need the container running with the relevant binary; stopped RPM fallback needs host `rpm` and a SQLite RPM database), and Windows reads machine-wide plus loaded per-user uninstall hives. |
 | Host is Stale | No report for more than 48 hours; check the agent service and network path. |
 | Host is Partial | The collector could not read the complete package database; current applications are retained. Check the report warning. |
 
@@ -467,6 +472,12 @@ listener. Terminate TLS at the external proxy; do not publish the HTTP port
 directly. Do not use Kubernetes Deployments, Swarm scaling, or multiple
 replicas against the same volume, and do not run `cmdb-agent` in a container
 to inventory the host.
+
+For container inventory on a host running the agent, ensure the agent user can
+reach the Docker daemon (rootless or deliberate socket permission). Deep-scan
+probes require running containers with the corresponding Linux package manager
+or language runtime; distroless/scratch images can be assessed by uploading a
+CycloneDX or SPDX SBOM for the CI from the **Vulnerabilities** tab.
 
 A separate **public demo** image exists in [`../demo/`](../demo/README.md). It
 contains fake data, a public demo account, a fake `nmap`, and an automatic

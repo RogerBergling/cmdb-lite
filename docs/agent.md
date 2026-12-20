@@ -27,12 +27,12 @@ passwords, tokens, command lines, or user documents.
 | Ubuntu, Kali, Debian family | `/var/lib/dpkg/status` installed stanzas, plus Flatpak/Snap and optional Docker CLI | DEB, TGZ |
 | Fedora | `rpm -qa` with a fixed query format, plus Flatpak/Snap and optional Docker CLI | RPM, TGZ |
 
-CI builds x86_64 artifacts. Windows Store/Appx packages, language-dependency
-SBOMs or packages inside distroless images with no package database, running
-processes, and installed services are not collected in this version. Per-user
-Windows uninstall entries are collected from loaded `HKEY_USERS` registry hives;
-an application installed for an unloaded user hive is not visible until that
-user signs in and the hive is loaded.
+CI builds x86_64 artifacts. Windows Store/Appx packages, running processes,
+installed services, and packages inside scratch/distroless images that have no
+package database, no running language runtime, and no imported SBOM are not
+collected. Per-user Windows uninstall entries are collected from loaded
+`HKEY_USERS` registry hives; an application installed for an unloaded user hive
+is not visible until that user signs in and the hive is loaded.
 
 Docker collection is best-effort: the agent runs `docker ps --all --no-trunc
 --format '{{json .}}'` when `docker` is on `PATH`; when the daemon is stopped or
@@ -40,21 +40,40 @@ the unprivileged agent cannot access the socket, Docker entries are skipped
 without making the report partial. Rootless Docker or deliberate read access to
 the Docker socket enables it. Granting socket access is root-equivalent on many
 hosts. For each container, the agent reads `/etc/os-release` (or
-`/usr/lib/os-release`) and the container package database through read-only
-`docker cp`:
-- Debian/Ubuntu: `/var/lib/dpkg/status`
-- Alpine: `/lib/apk/db/installed`
+`/usr/lib/os-release`, falling back to known image repository/tag identities)
+and scans the container's own package database and supported language
+dependencies. OS package access uses read-only `docker cp` where possible:
+- Debian/Ubuntu: `/var/lib/dpkg/status`, with `/var/lib/dpkg/status.d` archive
+  extraction as a fallback for distroless Debian images.
+- Alpine: `/lib/apk/db/installed`.
 - Fedora/RHEL/AlmaLinux/Rocky/SUSE/openSUSE: fixed read-only `docker exec
-  <container> rpm -qa --qf ...` while the container is running.
+  <container> rpm -qa --qf ...` while the container is running; for stopped RPM
+  containers the agent copies `/var/lib/rpm/rpmdb.sqlite` (or
+  `/usr/lib/sysimage/rpm/rpmdb.sqlite`) through `docker cp` into a temporary
+  directory and queries it with host `rpm --dbpath` when host `rpm` is
+  available.
+- Unknown OS images try dpkg, apk, then RPM fallbacks.
+
+Running containers are also probed with fixed read-only `docker exec` scripts
+for language dependencies (each probe is bounded to 10 seconds, 8 MiB output,
+and 4,000 packages/source):
+- Python: `python3 -c` or `python -c` enumerating `importlib.metadata`.
+- Node.js: `node -e` scanning the working directory, `/app`, `/usr/src/app`,
+  `/opt/app`, `/var/www/html`, nested `node_modules` (depth limit 2), and the
+  global Node `lib/node_modules` for `package.json` name/version pairs.
+- Ruby: `ruby -e` enumerating `Gem::Specification`.
+- PHP: `php -r` reading `vendor/composer/installed.json` under common app roots.
 
 A container's packages are tagged with that container's OS identity and matched
-against its distro's feeds (not the host's). Language dependencies installed
-outside the OS package manager, scratch/distroless images, and stopped RPM
-containers (RPM query is execution-based) are not scanned. Up to 128 containers
-are package-scanned per report with a 60-second collection budget; malformed or
-unreadable files are skipped. Package scanning uses the container layer state
-at report time, so updates performed inside a container appear on the next
-report.
+against its distro's feeds (not the host's). Language entries use sources
+`docker-pypi`, `docker-npm`, `docker-rubygems`, and `docker-packagist` and
+match the corresponding OSV language ecosystems. Language probes require the
+container to be running and the interpreter to exist inside it; packages in
+scratch/distroless images without those runtimes can be supplied through SBOM
+import in the server UI. Up to 128 containers are scanned per report with a
+60-second collection budget; malformed or unreadable files are skipped.
+Package scanning uses the container layer state at report time, so updates
+performed inside a container appear on the next report.
 
 ## Data collected
 
@@ -80,16 +99,21 @@ Each report contains host facts and an application list:
   images tagged only `latest`/non-numeric or referenced only by digest remain
   visible in Applications but are not NVD image-matched.
 
-  Container package entries use `source` values `docker-deb`, `docker-apk`, or
-  `docker-rpm`, name/source-package/version from the container package database,
-  and a `docker-pkg:` JSON `install_location` carrying the container name,
-  image reference, container OS ID/version/codename, and architecture. Keys
-  include the container name followed by the package key (for example
-  `docker:web:deb:openssl:amd64`), so the agent report history tracks package
+  Container package entries use `source` values `docker-deb`, `docker-apk`,
+  `docker-rpm`, `docker-pypi`, `docker-npm`, `docker-rubygems`, or
+  `docker-packagist`, with name/version from the container package database or
+  language metadata and a `docker-pkg:` JSON `install_location` carrying the
+  container name, image reference, container OS ID/version/codename, and
+  architecture. Keys include the container name followed by the package key
+  (for example `docker:web:deb:openssl:amd64` or
+  `docker:web:pypi:requests:2.19.0`), so the agent report history tracks package
   upgrades per container. The server strips the `docker-` prefix and groups
-  entries per container to match against that container's distro feed; results
-  stay linked to the host agent's CI and show the container name in findings
-  and reports.
+  entries per container to match against that container's distro feed or the
+  OSV language ecosystem feed; results stay linked to the host agent's CI and
+  show the container name in findings and reports. The server can also create
+  synthetic `os_family='sbom'` agents from imported CycloneDX/SPDX files; they
+  appear in **Applications** marked **SBOM import** and use the same report and
+  history tables.
 
 Linux serial numbers come from DMI (`/sys/class/dmi/id/product_serial`). Many
 distributions restrict that file to root, so an unprivileged agent may report no
@@ -333,16 +357,19 @@ applications that were absent from that report.
 
 - The agent is a read-only collector. On Linux it executes only `rpm -qa`,
   `flatpak list`, `snap list`, optional `docker ps --all --no-trunc --format
-  '{{json .}}'`, read-only `docker cp ... -` file extraction, and fixed
-  `docker exec <container> rpm -qa --qf ...` for running RPM containers, with
-  fixed argv; on Windows it reads registry keys directly and may run the same
-  fixed Docker CLI queries. It never invokes a shell inside a container and
+  '{{json .}}'`, read-only `docker cp ... -` file extraction (including
+  temporary RPM database copies), and fixed `docker exec` probes with fixed argv
+  for running containers: `rpm -qa --qf ...`, Python `importlib.metadata`, Node
+  `package.json`/`node_modules`, Ruby `Gem::Specification`, and PHP Composer
+  `installed.json`. On Windows it reads registry keys directly and may run the
+  same fixed Docker CLI queries. It never invokes a shell inside a container and
   accepts no remote commands. Docker access is optional and skipped when the
   socket is unavailable or permission is denied; do not grant Docker socket
   access unless the operational risk is accepted. A compromised/malicious
-  container image can influence the `rpm` command executed in its namespace, so
-  use trusted images or avoid granting the agent Docker access on untrusted
-  multi-tenant hosts.
+  container image can influence executable probes (`rpm`, `python3`/`python`,
+  `node`, `ruby`, `php`) executed in its namespace; the probes are bounded and
+  read-only by script but run code from the container image. Use trusted images
+  or avoid granting the agent Docker access on untrusted multi-tenant hosts.
 - XML/CSV readers are not involved. Package data is parsed with bounded loops
   and field limits.
 - Report data is untrusted input. The server validates sizes and characters; the
@@ -372,7 +399,7 @@ applications that were absent from that report.
 | Service does not start on Linux | `/etc/cmdb-lite-agent/agent.json` must exist; check `systemctl status cmdb-agent`. |
 | No applications on Fedora | `rpm -qa` must work for the `cmdb-agent` user and the RPM database must be healthy. |
 | Missing Flatpak/Snap apps | Confirm `flatpak`/`snap` CLI tools are on `PATH` and their user/system installations are readable by the agent. |
-| Missing Docker containers | Confirm `docker` is on the agent's `PATH` and the agent service user can reach the Docker daemon (rootless context or deliberate socket access). Metadata covers all containers (`docker ps --all`); Debian/Alpine package scans work on stopped containers via `docker cp`, while RPM package scans need a running container with `rpm`. Scratch/distroless images and language dependencies are not scanned. |
+| Missing Docker containers | Confirm `docker` is on the agent's `PATH` and the agent service user can reach the Docker daemon (rootless context or deliberate socket access). Metadata covers all containers (`docker ps --all`); Debian/Alpine/status.d package scans work on stopped containers via `docker cp`; RPM scans work while running with `rpm`, or for stopped containers when host `rpm` is available and the RPM database is SQLite. Language probes need a running container with Python, Node, Ruby, or PHP installed. Scratch/distroless containers without those need SBOM import in the server UI. |
 | No applications on Windows | Machine-wide and loaded per-user uninstall entries are collected; Store/Appx packages and unloaded user hives are not enumerated. |
 | Host status is Stale | No report for more than 48 hours. Check service status and network access. |
 | History is missing | Retention defaults to 365 days / 90 reports; adjust the server flags. |

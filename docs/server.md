@@ -287,7 +287,10 @@ The NVD pass also matches Windows agent OS builds and curated uninstall
 registry applications (machine-wide HKLM and loaded per-user HKEY_USERS hives)
 recognized Flatpak/Snap applications, common Docker container images against
 the same CPE feed, and packages scanned inside containers against each
-container's distro feed (including Alpine OSV). After
+container's distro feed (including Alpine OSV). Language probes inside running
+containers and imported CycloneDX/SPDX SBOM components are matched against the
+public OSV language archives for PyPI, npm, RubyGems, Packagist, Go, crates.io,
+Maven, and NuGet. After
 feed matching, the server runs bounded per-CVE enrichment for active matches
 from CVE List V5/CISA-ADP, OSV.dev, GitHub Advisory Database, and ENISA EUVD,
 caching outcomes in `cve_enrichment` for seven days, then refreshes Ubuntu CVE
@@ -300,8 +303,8 @@ limit can defer pending lookups to a later sync.
 Authenticated users with the normal ready session can call the vulnerability
 RPC methods (`cve.assessments_list`, `cve.sources_list`, `cve.matches_list`,
 `cve.advisory_get`, `cve.match_set_status`, `cve.set_cve_status`,
-`cve.match_events`, `cve.history_list`, `cve.history_capture`, and
-`cve.import_vex`) through the server RPC allowlist. Administrators can trigger a
+`cve.match_events`, `cve.history_list`, `cve.history_capture`,
+`cve.import_vex`, and `sbom.import`) through the server RPC allowlist. Administrators can trigger a
 manual sync from the **Vulnerabilities** tab; the `cve.sync_now` and
 `cve.sync_state` calls are handled by the server without exposing the internal
 feed import/export methods (`cve.import_file`, `cve.export_file`,
@@ -497,7 +500,8 @@ metadata, rebuilds match/disposition tables preserving rows and history, and
 adds `cve_posture_history` and `cve_vex_statements`. When upgrading from schema
 v8 or earlier, upgrade agents as well as the server so Debian and Kali hosts
 report dpkg source-package metadata; upgrade agents for Flatpak/Snap,
-per-user Windows, and optional Docker container/image/package-scan coverage. Restarting the server invalidates all sessions.
+per-user Windows, optional Docker container/image/package-scan and
+running-container language coverage, and CI-linked SBOM imports. Restarting the server invalidates all sessions.
 Rollback means restoring the database pair and the previous package; never open
 a migrated database with an older binary.
 
@@ -525,21 +529,27 @@ a migrated database with an older binary.
 - `auth.state` is capped at 1 MiB. Each user consumes one Argon2id password hash
   plus up to ten recovery-code hashes. Plan the account count accordingly.
 - The audit log grows without automatic retention.
-- Imports are capped at 20 MiB / 10,000 rows. API requests are capped at 64 MiB.
+- Imports are capped at 20 MiB / 10,000 rows. SBOM imports are capped at 32 MiB
+  / 20,000 components. API/RPC requests are capped at 64 MiB.
 - Graph traversal is capped at 500 nodes, 5 levels, and 5,000 edges.
 - A CVE feed sync parses OVAL/OSV/XML/JSON data in the `cmdb-server` process; a
   full Ubuntu OVAL sync can use several hundred MiB of transient memory, a Kali
   tracker fetch reads roughly 100 MB of JSON, OSV SUSE/openSUSE archives are
   about 51 MB/23 MB compressed, the EUVD mapping dump is about 13 MB, and the
   full NVD baseline is about 121 MB compressed (about 3.5 GB decompressed,
-  streamed). The 1 GiB compose memory limit provides headroom for normal use;
-  allow more memory and time for the first full NVD product sync on a
-  constrained host.
-- Feed downloads have per-response limits (128 MiB for OVAL/OSV archives,
-  160 MiB for the Kali tracker JSON and full NVD feed, 16 MiB for the NVD
-  modified feed, 64 MiB for Fedora updateinfo and EPSS, 1 MiB for Fedora
-  repomd, 32 MiB for the EUVD mapping dump, and 16 MiB for KEV) and a 10-minute
-  sync-run deadline. Per-CVE enrichment lookups are bounded and cached;
+  streamed). Language OSV archives are downloaded only when a matching
+  container-language or SBOM target exists: npm is about 225 MB compressed,
+  PyPI about 39 MB, Maven about 11 MB, Packagist about 12 MB, Go about 13 MB,
+  RubyGems about 5.5 MB, crates.io about 4 MB, and NuGet about 3 MB. The 1 GiB
+  compose memory limit provides headroom for normal use; allow more memory and
+  time for the first full NVD product sync or first sync of large language
+  archives on a constrained host.
+- Feed downloads have per-response limits (128 MiB for OVAL/OSV/Linux archives,
+  600 MiB for language OSV archives, 160 MiB for the Kali tracker JSON and full
+  NVD feed, 16 MiB for the NVD modified feed, 64 MiB for Fedora updateinfo and
+  EPSS, 1 MiB for Fedora repomd, 32 MiB for the EUVD mapping dump, and 16 MiB
+  for KEV) and a 20-minute sync-run deadline (15-minute HTTP client timeout).
+  Per-CVE enrichment lookups are bounded and cached;
   GitHub's unauthenticated API rate limit can defer pending lookups to a later
   sync.
 

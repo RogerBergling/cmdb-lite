@@ -3785,11 +3785,50 @@ typedef struct {
   char package_source[16];
 } cve_platform_t;
 
+static int cve_platform_version_parts(const char *version, char *major,
+                                      size_t major_size, char *minor,
+                                      size_t minor_size) {
+  const char *p = version;
+  size_t used = 0;
+
+  if (major == NULL || major_size == 0) {
+    return 0;
+  }
+  major[0] = '\0';
+  if (minor != NULL && minor_size > 0) {
+    minor[0] = '\0';
+  }
+  while (*p != '\0' && (*p < '0' || *p > '9')) {
+    p++;
+  }
+  while (*p >= '0' && *p <= '9' && used + 1 < major_size) {
+    major[used++] = *p++;
+  }
+  major[used] = '\0';
+  if (used == 0) {
+    return 0;
+  }
+  if (minor == NULL || minor_size == 0) {
+    return 1;
+  }
+  if (*p != '.') {
+    return 1;
+  }
+  p++;
+  used = 0;
+  while (*p >= '0' && *p <= '9' && used + 1 < minor_size) {
+    minor[used++] = *p++;
+  }
+  minor[used] = '\0';
+  return 1;
+}
+
 static int cve_platform_for_agent(const char *os_name, const char *os_version,
                                   cve_platform_t *platform) {
   char lower[128];
   char version[64];
   char major[32];
+  char minor[32];
   const char *codename;
   size_t len;
 
@@ -3834,6 +3873,72 @@ static int cve_platform_for_agent(const char *os_name, const char *os_version,
                    "debian:%s", codename);
     (void)cmdb_str_copy(platform->package_source,
                         sizeof(platform->package_source), "deb");
+    return 1;
+  }
+  if (strstr(lower, "alpine") != NULL) {
+    if (!cve_platform_version_parts(version, major, sizeof(major), minor,
+                                    sizeof(minor)) ||
+        minor[0] == '\0') {
+      return 0;
+    }
+    (void)snprintf(platform->source_id, sizeof(platform->source_id),
+                   "alpine:%.24s.%.24s", major, minor);
+    (void)cmdb_str_copy(platform->package_source,
+                        sizeof(platform->package_source), "apk");
+    return 1;
+  }
+  if (strstr(lower, "almalinux") != NULL) {
+    if (!cve_platform_version_parts(version, major, sizeof(major), NULL, 0)) {
+      return 0;
+    }
+    (void)snprintf(platform->source_id, sizeof(platform->source_id),
+                   "almalinux:%s", major);
+    (void)cmdb_str_copy(platform->package_source,
+                        sizeof(platform->package_source), "rpm");
+    return 1;
+  }
+  if (strstr(lower, "rocky") != NULL) {
+    if (!cve_platform_version_parts(version, major, sizeof(major), NULL, 0)) {
+      return 0;
+    }
+    (void)snprintf(platform->source_id, sizeof(platform->source_id),
+                   "rocky:%s", major);
+    (void)cmdb_str_copy(platform->package_source,
+                        sizeof(platform->package_source), "rpm");
+    return 1;
+  }
+  if (strstr(lower, "opensuse") != NULL) {
+    if (strstr(lower, "tumbleweed") != NULL) {
+      (void)cmdb_str_copy(platform->source_id, sizeof(platform->source_id),
+                          "opensuse:tumbleweed");
+    } else {
+      if (!cve_platform_version_parts(version, major, sizeof(major), minor,
+                                      sizeof(minor)) ||
+          minor[0] == '\0') {
+        return 0;
+      }
+      (void)snprintf(platform->source_id, sizeof(platform->source_id),
+                     "opensuse:%.24s.%.24s", major, minor);
+    }
+    (void)cmdb_str_copy(platform->package_source,
+                        sizeof(platform->package_source), "rpm");
+    return 1;
+  }
+  if (strstr(lower, "suse") != NULL || strstr(lower, "sles") != NULL ||
+      strstr(lower, "sle ") != NULL) {
+    if (!cve_platform_version_parts(version, major, sizeof(major), minor,
+                                    sizeof(minor))) {
+      return 0;
+    }
+    if (minor[0] != '\0') {
+      (void)snprintf(platform->source_id, sizeof(platform->source_id),
+                     "suse:%.24s.%.24s", major, minor);
+    } else {
+      (void)snprintf(platform->source_id, sizeof(platform->source_id),
+                     "suse:%s", major);
+    }
+    (void)cmdb_str_copy(platform->package_source,
+                        sizeof(platform->package_source), "rpm");
     return 1;
   }
   if (strstr(lower, "fedora") != NULL) {
@@ -3889,6 +3994,7 @@ typedef struct {
   char os_name[128];
   char os_version[128];
   char last_report_at[21];
+  char os_family[32];
 } cve_agent_row_t;
 
 static int cve_ci_agents(cmdb_db_t *db, const char *ci_id,
@@ -3905,7 +4011,7 @@ static int cve_ci_agents(cmdb_db_t *db, const char *ci_id,
   if (sqlite3_prepare_v2(
         cmdb_db_sqlite(db),
         "SELECT id, display_name, hostname, os_name, os_version, "
-        "       last_report_at "
+        "       last_report_at, os_family "
         "FROM agents WHERE ci_id = ? AND status = 'active' "
         "ORDER BY last_report_at DESC, updated_at DESC;",
         -1, &stmt, NULL) != SQLITE_OK) {
@@ -3931,6 +4037,8 @@ static int cve_ci_agents(cmdb_db_t *db, const char *ci_id,
                             4);
     (void)cve_copy_sql_text(agent->last_report_at,
                             sizeof(agent->last_report_at), stmt, 5);
+    (void)cve_copy_sql_text(agent->os_family, sizeof(agent->os_family),
+                            stmt, 6);
   }
   sqlite3_finalize(stmt);
   if (rc != SQLITE_DONE) {
@@ -4009,6 +4117,156 @@ static int cve_source_status(cmdb_db_t *db, const char *source_id,
   }
   cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot read CVE source lookup");
   return -1;
+}
+
+static int cve_language_feed_id(const char *source, char *out,
+                                size_t out_size) {
+  static const char *const mapping[][2] = {
+    {"pypi", "osv:pypi"},
+    {"npm", "osv:npm"},
+    {"rubygems", "osv:rubygems"},
+    {"packagist", "osv:packagist"},
+    {"golang", "osv:golang"},
+    {"cargo", "osv:cargo"},
+    {"maven", "osv:maven"},
+    {"nuget", "osv:nuget"},
+    {NULL, NULL},
+  };
+  size_t i;
+
+  for (i = 0; mapping[i][0] != NULL; i++) {
+    if (strcmp(source, mapping[i][0]) == 0) {
+      (void)cmdb_str_copy(out, out_size, mapping[i][1]);
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void cve_add_feed_id(char ids[][CMDB_CVE_SOURCE_ID_LEN],
+                            size_t *count, size_t max_ids,
+                            const char *source_id) {
+  size_t i;
+
+  if (source_id == NULL || source_id[0] == '\0' || *count >= max_ids) {
+    return;
+  }
+  for (i = 0; i < *count; i++) {
+    if (strcmp(ids[i], source_id) == 0) {
+      return;
+    }
+  }
+  (void)cmdb_str_copy(ids[*count], CMDB_CVE_SOURCE_ID_LEN, source_id);
+  (*count)++;
+}
+
+static int cve_sbom_agent_assessment(cmdb_db_t *db,
+                                     const cve_agent_row_t *agent,
+                                     int *assessed, char *reason,
+                                     size_t reason_size,
+                                     cmdb_error_t *err) {
+  sqlite3_stmt *stmt = NULL;
+  char sources[16][32];
+  size_t source_count = 0;
+  char feed_ids[24][CMDB_CVE_SOURCE_ID_LEN];
+  size_t feed_count = 0;
+  cve_platform_t platform;
+  int platform_checked = 0;
+  int platform_ok = 0;
+  int has_unsupported_os = 0;
+  size_t i;
+  int rc;
+
+  *assessed = 0;
+  if (reason_size > 0) {
+    reason[0] = '\0';
+  }
+  if (sqlite3_prepare_v2(
+        cmdb_db_sqlite(db),
+        "SELECT DISTINCT lower(source) FROM agent_apps "
+        "WHERE agent_id = ? AND removed_at = '' AND source <> '';",
+        -1, &stmt, NULL) != SQLITE_OK) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot prepare SBOM source coverage query");
+    return -1;
+  }
+  sqlite3_bind_text(stmt, 1, agent->id, -1, SQLITE_TRANSIENT);
+  while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+    const char *value = (const char *)sqlite3_column_text(stmt, 0);
+    if (value == NULL || value[0] == '\0') {
+      continue;
+    }
+    if (source_count < sizeof(sources) / sizeof(sources[0])) {
+      (void)cmdb_str_copy(sources[source_count], sizeof(sources[0]), value);
+      source_count++;
+    }
+  }
+  sqlite3_finalize(stmt);
+  if (rc != SQLITE_DONE) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot read SBOM source coverage");
+    return -1;
+  }
+  if (source_count == 0) {
+    (void)cmdb_str_copy(reason, reason_size,
+                        "No software inventory reported yet");
+    return 0;
+  }
+  for (i = 0; i < source_count; i++) {
+    char feed_id[CMDB_CVE_SOURCE_ID_LEN];
+    if (cve_language_feed_id(sources[i], feed_id, sizeof(feed_id))) {
+      cve_add_feed_id(feed_ids, &feed_count,
+                      sizeof(feed_ids) / sizeof(feed_ids[0]), feed_id);
+      continue;
+    }
+    if (strcmp(sources[i], "deb") == 0 || strcmp(sources[i], "apk") == 0 ||
+        strcmp(sources[i], "rpm") == 0) {
+      if (!platform_checked) {
+        platform_ok = cve_platform_for_agent(agent->os_name,
+                                             agent->os_version, &platform);
+        platform_checked = 1;
+      }
+      if (platform_ok && strcmp(platform.package_source, sources[i]) == 0) {
+        cve_add_feed_id(feed_ids, &feed_count,
+                        sizeof(feed_ids) / sizeof(feed_ids[0]),
+                        platform.source_id);
+      } else {
+        has_unsupported_os = 1;
+      }
+    }
+  }
+  if (has_unsupported_os) {
+    (void)cmdb_str_copy(reason, reason_size,
+                        "Unsupported platform for automated matching");
+    return 0;
+  }
+  if (feed_count == 0) {
+    (void)cmdb_str_copy(reason, reason_size,
+                        "No supported package inventory reported");
+    return 0;
+  }
+  for (i = 0; i < feed_count; i++) {
+    char status[CMDB_CVE_STATUS_LEN];
+    int found = 0;
+    if (cve_source_status(db, feed_ids[i], status, sizeof(status), &found,
+                          err) != 0) {
+      return -1;
+    }
+    if (!found) {
+      (void)cmdb_str_copy(reason, reason_size,
+                          "No vulnerability feed synced for this platform");
+      return 0;
+    }
+    if (strcmp(status, "ok") != 0) {
+      (void)cmdb_str_copy(reason, reason_size,
+                          "Vulnerability feed sync failed for this platform");
+      return 0;
+    }
+  }
+  *assessed = 1;
+  (void)cmdb_str_copy(reason, reason_size,
+                      "No matching CVEs in synced sources");
+  return 0;
 }
 
 static int cve_ci_match_count(cmdb_db_t *db, const char *ci_id, size_t *count,
@@ -4524,13 +4782,31 @@ static int cve_assess_ci(cmdb_db_t *db, const cmdb_ci_t *ci,
   } else {
     for (i = 0; i < agent_count; i++) {
       cve_platform_t platform;
+      char sbom_reason[256];
       size_t total_apps = 0;
       size_t matching_apps = 0;
       int found = 0;
       const char *failure = NULL;
 
-      if (!cve_platform_for_agent(agents[i].os_name, agents[i].os_version,
-                                  &platform)) {
+      if (strcmp(agents[i].os_family, "sbom") == 0) {
+        int sbom_assessed = 0;
+        if (cve_sbom_agent_assessment(db, &agents[i], &sbom_assessed,
+                                      sbom_reason, sizeof(sbom_reason),
+                                      err) != 0) {
+          free(agents);
+          return -1;
+        }
+        if (sbom_assessed) {
+          agent_assessed = 1;
+          (void)cmdb_str_copy(agent_reason, sizeof(agent_reason), sbom_reason);
+          cve_copy_agent_fields(item, &agents[i]);
+          break;
+        }
+        failure = sbom_reason[0] != '\0'
+                    ? sbom_reason
+                    : "Unsupported platform for automated matching";
+      } else if (!cve_platform_for_agent(agents[i].os_name,
+                                         agents[i].os_version, &platform)) {
         failure = "Unsupported platform for automated matching";
       } else if (cve_agent_app_stats(db, agents[i].id, platform.package_source,
                                      &total_apps, &matching_apps, err) != 0) {

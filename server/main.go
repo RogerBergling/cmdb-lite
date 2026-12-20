@@ -1755,6 +1755,7 @@ var serverRPCAllowed = map[string]bool{
 	"cve.history_capture":      true,
 	"cve.history_list":         true,
 	"cve.import_vex":           true,
+	"sbom.import":              true,
 	"cve.match_events":         true,
 	"cve.match_set_status":     true,
 	"cve.matches_list":         true,

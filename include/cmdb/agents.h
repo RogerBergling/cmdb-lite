@@ -155,6 +155,12 @@ int cmdb_agent_enroll(cmdb_db_t *db, const char *enrollment_token,
 int cmdb_agent_auth(cmdb_db_t *db, const char *agent_token,
                     cmdb_agent_t *out, cmdb_error_t *err);
 
+/* Creates or reuses an active non-enrolling synthetic agent identified by
+ * machine_id and linked to ci_id. Used by CI-linked imports such as SBOMs. */
+int cmdb_agent_import_upsert(cmdb_db_t *db, const cmdb_agent_facts_t *facts,
+                             const char *ci_id, char agent_id_out[37],
+                             int *created, cmdb_error_t *err);
+
 /* Ingest one report and return the compact report/change summary. The caller
  * must already have authenticated the agent. */
 int cmdb_agent_report(cmdb_db_t *db, const char *agent_id,

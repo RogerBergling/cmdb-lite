@@ -16,6 +16,7 @@ void test_import(void);
 void test_export(void);
 void test_api(void);
 void test_scan(void);
+void test_sbom(void);
 
 int main(void) {
   (void)printf("cmdb-lite tests\n");
@@ -32,6 +33,7 @@ int main(void) {
   RUN_TEST(test_export);
   RUN_TEST(test_api);
   RUN_TEST(test_scan);
+  RUN_TEST(test_sbom);
   RUN_TEST(test_settings);
   RUN_TEST(test_agents);
 

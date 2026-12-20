@@ -748,6 +748,196 @@ fail:
   return -1;
 }
 
+int cmdb_agent_import_upsert(cmdb_db_t *db, const cmdb_agent_facts_t *facts,
+                             const char *ci_id, char agent_id_out[37],
+                             int *created, cmdb_error_t *err) {
+  sqlite3_stmt *stmt = NULL;
+  char existing_id[37];
+  char existing_family[32];
+  char existing_status[16];
+  char effective_name[256];
+  char now[21];
+  char new_id[37];
+  const char *display_name;
+  int rc;
+
+  if (agent_id_out != NULL) {
+    agent_id_out[0] = '\0';
+  }
+  if (created != NULL) {
+    *created = 0;
+  }
+  if (db == NULL || facts == NULL || agent_id_out == NULL || ci_id == NULL) {
+    cmdb_error_set(err, CMDB_ERR_INVALID_ARGUMENT,
+                   "Invalid imported agent arguments");
+    return -1;
+  }
+  if (agent_facts_valid(facts, err) != 0) {
+    return -1;
+  }
+  if (facts->machine_id[0] == '\0') {
+    cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                   "Imported agent requires a machine ID");
+    return -1;
+  }
+  if (!cmdb_uuid_valid(ci_id)) {
+    cmdb_error_set(err, CMDB_ERR_VALIDATION, "CI ID must be a valid UUID");
+    return -1;
+  }
+  if (sqlite3_prepare_v2(cmdb_db_sqlite(db),
+                         "SELECT 1 FROM cis WHERE id = ?;",
+                         -1, &stmt, NULL) != SQLITE_OK) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot validate CI link");
+    return -1;
+  }
+  sqlite3_bind_text(stmt, 1, ci_id, -1, SQLITE_TRANSIENT);
+  rc = sqlite3_step(stmt);
+  sqlite3_finalize(stmt);
+  stmt = NULL;
+  if (rc != SQLITE_ROW) {
+    cmdb_error_set(err, CMDB_ERR_NOT_FOUND, "CI not found");
+    return -1;
+  }
+
+  if (sqlite3_prepare_v2(
+        cmdb_db_sqlite(db),
+        "SELECT id, os_family, status FROM agents WHERE machine_id = ?;",
+        -1, &stmt, NULL) != SQLITE_OK) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot prepare imported agent lookup");
+    return -1;
+  }
+  sqlite3_bind_text(stmt, 1, facts->machine_id, -1, SQLITE_TRANSIENT);
+  rc = sqlite3_step(stmt);
+  if (rc == SQLITE_ROW) {
+    agent_str(existing_id, sizeof(existing_id),
+              (const char *)sqlite3_column_text(stmt, 0));
+    agent_str(existing_family, sizeof(existing_family),
+              (const char *)sqlite3_column_text(stmt, 1));
+    agent_str(existing_status, sizeof(existing_status),
+              (const char *)sqlite3_column_text(stmt, 2));
+    sqlite3_finalize(stmt);
+    stmt = NULL;
+    if (strcmp(existing_family, "sbom") != 0) {
+      cmdb_error_set(err, CMDB_ERR_CONFLICT,
+                     "Machine ID belongs to a non-imported agent");
+      return -1;
+    }
+    if (strcmp(existing_status, "active") != 0) {
+      cmdb_error_set(err, CMDB_ERR_CONFLICT,
+                     "Imported SBOM agent has been revoked");
+      return -1;
+    }
+    cmdb_iso8601_now(now);
+    if (sqlite3_prepare_v2(
+          cmdb_db_sqlite(db),
+          "UPDATE agents SET ci_id = ?, updated_at = ? WHERE id = ?;",
+          -1, &stmt, NULL) != SQLITE_OK) {
+      cmdb_error_set(err, CMDB_ERR_DATABASE,
+                     "Cannot prepare imported agent CI link");
+      return -1;
+    }
+    sqlite3_bind_text(stmt, 1, ci_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, now, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 3, existing_id, -1, SQLITE_TRANSIENT);
+    rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+      cmdb_error_set(err, CMDB_ERR_DATABASE,
+                     "Cannot update imported agent CI link");
+      return -1;
+    }
+    agent_str(agent_id_out, 37, existing_id);
+    return 0;
+  }
+  sqlite3_finalize(stmt);
+  stmt = NULL;
+  if (rc != SQLITE_DONE) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot read imported agent lookup");
+    return -1;
+  }
+
+  if (cmdb_random_uuid(new_id) != 0) {
+    cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot generate imported agent ID");
+    return -1;
+  }
+  display_name = facts->display_name;
+  if (display_name[0] == '\0') {
+    display_name = facts->hostname;
+  }
+  if (display_name[0] == '\0') {
+    display_name = facts->machine_id;
+  }
+  agent_str(effective_name, sizeof(effective_name), display_name);
+  cmdb_iso8601_now(now);
+  if (cmdb_db_begin(db, err) != 0) {
+    return -1;
+  }
+  if (sqlite3_prepare_v2(
+        cmdb_db_sqlite(db),
+        "INSERT INTO agents"
+        "(id, display_name, hostname, machine_id, os_family, os_name, "
+        " os_version, architecture, agent_version, token_hash, token_prefix, "
+        " status, enrolled_at, last_report_at, last_seen_ip, ci_id, "
+        " ip_address, serial_number, cpu_cores, memory_mb, kernel_version, "
+        " created_at, updated_at) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', 'active', ?, '', '', ?, "
+        "       ?, ?, ?, ?, ?, ?, ?);",
+        -1, &stmt, NULL) != SQLITE_OK) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot prepare imported agent insert");
+    goto fail;
+  }
+  sqlite3_bind_text(stmt, 1, new_id, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 2, effective_name, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 3, facts->hostname, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 4, facts->machine_id, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 5, facts->os_family, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 6, facts->os_name, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 7, facts->os_version, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 8, facts->architecture, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 9, facts->agent_version, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 10, now, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 11, ci_id, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 12, facts->ip_address, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 13, facts->serial_number, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_int(stmt, 14, facts->cpu_cores);
+  sqlite3_bind_int(stmt, 15, facts->memory_mb);
+  sqlite3_bind_text(stmt, 16, facts->kernel_version, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 17, now, -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt, 18, now, -1, SQLITE_TRANSIENT);
+  rc = sqlite3_step(stmt);
+  sqlite3_finalize(stmt);
+  stmt = NULL;
+  if (rc != SQLITE_DONE) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot create imported agent");
+    if (rc == SQLITE_CONSTRAINT) {
+      cmdb_error_set(err, CMDB_ERR_CONFLICT,
+                     "Imported agent conflicts with an existing agent");
+    }
+    goto fail;
+  }
+  if (cmdb_db_commit(db, err) != 0) {
+    (void)cmdb_db_rollback(db, NULL);
+    return -1;
+  }
+  agent_str(agent_id_out, 37, new_id);
+  if (created != NULL) {
+    *created = 1;
+  }
+  return 0;
+
+fail:
+  if (stmt != NULL) {
+    sqlite3_finalize(stmt);
+  }
+  (void)cmdb_db_rollback(db, NULL);
+  return -1;
+}
+
+
 int cmdb_agent_auth(cmdb_db_t *db, const char *agent_token,
                     cmdb_agent_t *out, cmdb_error_t *err) {
   sqlite3_stmt *stmt = NULL;

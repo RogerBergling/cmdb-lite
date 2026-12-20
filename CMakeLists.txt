@@ -251,6 +251,7 @@ add_library(cmdb_core STATIC
   src/core/scan.c
   src/core/scan_manager.c
   src/core/scan_store.c
+  src/core/sbom.c
   src/core/schema.c
   src/core/settings.c
   src/core/types.c
@@ -539,6 +540,7 @@ if(CMDB_BUILD_TESTS)
     tests/test_ipam.c
     tests/test_relationships.c
     tests/test_scan.c
+    tests/test_sbom.c
     tests/test_settings.c
     tests/test_types.c)
   target_compile_options(cmdb_tests PRIVATE ${CMDB_WARNINGS})

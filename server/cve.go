@@ -177,7 +177,7 @@ func newCVESync(rpc *rpcClient, interval time.Duration) *cveSync {
 		rpc:      rpc,
 		interval: interval,
 		client: &http.Client{
-			Timeout: 5 * time.Minute,
+			Timeout: 15 * time.Minute,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				if len(via) >= 5 {
 					return errors.New("too many redirects")
@@ -368,6 +368,9 @@ func hasSourceApps(agent *cveAgent, source string) bool {
 }
 
 func detectCVETarget(agent cveAgent) *cveTarget {
+	if target := detectLanguageTarget(&agent); target != nil {
+		return target
+	}
 	name := strings.ToLower(agent.OSName)
 	version := extractOSVersion(agent.OSVersion)
 	if version == "" {
@@ -491,8 +494,13 @@ func buildCVETargets(agents []cveAgent) map[string]*cveTarget {
 		existing.Agents = append(existing.Agents, agent)
 	}
 	for i := range agents {
-		add(agents[i])
-		for _, containerAgent := range containerAgentsFor(agents[i]) {
+		agent := agents[i]
+		if strings.EqualFold(strings.TrimSpace(agent.OSFamily), "sbom") {
+			addSBOMAgentTargets(add, agent)
+			continue
+		}
+		add(agent)
+		for _, containerAgent := range containerAgentsFor(agent) {
 			add(containerAgent)
 		}
 	}
@@ -579,11 +587,17 @@ func (c *cveSync) fetchOSVFeed(ctx context.Context, url, sourceID, kind,
 	data, lastModified := cache[url], ""
 	var err error
 	if len(data) == 0 {
-		data, lastModified, err = c.fetchBytes(ctx, url, 128<<20)
+		limit := int64(128 << 20)
+		if kind == "osvlang" {
+			limit = 600 << 20
+		}
+		data, lastModified, err = c.fetchBytes(ctx, url, limit)
 		if err != nil {
 			return "", "", err
 		}
-		cache[url] = data
+		if kind != "osvlang" {
+			cache[url] = data
+		}
 	}
 	matcher, label, useBinaries := osvTargetSettings(kind, major)
 	if err := osvMatchArchive(data, sourceID, agents, advisories, matches,
@@ -862,6 +876,11 @@ func (c *cveSync) syncOnce(ctx context.Context) {
 			lastModified, checksum, err = c.fetchOSVFeed(ctx, target.URL,
 				sourceID, target.Kind, target.Major, target.Agents, advisories,
 				matches, &order, osvCache)
+		case "osvlang":
+			metaKind = "language-osv"
+			lastModified, checksum, err = c.fetchOSVFeed(ctx, target.URL,
+				sourceID, target.Kind, target.Major, target.Agents, advisories,
+				matches, &order, osvCache)
 		}
 		if err != nil {
 			status = "error"
@@ -933,7 +952,7 @@ func (c *cveSync) runOnce(parent context.Context) {
 	if c.running.Load() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 20*time.Minute)
 	defer cancel()
 	log.Printf("cve-sync: starting feed sync")
 	c.syncOnce(ctx)

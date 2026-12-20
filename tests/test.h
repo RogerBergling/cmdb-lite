@@ -18,6 +18,7 @@ void test_ipam(void);
 void test_export(void);
 void test_api(void);
 void test_scan(void);
+void test_sbom(void);
 void test_settings(void);
 void test_agents(void);
 

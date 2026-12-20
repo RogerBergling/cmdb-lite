@@ -43,7 +43,7 @@ func TestServerRPCAllowlist(t *testing.T) {
 		"cve.assessments_list", "cve.sources_list", "cve.matches_list",
 		"cve.advisory_get", "cve.match_set_status", "cve.match_events",
 		"cve.set_cve_status", "cve.history_capture", "cve.history_list",
-		"cve.import_vex"}
+		"cve.import_vex", "sbom.import"}
 	for _, method := range allowed {
 		if !serverRPCAllowed[method] {
 			t.Fatalf("%s should be allowed", method)

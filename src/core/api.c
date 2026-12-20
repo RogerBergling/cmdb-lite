@@ -16,6 +16,7 @@
 #include "cmdb/ipam.h"
 #include "cmdb/json_util.h"
 #include "cmdb/relationships.h"
+#include "cmdb/sbom.h"
 #include "cmdb/scan.h"
 #include "cmdb/schema.h"
 #include "cmdb/settings.h"
@@ -4875,6 +4876,42 @@ static cJSON *handle_cve_import_vex(cmdb_app_t *app, cJSON *params,
   return result;
 }
 
+static cJSON *handle_sbom_import(cmdb_app_t *app, cJSON *params,
+                                   cmdb_error_t *err) {
+  const char *ci_id = NULL;
+  const char *artifact = NULL;
+  const char *content = NULL;
+  cmdb_sbom_import_result_t imported;
+  cJSON *result;
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "ci_id", &ci_id, 1, err) != 0 ||
+      get_string(params, "artifact", &artifact, 0, err) != 0 ||
+      get_string(params, "content", &content, 1, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_sbom_import(app->db, ci_id, artifact, content, &imported, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  if (result == NULL) {
+    cmdb_error_set(err, CMDB_ERR_INTERNAL,
+                   "Cannot create SBOM import response");
+    return NULL;
+  }
+  cJSON_AddStringToObject(result, "agent_id", imported.agent_id);
+  cJSON_AddStringToObject(result, "report_id", imported.report_id);
+  cJSON_AddStringToObject(result, "ci_id", imported.ci_id);
+  cJSON_AddStringToObject(result, "artifact", imported.artifact);
+  cJSON_AddStringToObject(result, "format", imported.format);
+  cJSON_AddNumberToObject(result, "components", (double)imported.components);
+  cJSON_AddNumberToObject(result, "added", (double)imported.added);
+  cJSON_AddNumberToObject(result, "removed", (double)imported.removed);
+  cJSON_AddNumberToObject(result, "updated", (double)imported.updated);
+  cJSON_AddNumberToObject(result, "skipped", (double)imported.skipped);
+  return result;
+}
+
 static cJSON *handle_cve_expire_risks(cmdb_app_t *app, cJSON *params,
                                       cmdb_error_t *err) {
   const char *today = NULL;
@@ -5364,6 +5401,10 @@ cJSON *cmdb_api_handle(cmdb_app_t *app, cJSON *request) {
   } else if (strcmp(method, "cve.import_vex") == 0) {
     if (require_db(app, &err) == 0) {
       result = handle_cve_import_vex(app, params, &err);
+    }
+  } else if (strcmp(method, "sbom.import") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_sbom_import(app, params, &err);
     }
   } else if (strcmp(method, "cve.expire_risks") == 0) {
     if (require_db(app, &err) == 0) {

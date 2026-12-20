@@ -88,6 +88,12 @@ sidecar without its database is useless.
   HTTPS hops) with response size limits, parsed values are bounded, persisted
   through prepared statements, and rendered with DOM text nodes. External
   advisory links are only rendered for HTTP(S) URLs.
+- Malformed SBOM or VEX documents causing unbounded storage, SQL injection, or
+  script execution: imports are bounded in size and component counts, parsed
+  in the C core with field sanitization/prepared SQL, stored in the encrypted
+  database, and rendered with DOM text nodes. SBOM components are never
+  executed and are stored as inventory for the selected CI-linked synthetic
+  agent.
 
 ### Not protected against
 
@@ -117,10 +123,17 @@ sidecar without its database is useless.
   build ranges and the curated Windows application catalog, does not enumerate
   installed hotfix/KB records, and ignores uninstall entries outside the catalog;
   enrichment from CVE List V5, CISA-ADP, GitHub Advisory Database, and ENISA
-  EUVD depends on those public services and may be rate-limited or incomplete. The assessment is a version-matching aid,
-  not a penetration test or guarantee that a host is unaffected. Feed
-  signatures are not verified, and NVD CPE data comes from the community
-  fkie-cad release mirror of NVD JSON.
+  EUVD depends on those public services and may be rate-limited or incomplete;
+  OSV language version matching uses bounded SemVer/loose comparators that do
+  not reproduce every ecosystem's full version semantics, and OSV records
+  without a CVE alias are skipped; imported SBOM component/CI association is
+  operator-supplied and generic/CPE-only SBOM components and OS SBOM packages
+  without an inferable distro are not feed-matched; container language probes
+  require a running container with the interpreter and execute fixed scripts
+  through binaries from the container image. The assessment is a
+  version-matching aid, not a penetration test or guarantee that a host is
+  unaffected. Feed signatures are not verified, and NVD CPE data comes from the
+  community fkie-cad release mirror of NVD JSON.
 - Exposure of plaintext vulnerability reports exported by an operator. Store
   reports like any other plaintext inventory snapshot.
 
@@ -154,8 +167,9 @@ append-only system.
   C core.
 - The Content-Security-Policy blocks remote scripts, frames, objects, and
   arbitrary network connections.
-- The JS bridge accepts JSON only. Request size is capped at 64 MiB. Import
-  content is capped at 20 MiB.
+- The JS bridge accepts JSON only. Server RPC requests are capped at 64 MiB.
+  Inventory import content is capped at 20 MiB, VEX/CSAF at 8 MiB, and SBOM
+  import content at 32 MiB (20,000 components).
 - User data is rendered with DOM `textContent`; the UI does not inject imported
   strings as HTML.
 - SQL uses prepared statements and bound parameters.
@@ -252,16 +266,19 @@ database locally therefore bypasses server accounts.
   ACL-restricted to SYSTEM and Administrators;
 - the agent executes only fixed-argv package/desktop queries (`rpm -qa`,
   `flatpak list`, `snap list`, optional `docker ps --all --no-trunc --format
-  '{{json .}}'`, read-only `docker cp ... -` file extraction, and fixed
-  `docker exec <container> rpm -qa --qf ...` for running RPM containers) on
-  Linux and reads the Windows registry directly (plus the same optional Docker
-  queries); it never invokes a shell inside a container and accepts no remote
-  commands. Docker collection is skipped silently when the daemon or socket
-  permission is unavailable; granting socket access is root-equivalent and
-  should be a deliberate choice or use rootless Docker. Running `rpm` inside a
-  container executes code from that container's filesystem with container
-  privileges, so only grant the agent Docker access when container images are
-  trusted or isolated appropriately.
+  '{{json .}}'`, read-only `docker cp ... -` file extraction including temporary
+  RPM database copies, and fixed bounded `docker exec` probes for running
+  containers: `rpm -qa --qf ...`, Python `importlib.metadata`, Node
+  `package.json`/`node_modules`, Ruby `Gem::Specification`, and PHP Composer
+  `installed.json`) on Linux and reads the Windows registry directly (plus the
+  same optional Docker queries); it never invokes a shell inside a container and
+  accepts no remote commands. Docker collection is skipped silently when the
+  daemon or socket permission is unavailable; granting socket access is
+  root-equivalent and should be a deliberate choice or use rootless Docker.
+  Running `rpm`, `python3`/`python`, `node`, `ruby`, or `php` inside a container
+  executes code from that container's filesystem with container privileges, so
+  only grant the agent Docker access when container images are trusted or
+  isolated appropriately.
 
 An agent token is a bearer credential. A host compromise can read it, and a
 stolen token can submit false inventory for that one host. It cannot read the

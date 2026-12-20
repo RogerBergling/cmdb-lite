@@ -45,6 +45,14 @@ func normalizeDockerPackageApp(app *cveApp) (dockerPackageMeta, cveApp, bool) {
 		packageSource = "rpm"
 	case "docker-apk":
 		packageSource = "apk"
+	case "docker-pypi":
+		packageSource = "pypi"
+	case "docker-npm":
+		packageSource = "npm"
+	case "docker-rubygems":
+		packageSource = "rubygems"
+	case "docker-packagist":
+		packageSource = "packagist"
 	default:
 		return dockerPackageMeta{}, cveApp{}, false
 	}
@@ -63,7 +71,8 @@ func containerAgentsFor(agent cveAgent) []cveAgent {
 			continue
 		}
 		key := meta.Container + "\x00" + meta.Image + "\x00" + meta.OSID + "\x00" +
-			meta.OSName + "\x00" + meta.OSVersion + "\x00" + meta.Architecture
+			meta.OSName + "\x00" + meta.OSVersion + "\x00" + meta.Architecture +
+			"\x00" + normalized.Source
 		position, exists := index[key]
 		if !exists {
 			osName := meta.OSName
@@ -95,4 +104,36 @@ func containerAgentsFor(agent cveAgent) []cveAgent {
 		result[position].Apps = append(result[position].Apps, normalized)
 	}
 	return result
+}
+
+func addSBOMAgentTargets(add func(cveAgent), agent cveAgent) {
+	osApps := make([]cveApp, 0)
+	languageGroups := make(map[string][]cveApp)
+	languageOrder := make([]string, 0)
+	for i := range agent.Apps {
+		app := agent.Apps[i]
+		source := strings.ToLower(strings.TrimSpace(app.Source))
+		switch source {
+		case "deb", "rpm", "apk":
+			osApps = append(osApps, app)
+		default:
+			if _, ok := osvLanguageEcosystems[source]; !ok {
+				continue
+			}
+			if _, exists := languageGroups[source]; !exists {
+				languageOrder = append(languageOrder, source)
+			}
+			languageGroups[source] = append(languageGroups[source], app)
+		}
+	}
+	if len(osApps) > 0 {
+		copyAgent := agent
+		copyAgent.Apps = osApps
+		add(copyAgent)
+	}
+	for _, source := range languageOrder {
+		copyAgent := agent
+		copyAgent.Apps = languageGroups[source]
+		add(copyAgent)
+	}
 }

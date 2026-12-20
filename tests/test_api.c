@@ -108,6 +108,7 @@ void test_api(void) {
   char rel_id[37] = "";
   char ipam_subnet_id[37] = "";
   char ipam_address_id[37] = "";
+  char sbom_agent_id[37] = "";
   cmdb_api_host_t host;
   char drawio_path[4096];
   char backup_path[4096];
@@ -336,6 +337,64 @@ void test_api(void) {
     cJSON_Delete(response);
   }
   (void)cmdb_str_copy(ci_id, sizeof(ci_id), response_id);
+
+  (void)snprintf(request, sizeof(request),
+                 "{\"id\":45,\"method\":\"sbom.import\",\"params\":{"
+                 "\"ci_id\":\"%s\",\"artifact\":\"api-sbom\","
+                 "\"content\":\"{\\\"spdxVersion\\\":\\\"SPDX-2.3\\\","
+                 "\\\"name\\\":\\\"api\\\",\\\"packages\\\":["
+                 "{\\\"name\\\":\\\"requests\\\","
+                 "\\\"versionInfo\\\":\\\"2.19.0\\\","
+                 "\\\"externalRefs\\\":[{\\\"referenceType\\\":\\\"purl\\\","
+                 "\\\"referenceLocator\\\":\\\"pkg:pypi/requests@2.19.0\\\"}]}]}\"}}",
+                 ci_id);
+  response = api_call(app, request);
+  TEST_ASSERT(response != NULL);
+  if (response != NULL) {
+    ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+    TEST_ASSERT(cJSON_IsTrue(ok));
+    result = cJSON_GetObjectItemCaseSensitive(response, "result");
+    TEST_ASSERT(cJSON_IsObject(result));
+    if (cJSON_IsObject(result)) {
+      TEST_ASSERT(strcmp(cJSON_GetObjectItemCaseSensitive(result, "format")
+                           ->valuestring, "spdx") == 0);
+      TEST_ASSERT(cJSON_GetObjectItemCaseSensitive(result, "components")
+                    ->valueint == 1);
+      TEST_ASSERT(cJSON_GetObjectItemCaseSensitive(result, "added")
+                    ->valueint == 1);
+      {
+        cJSON *agent_item = cJSON_GetObjectItemCaseSensitive(result, "agent_id");
+        TEST_ASSERT(cJSON_IsString(agent_item));
+        if (cJSON_IsString(agent_item)) {
+          (void)cmdb_str_copy(sbom_agent_id, sizeof(sbom_agent_id),
+                              agent_item->valuestring);
+        }
+      }
+    }
+    cJSON_Delete(response);
+  }
+  TEST_ASSERT(sbom_agent_id[0] != '\0');
+  (void)snprintf(request, sizeof(request),
+                 "{\"id\":47,\"method\":\"agents.delete\",\"params\":{"
+                 "\"id\":\"%s\"}}", sbom_agent_id);
+  response = api_call(app, request);
+  TEST_ASSERT(response != NULL);
+  if (response != NULL) {
+    TEST_ASSERT(cJSON_IsTrue(
+      cJSON_GetObjectItemCaseSensitive(response, "ok")));
+    cJSON_Delete(response);
+  }
+
+  response = api_call(app,
+    "{\"id\":46,\"method\":\"sbom.import\",\"params\":{"
+    "\"ci_id\":\"11111111-1111-4111-8111-111111111111\","
+    "\"content\":\"not-json\"}}");
+  TEST_ASSERT(response != NULL);
+  if (response != NULL) {
+    TEST_ASSERT(cJSON_IsFalse(
+      cJSON_GetObjectItemCaseSensitive(response, "ok")));
+    cJSON_Delete(response);
+  }
 
   response = api_call(app, "{\"id\":60,\"method\":\"ipam.subnet_create\",\"params\":{"
                             "\"name\":\"API LAN\",\"cidr\":\"10.44.0.0/24\","

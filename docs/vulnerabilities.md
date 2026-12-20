@@ -17,6 +17,14 @@ and CMDB data are never uploaded to a feed provider. Each sync only sends HTTPS
 | Ubuntu CVE vendor statuses | `ubuntu-cve` / `ubuntu-cve-status` | `https://ubuntu.com/security/cves/<CVE>.json` | Per-CVE package/release vendor status for active Ubuntu matches (`released` → `fixed`, `not-affected`/`DNE` → `not_affected`, `needs-triage` → `under_investigation`, `ignored` → `will_not_fix`, `deferred` → `no_fix_yet`). |
 | Debian OVAL definitions | `debian:<codename>` / `debian-oval` | `https://www.debian.org/security/oval/oval-definitions-<codename>.xml.bz2` | Source-package version matching for Debian 10–13 (`buster`, `bullseye`, `bookworm`, `trixie`). |
 | Alpine OSV archive | `alpine:<major>.<minor>` / `alpine-osv` | `https://osv-vulnerabilities.storage.googleapis.com/Alpine/all.zip` | APK matching for Alpine Linux containers/releases using OSV `Alpine:v<major>.<minor>` records and APK version ordering. |
+| PyPI OSV archive | `osv:pypi` / `osvlang` | `https://osv-vulnerabilities.storage.googleapis.com/PyPI/all.zip` | Python dependency matching using OSV `PyPI` records, normalized package names, and approximate PEP 440 version ordering. |
+| npm OSV archive | `osv:npm` / `osvlang` | `https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip` | Node.js/npm dependency matching using OSV `npm` records, scoped package names, and SemVer ordering. |
+| RubyGems OSV archive | `osv:rubygems` / `osvlang` | `https://osv-vulnerabilities.storage.googleapis.com/RubyGems/all.zip` | Ruby dependency matching using OSV `RubyGems` records and loose release ordering. |
+| Packagist OSV archive | `osv:packagist` / `osvlang` | `https://osv-vulnerabilities.storage.googleapis.com/Packagist/all.zip` | PHP Composer dependency matching using OSV `Packagist` records and SemVer ordering. |
+| Go OSV archive | `osv:golang` / `osvlang` | `https://osv-vulnerabilities.storage.googleapis.com/Go/all.zip` | Go module matching using OSV `Go` records, module paths, and SemVer ordering. |
+| crates.io OSV archive | `osv:cargo` / `osvlang` | `https://osv-vulnerabilities.storage.googleapis.com/crates.io/all.zip` | Rust dependency matching using OSV `crates.io` records and SemVer ordering. |
+| Maven OSV archive | `osv:maven` / `osvlang` | `https://osv-vulnerabilities.storage.googleapis.com/Maven/all.zip` | Java dependency matching using OSV `Maven` records, `group:artifact` names, and loose release ordering. |
+| NuGet OSV archive | `osv:nuget` / `osvlang` | `https://osv-vulnerabilities.storage.googleapis.com/NuGet/all.zip` | .NET dependency matching using OSV `NuGet` records and SemVer ordering. |
 | Red Hat OSV static archive | `redhat:<major>` / `redhat-osv` | `https://osv-vulnerabilities.storage.googleapis.com/Red%20Hat/all.zip` | RPM matching for Red Hat Enterprise Linux 8, 9, and 10 packages. |
 | AlmaLinux OSV archive | `almalinux:<major>` / `almalinux-osv` | `https://osv-vulnerabilities.storage.googleapis.com/AlmaLinux/all.zip` | RPM matching for AlmaLinux 8, 9, and 10. |
 | Rocky Linux OSV archive | `rocky:<major>` / `rocky-osv` | `https://osv-vulnerabilities.storage.googleapis.com/Rocky%20Linux/all.zip` | RPM matching for Rocky Linux 8, 9, and 10. |
@@ -53,7 +61,8 @@ Ubuntu matches refresh from the next status pass.
 
 OpenVEX and CSAF VEX JSON documents can be imported from the **Import VEX/CSAF**
 button in the Vulnerabilities tab (limit 8 MB, parsed in memory, no network
-request). Statements are stored in `cve_vex_statements` with provenance, and
+request). CycloneDX/SPDX SBOMs use the separate **Import SBOM** panel described
+below. Statements are stored in `cve_vex_statements` with provenance, and
 matching active agent or product matches for the CVE receive the normalized
 vendor status (`not_affected`, `affected`, `fixed`, or `under_investigation`)
 with source `vex:<source_name>`. Re-importing the same document updates
@@ -88,6 +97,47 @@ remain pending and are retried on the next sync.
   AlmaLinux and Rocky Linux CVE IDs come from OSV `upstream`, `related`, and
   `aliases` metadata. OSV archive availability and update cadence depend on the
   upstream OSV.dev storage bucket.
+- **Language ecosystems:** container language probes and imported SBOM
+  components are matched against the public OSV archives for `PyPI`, `npm`,
+  `RubyGems`, `Packagist`, `Go`, `crates.io`, `Maven`, and `NuGet` (target
+  source IDs `osv:<ecosystem>`, kind `osvlang`). Package names are normalized
+  per ecosystem (PyPI PEP 503 lowercasing/hyphen runs, npm scopes, Maven
+  `group:artifact`, RubyGems case-insensitive names, and source-package aliases
+  where present). Versions use SemVer ordering for npm/Go/crates.io/NuGet/
+  Packagist and loose release ordering for PyPI/RubyGems/Maven; these are
+  bounded approximations rather than full language package-manager resolvers.
+  `fixed`/`last_affected` events produce installed/fixed evidence, while open
+  ranges without a fixed event match with medium confidence and an empty fixed
+  version. As with other OSV sources, a record only creates findings when it
+  maps to at least one CVE ID through `upstream`, `related`, `aliases`, or its
+  own `CVE-*` ID; GHSA/GO/PYSEC-only records without a CVE alias are skipped.
+  The npm archive is about 225 MB compressed; language archives have a 600 MiB
+  response cap while other OSV archives retain their existing caps.
+
+## SBOM import
+
+The **Import SBOM** panel accepts CycloneDX JSON and SPDX JSON documents up to
+32 MB (20,000 components). Select a CI and optionally an artifact key, then
+choose the JSON file. The importer validates and parses the document in the C
+core, creates or updates a synthetic active agent named for the artifact with
+`os_family='sbom'`, links it to the selected CI, stores current components plus
+report/event history, and returns format, component, added, removed, updated,
+and skipped counts. The same CI + artifact reuses the same synthetic agent;
+different artifacts or CIs create separate synthetic agents. A synthetic agent
+is marked **SBOM import** in the Applications tab and can be deleted like any
+other agent; revoking it blocks further imports of that artifact until deleted.
+
+Language PURLs feed the OSV language targets (`osv:pypi`, `osv:npm`,
+`osv:rubygems`, `osv:packagist`, `osv:golang`, `osv:cargo`, `osv:maven`,
+`osv:nuget`). `deb`/`apk`/`rpm` PURLs store OS package entries and use an
+inferred distro for the normal distro feed when available. Other PURL types and
+components without a PURL are stored as generic `sbom` inventory only and are
+not matched. CPE-only SBOM components are not mapped. After import, trigger or
+wait for a feed sync so new components are matched and appear in the normal
+vulnerability workflow and reports. A synthetic SBOM agent assesses as **No
+matches** only when every recognized language/distro feed used by its components
+has a successful sync; missing/error feeds, unsupported distro OS components, or
+generic-only SBOMs remain **Unassessed** with the reason shown.
 
 ## Phase 1 scope and coverage
 
@@ -108,7 +158,8 @@ product attributes:
 | Any CI with complete product mapping attributes | NVD CPE product matching | Uses `nvd-cpe` plus the CPE aliases below; no agent is required. |
 | Windows 10/11 and Windows Server 2016–2025 agents | Windows OS build + curated machine-wide and per-user uninstall-registry application catalog | Uses the same `nvd-cpe` feed for OS build thresholds and mapped installed applications collected from HKLM and loaded HKEY_USERS hives. |
 | Flatpak and Snap applications on Linux agents | Agent app inventory + curated NVD CPE application catalog | Reports application ID, name, version, branch, architecture, origin, and installation as `flatpak`/`snap` sources; recognized desktop apps map to NVD CPE vendor/product/version (for example Firefox, Chrome, Edge, VLC, LibreOffice, Wireshark, Git). |
-| Docker containers/images on agent hosts | Docker CLI inventory + container package scan + curated NVD CPE image catalog | Collects all local containers (`docker ps --all`) when the agent can reach the daemon. Packages inside containers are read from the container's own package database (`docker cp` for dpkg status and Alpine apk database; fixed read-only `docker exec rpm -qa` for running RPM containers) and matched against that container OS's feed: Ubuntu/Debian OVAL, Alpine OSV, Fedora updateinfo, Red Hat/AlmaLinux/Rocky/SUSE/openSUSE OSV. Image repository and numeric tag/OCI version additionally map common server images (nginx, Apache HTTP Server, PostgreSQL, MySQL, MariaDB, Redis, MongoDB, Memcached, RabbitMQ, Node.js, Python, Go, PHP, WordPress, Nextcloud, Grafana, Prometheus, Elasticsearch/Kibana/Logstash, Traefik, Caddy, HAProxy, Vault, Consul, MinIO, Jenkins, Gitea, Ghost, InfluxDB, Keycloak, SonarQube, Portainer, Pi-hole, Synapse, Vaultwarden) to NVD CPE data. Container package findings remain linked to the host CI and include the container name; `latest`/digest-only/unrecognized images stay visible in Applications but are not NVD image-matched. Scratch/distroless containers and language dependencies outside the OS package database are not scanned. |
+| Docker containers/images on agent hosts | Docker CLI inventory + deep container scan + curated NVD CPE image catalog | Collects all local containers (`docker ps --all`) when the agent can reach the daemon. Each container's `/etc/os-release` (or `/usr/lib/os-release`, with known-image fallback) sets its OS identity. OS packages are read from the container's own package database: dpkg `/var/lib/dpkg/status` with `/var/lib/dpkg/status.d` archive fallback for distroless Debian images (`docker cp`), Alpine `/lib/apk/db/installed` (`docker cp`), and RPM distributions via fixed read-only `docker exec rpm -qa --qf ...` for running containers plus a host-`rpm` fallback that copies the stopped container's `rpmdb.sqlite` from `/var/lib/rpm` or `/usr/lib/sysimage/rpm`; unknown OS images try dpkg, apk, then RPM. Packages match that container OS's feed: Ubuntu/Debian OVAL, Alpine OSV, Fedora updateinfo, Red Hat/AlmaLinux/Rocky/SUSE/openSUSE OSV. Running containers are also probed with fixed read-only `docker exec` scripts for language dependencies: Python (`importlib.metadata`), Node (`package.json`/`node_modules`), Ruby (`Gem::Specification`), and PHP Composer (`vendor/composer/installed.json`), capped at 4,000 packages/source, 8 MiB output, and 10 seconds per probe. Those language entries match the OSV language ecosystem feeds for their container. Image repository and numeric tag/OCI version additionally map common server images (nginx, Apache HTTP Server, PostgreSQL, MySQL, MariaDB, Redis, MongoDB, Memcached, RabbitMQ, Node.js, Python, Go, PHP, WordPress, Nextcloud, Grafana, Prometheus, Elasticsearch/Kibana/Logstash, Traefik, Caddy, HAProxy, Vault, Consul, MinIO, Jenkins, Gitea, Ghost, InfluxDB, Keycloak, SonarQube, Portainer, Pi-hole, Synapse, Vaultwarden) to NVD CPE data. Container findings remain linked to the host CI and include the container name. `latest`/digest-only/unrecognized images stay visible in Applications but are not NVD image-matched. Scratch/distroless containers without a readable package database, a running language runtime probe, or an imported SBOM remain unassessed. |
+| Imported CycloneDX/SPDX SBOM artifacts | SBOM import PURL extraction + language/OS feeds | Imported via **Import SBOM** or `sbom.import`, associated with a CI and optional artifact key, stored as a synthetic `os_family='sbom'` agent with normal report/history diffing. PURL language components match PyPI/npm/RubyGems/Packagist/Go/crates.io/Maven/NuGet OSV feeds; `deb`/`apk`/`rpm` PURLs match the inferred distro feed when a distro is identifiable. Generic components are inventory-only; CPE-only components are not matched. Up to 32 MB and 20,000 components. |
 | Cloud, SaaS, and appliance/firmware CIs | CI product mapping attributes | Any CI type (including Firewall, Router, Switch, Cloud Service, or Business Service) with complete vendor/product/version or CPE/firmware attributes is matched against NVD CPE data. |
 | Other platforms without a product mapping | Not supported | Appear as **Unassessed** until a supported feed/mapping or matching rule is available. |
 
@@ -232,13 +283,19 @@ version, architecture, and uninstall-registry applications.
   curated catalog remain visible in **Applications** but do not create
   synthetic NVD matches, and product-like NVD matches remain an aid rather
   than a guarantee. The same curated application catalog is also consulted for
-  recognized Flatpak and Snap applications reported by Linux agents and Docker
-  container images/packages reported by agents with optional Docker access.
-  Container package matching uses each container's `/etc/os-release` and actual
-  package database, so upgrades made inside a container are reflected on the
-  next report; image-level NVD matching uses repository/tag/OCI metadata and
-  numeric tags with curated image mappings. Language dependencies/SBOM contents
-  and scratch/distroless containers remain outside this package-database scan.
+  recognized Flatpak and Snap applications reported by Linux agents, Docker
+  container images/packages and running-container language dependencies
+  reported by agents with optional Docker access, and imported CycloneDX/SPDX
+  SBOM artifacts linked to a CI. Container matching uses each container's
+  `/etc/os-release`, package database, and language runtime probes, so upgrades
+  made inside a container are reflected on the next report; image-level NVD
+  matching uses repository/tag/OCI metadata and numeric tags with curated image
+  mappings. SBOM import maps PURL ecosystems and stores generic components for
+  inventory. Scratch/distroless containers without a readable package database,
+  a language runtime, or an imported SBOM remain unassessed; CPE-only SBOM
+  components and OS SBOM packages without an inferable distro are not
+  feed-matched. Language scanning requires a running container and the
+  interpreter (`python3`/`python`, `node`, `ruby`, or `php`) inside it.
 
 ### NVD product matching and sync strategy
 
@@ -359,7 +416,26 @@ inventory size while still converging to full coverage.
   SUSE Server/Desktop ecosystem (including `-LTSS`), or openSUSE Leap/Tumbleweed
   ecosystem, and evaluates RPM ranges. When a SUSE/openSUSE affected entry has
   `ecosystem_specific.binaries`, binary package versions and fixed versions
-  take precedence over the source package range.
+  take precedence over the source package range. Alpine uses the exact
+  `Alpine:v<major>.<minor>` ecosystem and APK version ordering.
+- **Container deep scan:** running containers are probed with fixed read-only
+  `docker exec` scripts (Python, Node, Ruby, PHP Composer) and stopped
+  containers use read-only `docker cp` package database extraction where
+  supported; RPM containers try fixed `docker exec rpm` while running and a
+  host-`rpm` copied-database fallback for stopped containers when the host has
+  RPM available. Language findings use synthetic per-container targets with
+  `package_source` equal to the language ecosystem source (`pypi`, `npm`,
+  `rubygems`, `packagist`), `source_id='osv:<source>'`, and container-scoped app
+  keys. Container findings remain linked to the host agent and CI.
+- **SBOM PURL components:** imported CycloneDX/SPDX components map PURL types to
+  language sources or `deb`/`apk`/`rpm` OS sources as described above and are
+  matched only by the synthetic `os_family='sbom'` agent's target split. Generic
+  `sbom` components are inventory-only. OSV language matching uses normalized
+  package names and version comparators for the ecosystem; fixed versions come
+  from OSV fixed events and open-ended ranges store no fixed version with
+  medium confidence. SBOM and container language matches feed the same match
+  uniqueness key, triage, risk, history, assessment, and export pipelines as
+  other package matches.
 - **NVD product mapping:** see the rules above; it compares mapped CI product
   or Windows agent OS/application vendor/product/version against vulnerable CPE
   criteria and ranges, including the curated CPE aliases for Ubiquiti UniFi
@@ -385,15 +461,17 @@ inventory size while still converging to full coverage.
   CVE, source, CI, and normalized product key. The same CVE affecting multiple
   packages or products appears as separate match entries.
 
-Matching uses package versions, desktop/Flatpak/Snap application inventory, and
-Docker container/image metadata plus packages scanned inside containers from
-agent reports at the time of the latest report and CI attributes at sync time.
-Container findings use the container's OS/release and APK/DPKG/RPM package
-databases; language-dependency SBOM files, kernel module internals, and software
-installed outside the collected package databases/desktop/Docker metadata are
-not part of agent matching; cloud, SaaS, and firmware products with complete CI
-mapping attributes are covered through NVD CPE product matching. The feeds are upstream data; review source advisories and evidence
-before making critical remediation decisions.
+Matching uses package versions, desktop/Flatpak/Snap application inventory,
+Docker container/image metadata plus OS packages and language dependencies
+scanned inside containers, and imported SBOM components from agent reports at
+the time of the latest report and CI attributes at sync time. Container findings
+use the container's OS/release, APK/DPKG/RPM package databases, and language
+runtime probes; SBOM findings use imported PURL components and report history;
+kernel module internals and software outside the collected package
+databases/desktop/Docker/SBOM inventory are not part of agent matching; cloud,
+SaaS, and firmware products with complete CI mapping attributes are covered
+through NVD CPE product matching. The feeds are upstream data; review source
+advisories and evidence before making critical remediation decisions.
 
 ## Risk-based prioritization
 
@@ -601,8 +679,9 @@ The Vulnerabilities tab exports the current assessment as PDF, CSV, or JSON:
   active matches with advisory/package/vendor/CPE/CWE/alias/SSVC/EUVD/
   fixed-version/enrichment plus risk, CI context, accepted-risk, and vendor/VEX
   status fields. Container package matches also include a `container` column
-  derived from the scoped agent key. Product, Windows, Flatpak/Snap, and Docker
-  matches carry
+  derived from the scoped agent key; SBOM and container language matches use
+  their normal package/agent fields and appear under the linked CI. Product,
+  Windows, Flatpak/Snap, and Docker matches carry
   `fixed_version` when NVD provides a `versionEndExcluding`/
   `versionEndIncluding` boundary.
 
@@ -630,7 +709,11 @@ OS/application matching uses `cve_matches` with `package_source='windows'` and
 source values. Container package matches use `package_source='deb'`, `'apk'`,
 or `'rpm'` with container-scoped app keys and the corresponding distro
 `source_id` (Ubuntu/Debian OVAL, Alpine OSV, Fedora updateinfo, Red Hat/Alma/
-Rocky/SUSE/openSUSE OSV).
+Rocky/SUSE/openSUSE OSV). Container language matches use `package_source` equal
+to the language source and `source_id='osv:<source>'`. SBOM imports use the
+normal `agents`/`agent_apps`/`agent_reports` tables with `os_family='sbom'` and
+`package_source` values `pypi`, `npm`, `rubygems`, `packagist`, `golang`,
+`cargo`, `maven`, `nuget`, `deb`, `apk`, `rpm`, or generic `sbom`.
 
 - `cve_sources`, `cve_advisories`, `cve_matches`, `cve_match_events`
 - `cve_product_matches` (including `fixed_version`, triage and vendor metadata), `cve_product_match_events`
@@ -653,19 +736,27 @@ fixed-version reopen and disposition clearing, posture history capture/trends,
 OpenVEX/CSAF ingestion, CSV/JSON/PDF exports with schema v14 fields, PDF
 pagination, real v13→v14 migration with preserved match rows/events/dispositions,
 bulk `vendor_wont_fix` disposition/handled assessment and inheritance, and
-error handling. `tests/test_api.c` covers the CVE API (including bulk status
-routing, history capture/list, VEX import, risk expiry, and filtered enrichment
-pending), and export methods. Server Go tests cover Debian/RPM/CPE version
+error handling. `tests/test_sbom.c` covers CycloneDX and SPDX JSON imports, PURL ecosystem
+mapping (language and OS), generic inventory components, dedupe/limits, CI and
+artifact association, synthetic agent reuse and history diffs, distinct
+artifact/CI identities, SBOM feed coverage and assessment/match workflow
+(including Alpine APK distro inference), audit events, and validation errors. `tests/test_api.c`
+covers the CVE and SBOM APIs (including `sbom.import`, bulk status routing,
+history capture/list, VEX import, risk expiry, and filtered enrichment
+pending), and export methods. Server Go tests cover Debian/RPM/APK/CPE version
 ordering, CVSS scoring, OVAL/OSV/Fedora/Kali/NVD/CVE List/EUVD/GitHub parser
-and matching fixtures, new OSV ecosystem targets (Alpine, AlmaLinux, Rocky
-Linux, SUSE, openSUSE), Alpine APK version ordering, Ubuntu CVE vendor-status
-mapping, Flatpak/Snap/Docker NVD app mappings, Docker container package target
-grouping and per-container OS matching, Windows OS/application NVD CPE mapping
-and fixed-version tests, target
-detection, product mapping normalization/aliases/fingerprinting, and report
-route validation. Agent Go tests cover Flatpak/Snap/Docker parsers, container
-OS-release/APK/archive parsing, dpkg/RPM/APK parsers, user-hive filtering, config permissions, enrollment/report contract,
-and token validation.
+and matching fixtures, OSV ecosystem targets (Alpine, AlmaLinux, Rocky Linux,
+SUSE, openSUSE), OSV language targets and archive matching (PyPI, npm, RubyGems,
+Packagist, Go, crates.io, Maven, NuGet) with package/version normalization and
+SemVer/loose comparators, SBOM target splitting, Ubuntu CVE vendor-status
+mapping, Flatpak/Snap/Docker NVD app mappings, Docker container package and
+language target grouping, per-container OS matching, Windows OS/application NVD
+CPE mapping and fixed-version tests, target detection, product mapping
+normalization/aliases/fingerprinting, and report route validation. Agent Go
+tests cover Flatpak/Snap/Docker parsers, container OS-release/APK/archive
+parsing, language probe JSON/dedupe/caps, `/var/lib/dpkg/status.d`, unknown-OS
+and stopped-RPM fallbacks, dpkg/RPM/APK parsers, user-hive filtering, config
+permissions, enrollment/report contract, and token validation.
 
 Optional live Go tests are skipped unless the environment variables are set:
 
@@ -688,7 +779,9 @@ default offline test suite.
 
 ## Security boundaries
 
-- Only authenticated server sessions can call the CVE read/status RPC methods.
+- Only authenticated server sessions can call the CVE read/status and
+  `sbom.import` RPC methods; SBOM imports are bounded and written through
+  prepared statements into the encrypted database.
 - `cve.import_file` and `cve.export_file` are internal server-only RPC methods
   and are not in the browser allowlist.
 - The report download route requires a ready authenticated session and writes

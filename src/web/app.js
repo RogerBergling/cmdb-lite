@@ -128,6 +128,7 @@ const state = {
   cveSyncState: null,
   cveSyncPoll: null,
   cveSourcesOpen: false,
+  sbomImportOpen: false,
   cveCiExpanded: new Set(),
   cveMatchExpanded: new Set(),
   ipamSubnets: [],
@@ -727,6 +728,9 @@ async function loadCis() {
     renderDiagramSelects();
     if (state.ipamSelectedSubnetId) {
       renderIpamCiSelect();
+    }
+    if (state.sbomImportOpen) {
+      renderSbomImportPanel();
     }
   } catch (error) {
     toast(formatError(error), "error");
@@ -3282,7 +3286,12 @@ function renderAgents() {
     }, [
       el("td", {}, [
         el("strong", { text: agent.display_name || agent.hostname || agent.id }),
-        el("div", { class: "muted small-text", text: agent.hostname || "" })
+        el("div", {
+          class: "muted small-text",
+          text: agent.os_family === "sbom"
+            ? "SBOM import"
+            : (agent.hostname || "")
+        })
       ]),
       el("td", {}, [
         el("div", { text: agent.os_name || "\u2014" }),
@@ -3418,12 +3427,15 @@ function renderAgentDetail() {
     return;
   }
   show($("agent-detail"));
+  const isSbomAgent = agent.os_family === "sbom";
   $("agent-detail-name").textContent = agent.display_name || agent.hostname || agent.id;
   $("agent-detail-meta").textContent = [
-    agent.hostname,
+    isSbomAgent ? "SBOM import" : agent.hostname,
     `${agent.os_name || ""} ${agent.os_version || ""}`.trim(),
     agent.architecture,
-    agent.agent_version ? `agent ${agent.agent_version}` : "",
+    isSbomAgent
+      ? (agent.agent_version || "")
+      : (agent.agent_version ? `agent ${agent.agent_version}` : ""),
     agent.ip_address ? `ip ${agent.ip_address}` : "",
     agent.cpu_cores ? `${agent.cpu_cores} cores` : "",
     agent.memory_mb ? formatMemoryMB(agent.memory_mb) : "",
@@ -3449,6 +3461,7 @@ function renderAgentDetail() {
   $("agent-revoke").classList.toggle("hidden",
     !(canManageAgents() && agent.status !== "revoked"));
   $("agent-delete").classList.toggle("hidden", !canManageAgents());
+  $("agent-delete").textContent = isSbomAgent ? "Delete SBOM" : "Delete host";
   $("agent-fill-ci").disabled = !agent.ci_id;
   populateAgentCiSelect(agent);
   renderAgentApps();
@@ -3495,6 +3508,9 @@ function renderAgentApps() {
   const shown = matches.slice(0, limit);
   for (const app of shown) {
     const dockerMeta = dockerPackageAppMeta(app);
+    const sbomPurl = String(app.install_location || "").startsWith("sbom:")
+      ? app.install_location.slice(5)
+      : "";
     const appCell = el("td", {}, [
       el("span", { text: app.name }),
       dockerMeta
@@ -3502,6 +3518,9 @@ function renderAgentApps() {
           class: "muted small-text",
           text: `container ${dockerMeta.container || "\u2014"} \u00b7 ${dockerMeta.image || "\u2014"}`
         })
+        : null,
+      sbomPurl
+        ? el("div", { class: "muted small-text mono", text: sbomPurl })
         : null
     ]);
     tbody.append(el("tr", {}, [
@@ -5969,6 +5988,121 @@ async function importCveVexFile(event) {
   }
 }
 
+function renderSbomImportPanel() {
+  const panel = $("sbom-import-panel");
+  const button = $("cve-import-sbom");
+  if (!panel) {
+    return;
+  }
+  panel.classList.toggle("hidden", !state.sbomImportOpen);
+  if (button) {
+    button.setAttribute("aria-expanded", state.sbomImportOpen ? "true" : "false");
+    button.textContent = state.sbomImportOpen ? "Close SBOM import" : "Import SBOM";
+  }
+  if (!state.sbomImportOpen) {
+    return;
+  }
+  const select = $("sbom-ci");
+  const previous = select.value;
+  clear(select);
+  select.append(el("option", {
+    value: "",
+    text: state.cis.length ? "Select a CI..." : "No CIs available"
+  }));
+  for (const ci of state.cis) {
+    select.append(el("option", {
+      value: ci.id,
+      text: `${ci.name || ci.id}${ci.type_name ? ` \u00b7 ${ci.type_name}` : ""}`
+    }));
+  }
+  if (previous && state.cis.some((ci) => ci.id === previous)) {
+    select.value = previous;
+  }
+  const fileButton = $("sbom-import-file-button");
+  if (fileButton) {
+    fileButton.disabled = state.cis.length === 0;
+  }
+}
+
+async function toggleSbomImportPanel() {
+  state.sbomImportOpen = !state.sbomImportOpen;
+  $("sbom-import-error").textContent = "";
+  if (state.sbomImportOpen && state.cis.length === 0) {
+    await loadCis();
+  }
+  renderSbomImportPanel();
+  if (state.sbomImportOpen) {
+    $("sbom-ci").focus();
+  }
+}
+
+async function importSbomFile(event) {
+  const input = event.target;
+  const file = input && input.files && input.files[0];
+  if (!file) {
+    return;
+  }
+  const errorBox = $("sbom-import-error");
+  errorBox.textContent = "";
+  const ciId = $("sbom-ci").value;
+  if (!ciId) {
+    errorBox.textContent = "Select a CI before importing an SBOM.";
+    toast(errorBox.textContent, "error");
+    input.value = "";
+    return;
+  }
+  if (file.size > 32 * 1024 * 1024) {
+    errorBox.textContent = "SBOM files must be 32 MB or smaller.";
+    toast(errorBox.textContent, "error");
+    input.value = "";
+    return;
+  }
+  const fileButton = $("sbom-import-file-button");
+  if (fileButton) {
+    fileButton.disabled = true;
+  }
+  try {
+    const content = typeof file.text === "function"
+      ? await file.text()
+      : await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(reader.error || new Error("Cannot read file"));
+        reader.readAsText(file);
+      });
+    const artifact = $("sbom-artifact").value.trim();
+    const params = { ci_id: ciId, content };
+    if (artifact) {
+      params.artifact = artifact;
+    }
+    const result = await api("sbom.import", params);
+    const components = Number(result.components || 0);
+    const added = Number(result.added || 0);
+    const updated = Number(result.updated || 0);
+    const removed = Number(result.removed || 0);
+    const skipped = Number(result.skipped || 0);
+    const ciItem = (state.cis || []).find((item) => item.id === ciId);
+    const ciLabel = ciItem && ciItem.name ? ciItem.name : "selected CI";
+    toast(
+      `Imported ${components} component${components === 1 ? "" : "s"} ` +
+      `(${String(result.format || "SBOM").toUpperCase()} ${result.artifact || artifact}) ` +
+      `for ${ciLabel}: ${added} added, ${updated} updated, ${removed} removed` +
+      `${skipped ? `, ${skipped} skipped` : ""}.`,
+      "success"
+    );
+    state.sbomImportOpen = false;
+    $("sbom-artifact").value = "";
+    renderSbomImportPanel();
+    await Promise.all([loadVulnerabilities(false), loadAgents()]);
+  } catch (error) {
+    errorBox.textContent = formatError(error);
+    toast(formatError(error), "error");
+  } finally {
+    input.value = "";
+    renderSbomImportPanel();
+  }
+}
+
 function syncCveRiskFields(select, box) {
   const show = Boolean(select && box && select.value === "accepted_risk");
   if (box) {
@@ -6622,6 +6756,14 @@ function bindEvents() {
   $("cve-export-json").addEventListener("click", () => downloadCveReport("json"));
   $("cve-import-vex").addEventListener("click", () => $("cve-vex-file").click());
   $("cve-vex-file").addEventListener("change", importCveVexFile);
+  $("cve-import-sbom").addEventListener("click", toggleSbomImportPanel);
+  $("sbom-import-cancel").addEventListener("click", () => {
+    state.sbomImportOpen = false;
+    $("sbom-import-error").textContent = "";
+    renderSbomImportPanel();
+  });
+  $("sbom-import-file-button").addEventListener("click", () => $("sbom-file").click());
+  $("sbom-file").addEventListener("change", importSbomFile);
   $("cve-history-capture").addEventListener("click", captureCveHistorySnapshot);
   $("cve-search").addEventListener("input", renderCveList);
   for (const id of ["cve-severity-filter", "cve-status-filter", "cve-assessment-filter"]) {

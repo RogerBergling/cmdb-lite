@@ -362,10 +362,19 @@ func compareAPKVersion(a, b string) int {
 }
 
 func compareOSVPackageVersion(packageSource, a, b string) int {
-	if strings.EqualFold(packageSource, "apk") {
+	source := strings.ToLower(strings.TrimSpace(packageSource))
+	a = normalizeOSVPackageVersion(source, a)
+	b = normalizeOSVPackageVersion(source, b)
+	switch source {
+	case "apk":
 		return compareAPKVersion(a, b)
+	case "npm", "golang", "cargo", "nuget", "packagist":
+		return compareSemverVersion(a, b)
+	case "pypi", "rubygems", "maven":
+		return compareLooseVersion(a, b)
+	default:
+		return compareRPMVersion(a, b)
 	}
-	return compareRPMVersion(a, b)
 }
 
 func cveSeverityFromScore(score float64) string {

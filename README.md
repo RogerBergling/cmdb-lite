@@ -469,7 +469,7 @@ in the same encrypted database and is included in backups. Retention defaults to
 | Data | Location | Contains secrets? |
 |---|---|---|
 | Inventory database | The `.cmdb` path you choose | Encrypted inventory, diagrams, audit log, and agent inventory/history. The passphrase is never stored. |
-| Vulnerability data | Inside the encrypted `.cmdb` database (`cve_sources`, `cve_advisories`, `cve_matches`, `cve_match_events`, `cve_product_matches`, `cve_product_match_events`, `cve_dispositions`, `cve_enrichment`, `cve_posture_history`, `cve_vex_statements`) | Feed status, public advisory metadata, CWE/SSVC/aliases/EUVD enrichment, matched package/product/Windows/Flatpak/Snap/Docker image and container-package versions, derived fixed versions, CPE/vendor mapping evidence, statuses, accepted-risk/vendor metadata, VEX/CSAF statements, posture snapshots, bulk triage dispositions, and match history. No passwords or tokens. |
+| Vulnerability data | Inside the encrypted `.cmdb` database (`cve_sources`, `cve_advisories`, `cve_matches`, `cve_match_events`, `cve_product_matches`, `cve_product_match_events`, `cve_dispositions`, `cve_enrichment`, `cve_posture_history`, `cve_vex_statements`) | Feed status, public advisory metadata, CWE/SSVC/aliases/EUVD enrichment, matched package/product/Windows/Flatpak/Snap/Docker image, container OS/language package, and imported SBOM component versions, derived fixed versions, CPE/vendor mapping evidence, statuses, accepted-risk/vendor metadata, VEX/CSAF statements, posture snapshots, bulk triage dispositions, and match history. No passwords or tokens. |
 | KDF sidecar | `<database>.cmdb.meta` next to the database | Salt and KDF parameters only; required to open the database. |
 | Recent-database settings (desktop-local) | Linux: `$XDG_CONFIG_HOME/cmdb-lite/config.json` (normally `~/.config/cmdb-lite/config.json`). Windows: `%APPDATA%\cmdb-lite\config.json` | Database paths only; no passphrase or key. |
 | Server database | Operator path, typically `/var/lib/cmdb-lite/inventory.cmdb` | Encrypted inventory, audit log, `auth.state` (accounts, Argon2id hashes, TOTP secrets, recovery-code hashes), and agent inventory/history. |
@@ -573,8 +573,10 @@ agent `source_package` and `source_version` columns. Existing inventory,
 relationships, diagrams, scans, authentication, agents, IP plan, CVE, match
 history, dispositions, and audit data is preserved. Update agents as well so
 Debian/Kali hosts report dpkg source-package metadata and Flatpak/Snap, per-user
-Windows, and Docker container/package scanning are collected; existing agent
-rows fall back to binary package names/versions until their next report. Product matches,
+Windows, and Docker deep container scanning (OS packages plus running-container
+language probes) are collected; existing agent rows fall back to binary package
+names/versions until their next report. SBOM imports use the existing
+agent/report/history tables on schema v14 and need no migration. Product matches,
 advisory enrichment, vendor statuses, posture history, and NVD derived fixed
 versions are populated by the next feed sync runs. A v7 database also receives
 the v8 migration that adds multi-port service records (`ip_address_ports`) and
@@ -677,32 +679,37 @@ password vault instead.
   empty fields or overwrite scan fields), or ignore for each host.
 - **Application inventory agent** for Windows 11/Server 2019+, Ubuntu, Kali, and
   Fedora: installed DEB/RPM packages, Flatpak/Snap applications, Docker
-  container/image metadata and package databases inside containers when the
-  CLI can reach the daemon, and machine-wide plus per-user Windows uninstall
-  registry entries, per-host token enrollment,
+  container/image metadata plus deep container scans (dpkg including
+  `/var/lib/dpkg/status.d`, apk, running RPM queries/stopped RPM host fallback,
+  and fixed read-only language probes for Python, Node, Ruby, and PHP in
+  running containers) when the CLI can reach the daemon, and machine-wide plus
+  per-user Windows uninstall registry entries, per-host token enrollment,
   revocable access, current software, a bounded added/removed/updated timeline,
   optional CI linking with a one-shot **Fill CI from agent** action, and a
   dedicated Applications view.
 - **Vulnerability assessment** for Ubuntu, Debian, Red Hat Enterprise Linux,
   AlmaLinux, Rocky Linux, SUSE, openSUSE, Kali, Fedora, Linux Flatpak/Snap/Docker,
-  and Windows agents, plus CIs with vendor/product/version or CPE/firmware
-  attributes (including UniFi UDM/Dream Machine and OPNsense aliases):
+  and Windows agents, plus imported CycloneDX/SPDX SBOM artifacts and CIs with
+  vendor/product/version or CPE/firmware attributes (including UniFi UDM/Dream
+  Machine and OPNsense aliases):
   scheduled HTTPS sync of public OVAL/OSV/tracker/updateinfo feeds, NVD CPE
-  product/Windows/desktop-app/Docker-image data, Alpine OSV, Ubuntu CVE vendor
-  statuses, and CVE List V5/CISA-ADP, OSV.dev/GitHub Advisory, ENISA EUVD,
-  CISA KEV, and FIRST EPSS enrichment; package/product/Windows/Flatpak/Snap/
-  Docker image and container package version matching with
-  installed/fixed or mapped versions and evidence; CWE/SSVC/aliases/EUVD
-  advisory detail; a dedicated **Vulnerabilities** tab (By CI and By CVE) with
-  collapsible CI and host finding cards plus risk and vendor-status columns;
-  unassessed coverage for other CIs; risk prioritization using CVSS, KEV, EPSS,
-  and CI criticality/environment/exposure; triage statuses including
-  **Accepted risk** (owner, justification, mitigation, expiry auto-reopen) and
-  **Vendor won't fix**, bulk CVE-wide updates inherited by future matches, and
-  fixed-version reopen audited with per-match history; OpenVEX/CSAF import;
-  posture history trend chart and snapshots; **Handled** CI assessment for
-  non-actionable findings; source status; administrator **Sync now**; and
-  PDF/CSV/JSON reports with risk, triage, and vendor metadata.
+  product/Windows/desktop-app/Docker-image data, Alpine OSV, OSV language
+  archives for PyPI/npm/RubyGems/Packagist/Go/crates.io/Maven/NuGet, Ubuntu CVE
+  vendor statuses, and CVE List V5/CISA-ADP, OSV.dev/GitHub Advisory, ENISA
+  EUVD, CISA KEV, and FIRST EPSS enrichment; package/product/Windows/Flatpak/
+  Snap/Docker image, container OS/language package, and SBOM component version
+  matching with installed/fixed or mapped versions and evidence;
+  CWE/SSVC/aliases/EUVD advisory detail; a dedicated **Vulnerabilities** tab
+  (By CI and By CVE) with collapsible CI and host finding cards plus risk and
+  vendor-status columns; unassessed coverage for other CIs; risk prioritization
+  using CVSS, KEV, EPSS, and CI criticality/environment/exposure; triage
+  statuses including **Accepted risk** (owner, justification, mitigation,
+  expiry auto-reopen) and **Vendor won't fix**, bulk CVE-wide updates inherited
+  by future matches, and fixed-version reopen audited with per-match history;
+  OpenVEX/CSAF and SBOM import; posture history trend chart and snapshots;
+  **Handled** CI assessment for non-actionable findings; source status;
+  administrator **Sync now**; and PDF/CSV/JSON reports with risk, triage, and
+  vendor metadata.
 - **IP planner** for IPv4 and IPv6: named subnets with CIDR, gateway, VLAN,
   description, and an optional network CI; single addresses and inclusive
   ranges; DHCP pool, DHCP reservation, and static/hard-set assignment modes;
@@ -780,7 +787,7 @@ environments you intend to support.
 
 ### Next milestones
 
-- Agent: Windows Store/Appx enumeration, language-dependency/SBOM scanning
+- Agent: Windows Store/Appx enumeration, offline language/SBOM file scanning
   for distroless containers, and application/history export; automated
   end-to-end enrollment/report tests.
 - Server: flags/config file beyond the packaged systemd unit, online
@@ -1199,12 +1206,14 @@ prompt before using the short `cmdb-agent.exe` command.
 The enrollment command writes a protected configuration, creates/starts the
 service, and sends the first report immediately. Supported collectors are DEB
 packages, Flatpak and Snap applications on Linux, Docker container/image
-metadata plus package databases inside containers (Debian/Ubuntu dpkg, Alpine
-apk, and RPM distros when queryable) when the Docker CLI can reach the daemon,
-and the 64/32-bit Windows machine-wide uninstall registry plus loaded per-user
-HKEY_USERS uninstall hives. Windows Store/Appx packages, running processes,
-services, and language-dependency/SBOM contents inside containers are not
-collected in this version.
+metadata plus deep container scans when the Docker CLI can reach the daemon
+(Debian/Ubuntu dpkg including `/var/lib/dpkg/status.d`, Alpine apk, RPM distros
+when queryable/running or stopped with host `rpm`, and fixed read-only Python/
+Node/Ruby/PHP dependency probes in running containers), and the 64/32-bit
+Windows machine-wide uninstall registry plus loaded per-user HKEY_USERS
+uninstall hives. Windows Store/Appx packages, running processes, services, and
+scratch/distroless containers without a readable package database, running
+language runtime, or imported SBOM are not collected/assessed.
 
 The **Applications** tab shows each host's current software with search, a
 fleet-wide application search (for example, find every host with `vim`), an
@@ -1274,25 +1283,29 @@ exposure; posture history snapshots captured after syncs and manually feed the
 trend chart/table.
 
 `cmdb-server` pulls and parses public feeds for supported Ubuntu, Debian, Red
-Hat Enterprise Linux, AlmaLinux, Rocky Linux, SUSE, openSUSE, Kali, Fedora, and
-Ubuntu CVE vendor statuses; matches CIs with complete product/version mappings,
-Windows agents (OS build plus machine-wide and loaded per-user uninstall
-applications), recognized Flatpak/Snap applications, common Docker container images against
-NVD CPE data, and packages scanned inside containers against each container
-distro's feeds (Ubuntu/Debian OVAL, Alpine/Fedora/RHEL/Alma/Rocky/SUSE/
-openSUSE OSV/updateinfo; curated aliases for Ubiquiti UniFi UDM/Dream Machine
-and OPNsense);
-enriches active matched CVEs from CVE List V5/CISA-ADP, OSV.dev, GitHub
-Advisory Database, and ENISA EUVD; applies CISA KEV and FIRST EPSS; imports
-OpenVEX/CSAF documents on demand; and imports
-normalized results in a transaction. Only public feed GETs and bounded per-CVE
-enrichment lookups leave the server; no inventory or CMDB data is uploaded.
-Matching covers DEB/RPM package versions, Windows OS builds and curated
-machine-wide/per-user Windows applications, recognized Flatpak/Snap apps, common
-Docker images with numeric tags, OS packages scanned inside Docker containers
-using each container's distro, and NVD CPE product/cloud/SaaS/firmware
-mappings; containers without a readable package database/language SBOM and
-unmapped CI platforms remain unassessed. NVD product and Windows matches store the derived fixed version from
+Hat Enterprise Linux, AlmaLinux, Rocky Linux, SUSE, openSUSE, Alpine, Kali,
+Fedora, OSV language archives (PyPI, npm, RubyGems, Packagist, Go, crates.io,
+Maven, NuGet), and Ubuntu CVE vendor statuses; matches CIs with complete
+product/version mappings, Windows agents (OS build plus machine-wide and loaded
+per-user uninstall applications), recognized Flatpak/Snap applications, common
+Docker container images against NVD CPE data, and OS/language packages scanned
+inside containers against each container's distro/language feeds (Ubuntu/Debian
+OVAL, Alpine/Fedora/RHEL/Alma/Rocky/SUSE/openSUSE OSV/updateinfo and OSV
+language ecosystems; curated aliases for Ubiquiti UniFi UDM/Dream Machine and
+OPNsense); imports CycloneDX/SPDX SBOMs linked to a CI/artifact as synthetic
+inventory agents; enriches active matched CVEs from CVE List V5/CISA-ADP,
+OSV.dev, GitHub Advisory Database, and ENISA EUVD; applies CISA KEV and FIRST
+EPSS; imports OpenVEX/CSAF documents on demand; and imports normalized results
+in a transaction. Only public feed GETs and bounded per-CVE enrichment lookups
+leave the server; no inventory or CMDB data is uploaded. Matching covers
+DEB/RPM/APK package versions, language OSV package versions (with bounded
+SemVer/loose comparators), Windows OS builds and curated machine-wide/per-user
+Windows applications, recognized Flatpak/Snap apps, common Docker images with
+numeric tags, OS/language packages scanned inside Docker containers using each
+container's distro/ecosystem, imported SBOM PURL components, and NVD CPE
+product/cloud/SaaS/firmware mappings; generic/CPE-only SBOM components,
+containers without readable package data/runtime/SBOM, and unmapped CI
+platforms remain unassessed. NVD product and Windows matches store the derived fixed version from
 `versionEndExcluding`/`versionEndIncluding` when NVD provides a boundary. Kali
 uses the Debian testing (`forky`) security tracker as an approximation, Fedora
 uses stable security updateinfo, OSV archives cover Alma/Rocky/SUSE/openSUSE,
@@ -2132,25 +2145,31 @@ cmdb_tests                       ok
 `cmdb_server_tests` runs the Go unit tests (`auth_test.go`, `server_test.go`,
 `agent_test.go`, `cve_test.go`, `cve_report_test.go`,
 `cve_sources_test.go`, `cve_enrich_test.go`, `cve_ubuntu_test.go`,
-`cve_docker_test.go`, `cve_container_test.go`, and `cve_win_test.go`). The CVE
-tests cover Debian/RPM/APK/CPE version ordering, CVSS scoring, OVAL/OSV/Fedora/
-Kali/NVD/CVE List/EUVD/GitHub parser and matching fixtures, OSV
-Alpine/Alma/Rocky/SUSE/openSUSE matching, Ubuntu vendor-status mapping,
-Flatpak/Snap/Docker NVD app mappings, Docker container package target grouping
-and per-container OS matching, Windows OS/application NVD mapping and fixed
-versions, product mapping normalization/aliases/fingerprinting, target
-detection, and report format validation. The C suite `test_cve` covers feed
-import, advisory enrichment import/merge/cache pending, status/history/audit
-behavior, coverage assessment, risk scoring, accepted-risk validation/expiry
-auto-reopen, fixed-version reopen, posture history, OpenVEX/CSAF ingestion,
-product mapping attributes/aliases and product match import/incremental
-resolution, real v13→v14 migration with preserved rows/events/dispositions,
-bulk vendor-disposition/handled assessment and inheritance, CSV/JSON/PDF
-exports with schema v14 fields, PDF pagination, and the CVE API handlers.
+`cve_docker_test.go`, `cve_container_test.go`, `cve_lang_test.go`, and
+`cve_win_test.go`). The CVE tests cover Debian/RPM/APK/CPE version ordering,
+CVSS scoring, OVAL/OSV/Fedora/Kali/NVD/CVE List/EUVD/GitHub parser and matching
+fixtures, OSV Alpine/Alma/Rocky/SUSE/openSUSE matching, OSV language targets
+and archive matching (PyPI, npm, RubyGems, Packagist, Go, crates.io, Maven,
+NuGet) with name/version normalization and SemVer/loose comparators, SBOM
+target splitting, Ubuntu vendor-status mapping, Flatpak/Snap/Docker NVD app
+mappings, Docker container package/language target grouping and per-container
+OS matching, Windows OS/application NVD mapping and fixed versions, product
+mapping normalization/aliases/fingerprinting, target detection, and report
+format validation. The C suite `test_cve` covers feed import, advisory
+enrichment import/merge/cache pending, status/history/audit behavior, coverage
+assessment, risk scoring, accepted-risk validation/expiry auto-reopen,
+fixed-version reopen, posture history, OpenVEX/CSAF ingestion, product mapping
+attributes/aliases and product match import/incremental resolution, real
+v13→v14 migration with preserved rows/events/dispositions, bulk
+vendor-disposition/handled assessment and inheritance, CSV/JSON/PDF exports with
+schema v14 fields, PDF pagination, and the CVE API handlers. `test_sbom` covers
+CycloneDX/SPDX imports, PURL mapping, synthetic CI-linked agent reuse/history,
+audit, limits, and validation; `test_api` covers `sbom.import`.
 `cmdb_agent_tests` runs the agent Go tests, including the dpkg/RPM,
-Flatpak/Snap/Docker, container OS-release/APK/archive parsing, and user-hive
-helpers, config permissions, HTTP
-enrollment/report contract, and token/validation logic.
+Flatpak/Snap/Docker, container OS-release/APK/archive parsing,
+`/var/lib/dpkg/status.d`, stopped-RPM fallback, language probe JSON/dedupe/caps,
+and user-hive helpers, config permissions, HTTP enrollment/report contract, and
+token/validation logic.
 The development validation also exercised a fresh-database end-to-end flow
 (first-run setup, mandatory TOTP enrollment, mandatory recovery codes, forced
 password change, login/MFA/recovery, one-admin guard, restart/session
@@ -2320,14 +2339,18 @@ Ready-to-use examples are in [`examples/`](examples/):
   server console and journal while no users exist.
 - Discovery never merges automatically; the operator must choose every action.
 - The application inventory agent collects installed DEB/RPM packages, Flatpak
-  and Snap applications on Linux, Docker container/image metadata and container
-  package databases (read-only `docker cp`; fixed `docker exec rpm -qa` for
-  running RPM containers), and machine-wide plus loaded per-user Windows
-  uninstall registry entries. Windows Store/Appx, language-dependency/SBOM
-  contents, running processes, and services are out of scope for this version.
-  Optional Docker access means the agent's user can read the Docker socket;
-  that access is root-equivalent on many hosts, so use a rootless daemon or
-  grant it only deliberately.
+  and Snap applications on Linux, Docker container/image metadata plus deep
+  container scans (read-only `docker cp` package databases, fixed `docker exec`
+  OS/language probes, and a host-`rpm` stopped RPM database fallback), and
+  machine-wide plus loaded per-user Windows uninstall registry entries. Imported
+  CycloneDX/SPDX SBOMs create CI-linked synthetic inventory agents through
+  `sbom.import`; generic/CPE-only SBOM components and OS SBOM packages without
+  an inferable distro are not feed-matched. Windows Store/Appx, scratch images
+  with no package database/runtime/SBOM, running processes, and services are out
+  of scope for this version. Optional Docker access means the agent's user can
+  read the Docker socket; that access is root-equivalent on many hosts and
+  executing fixed probes runs container binaries, so use a rootless daemon or
+  grant it only deliberately with trusted images.
 - Agent reports are self-asserted and have no host attestation or client
   certificate. A stolen per-host token can only poison that host's own
   application inventory, but the server cannot prove the report is truthful.
