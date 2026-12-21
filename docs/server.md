@@ -569,8 +569,9 @@ a migrated database with an older binary.
 - Feed downloads have per-response limits (128 MiB for OVAL/OSV/Linux archives,
   600 MiB for language OSV archives, 160 MiB for the Kali tracker JSON and full
   NVD feed, 16 MiB for the NVD modified feed, 64 MiB for Fedora updateinfo and
-  EPSS, 1 MiB for Fedora repomd, 32 MiB for the EUVD mapping dump, and 16 MiB
-  for KEV) and a 20-minute sync-run deadline (15-minute HTTP client timeout).
+  EPSS, 1 MiB for Fedora repomd, 32 MiB for the EUVD mapping dump, 16 MiB for
+  each EUVD per-CVE lookup, and 16 MiB for KEV) and a 20-minute sync-run
+  deadline (15-minute HTTP client timeout).
   Per-CVE enrichment lookups are bounded and cached;
   GitHub's unauthenticated API rate limit can defer pending lookups to a later
   sync.

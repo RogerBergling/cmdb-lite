@@ -641,10 +641,11 @@ A full Ubuntu OVAL sync parses the distribution XML in memory and can use
 several hundred MiB of transient memory while matching. The full NVD baseline
 download is about 121 MB compressed and streams roughly 3.5 GB decompressed.
 The OSV SUSE and openSUSE archives are about 51 MB and 23 MB compressed, the
-EUVD mapping dump about 13 MB, and per-CVE enrichment payloads are bounded and
-small. The default 1 GiB container limit is sufficient for normal use, but
-avoid running the sync alongside other memory-heavy jobs on a constrained host
-and allow headroom if the container limit is lowered.
+EUVD mapping dump about 13 MB, and per-CVE enrichment payloads are bounded
+(EUVD lookups up to 16 MiB; OSV/GitHub lookups up to 4 MiB; CVE List and Ubuntu
+lookups up to 2 MiB). The default 1 GiB container limit is sufficient for
+normal use, but avoid running the sync alongside other memory-heavy jobs on a
+constrained host and allow headroom if the container limit is lowered.
 
 ### Egress hosts
 

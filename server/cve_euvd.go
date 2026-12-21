@@ -19,6 +19,9 @@ const (
 	euvdMappingURL    = "https://euvdservices.enisa.europa.eu/api/dump/cve-euvd-mapping"
 	euvdLookupBaseURL = "https://euvdservices.enisa.europa.eu/api/enisaid?id="
 	euvdPortalURL     = "https://euvd.enisa.europa.eu/"
+	// Some EUVD records include large advisory arrays that push the JSON
+	// response past 4 MiB even though only the top-level fields are parsed.
+	euvdLookupResponseLimit = 16 << 20
 )
 
 type euvdProduct struct {
@@ -196,7 +199,7 @@ func (c *cveSync) syncEUVD(ctx context.Context) {
 		}
 		rawURL := euvdLookupBaseURL + url.QueryEscape(euvdID)
 		raw, modified, status, fetchErr := c.fetchOptionalBytes(ctx, rawURL,
-			4<<20)
+			euvdLookupResponseLimit)
 		if fetchErr != nil {
 			log.Printf("cve-sync: EUVD fetch %s (%s) failed: %v", cveID,
 				euvdID, fetchErr)
