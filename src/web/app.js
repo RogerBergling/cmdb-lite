@@ -108,6 +108,13 @@ const state = {
   diagramDrag: null,
   diagramDirty: false,
   agents: [],
+  containers: [],
+  containerTotal: 0,
+  containerExpandedId: null,
+  containerEvents: [],
+  artifacts: [],
+  artifactExpandedId: null,
+  artifactEvents: [],
   selectedAgentId: null,
   agentDetail: null,
   agentApps: [],
@@ -520,13 +527,18 @@ async function enterApplication() {
   $("db-path-label").textContent = state.serverMode ? "server" : state.dbPath;
   $("db-path-label").title = state.serverMode ? "Connected to cmdb-server" : state.dbPath;
   if (state.serverMode) {
-    hide($("backup-db"));
+    const admin = Boolean(state.authUser && state.authUser.is_admin);
+    $("backup-db").classList.toggle("hidden", !admin);
+    $("restore-db").classList.toggle("hidden", !admin);
     hide($("export-data"));
     hide($("ipam-export"));
     hide($("map-export"));
     show($("security-button"));
-    $("users-button").classList.toggle("hidden", !(state.authUser && state.authUser.is_admin));
+    $("users-button").classList.toggle("hidden", !admin);
     $("lock-button").textContent = "Sign out";
+  } else {
+    show($("backup-db"));
+    hide($("restore-db"));
   }
   await loadAll();
   updateAgentUi();
@@ -572,6 +584,53 @@ async function restoreBackup() {
 }
 
 async function backupDatabase() {
+  const button = $("backup-db");
+  if (state.serverMode) {
+    if (button) {
+      button.disabled = true;
+    }
+    try {
+      const response = await fetch("/api/v1/backup", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "X-CSRF-Token": state.csrfToken }
+      });
+      if (response.status === 401) {
+        window.location.href = "/login";
+        return;
+      }
+      if (!response.ok) {
+        let message = "Backup failed.";
+        try {
+          const body = await response.json();
+          if (body && body.error && body.error.message) {
+            message = body.error.message;
+          }
+        } catch (error) {
+          /* Keep generic message. */
+        }
+        throw new Error(message);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = el("a", {
+        href: url,
+        download: `cmdb-lite-backup-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "")}.zip`
+      });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      toast("Encrypted server backup downloaded. Keep the .zip and passphrase safe.", "success");
+    } catch (error) {
+      toast(formatError(error), "error");
+    } finally {
+      if (button) {
+        button.disabled = false;
+      }
+    }
+    return;
+  }
   try {
     const result = await api("db.backup");
     if (result && result.saved) {
@@ -581,6 +640,68 @@ async function backupDatabase() {
     }
   } catch (error) {
     toast(formatError(error), "error");
+  }
+}
+
+async function restoreServerBackup(event) {
+  const input = event.target;
+  const file = input && input.files && input.files[0];
+  input.value = "";
+  if (!file) {
+    return;
+  }
+  if (file.size > 512 * 1024 * 1024) {
+    toast("Server backup archives must be 512 MB or smaller.", "error");
+    return;
+  }
+  const confirmed = await askConfirm(
+    "Restore server database",
+    `Restore "${file.name}"? This replaces the current server database using the configured server passphrase, revokes all sessions, and keeps a pre-restore backup on the server.`,
+    "Restore database"
+  );
+  if (!confirmed) {
+    return;
+  }
+  const button = $("restore-db");
+  if (button) {
+    button.disabled = true;
+  }
+  try {
+    const response = await fetch("/api/v1/restore", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "X-CSRF-Token": state.csrfToken,
+        "Content-Type": "application/zip"
+      },
+      body: file
+    });
+    if (response.status === 401) {
+      window.location.href = "/login";
+      return;
+    }
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch (error) {
+      payload = null;
+    }
+    if (!response.ok || !payload || payload.ok !== true) {
+      throw new Error(
+        payload && payload.error && payload.error.message
+          ? payload.error.message
+          : "Restore failed."
+      );
+    }
+    toast("Database restored. Sign in again to continue.", "success");
+    window.setTimeout(() => {
+      window.location.href = "/login";
+    }, 900);
+  } catch (error) {
+    toast(formatError(error), "error");
+    if (button) {
+      button.disabled = false;
+    }
   }
 }
 
@@ -646,6 +767,13 @@ async function lockApplication() {
   state.diagramSelected.clear();
   state.diagramDirty = false;
   state.agents = [];
+  state.containers = [];
+  state.containerTotal = 0;
+  state.containerExpandedId = null;
+  state.containerEvents = [];
+  state.artifacts = [];
+  state.artifactExpandedId = null;
+  state.artifactEvents = [];
   state.selectedAgentId = null;
   state.agentDetail = null;
   state.agentApps = [];
@@ -696,6 +824,7 @@ async function loadAll() {
     await loadRelationships();
     await loadIpamSubnets();
     await loadAgents();
+    await loadContainers();
   } catch (error) {
     toast(formatError(error), "error");
   }
@@ -3248,6 +3377,300 @@ function formatSize(kilobytes) {
   return `${kilobytes} KB`;
 }
 
+function containerStateClass(value) {
+  const state = String(value || "").toLowerCase();
+  return ["running", "exited", "created", "paused", "restarting", "dead"].includes(state)
+    ? `container-${state}`
+    : "status-unknown";
+}
+
+function containerOwnerLabel(item) {
+  if (item.owner_ci_id) {
+    return item.owner_ci_name || item.owner_ci_id;
+  }
+  return item.ci_name ? `Same as host CI (${item.ci_name})` : "Unassigned";
+}
+
+function renderContainers() {
+  const tbody = $("container-table");
+  clear(tbody);
+  const items = state.containers || [];
+  const hostCount = new Set(items.map((item) => item.agent_id)).size;
+  const running = items.filter((item) => String(item.state).toLowerCase() === "running" && !item.removed_at).length;
+  const compose = items.filter((item) => item.compose_project).length;
+  const k8s = items.filter((item) => item.k8s_pod).length;
+  const removed = items.filter((item) => item.removed_at).length;
+  $("containers-summary").textContent = items.length === 0
+    ? "No first-class container records reported yet."
+    : `${items.length} container${items.length === 1 ? "" : "s"} on ${hostCount} host${hostCount === 1 ? "" : "s"} \u00b7 ${running} running \u00b7 ${compose} compose \u00b7 ${k8s} Kubernetes${removed ? ` \u00b7 ${removed} removed` : ""}${state.containerTotal > items.length ? ` (showing ${items.length} of ${state.containerTotal})` : ""}`;
+
+  for (const item of items) {
+    const stateName = String(item.state || "").toLowerCase();
+    const containerCell = el("td", {}, [
+      el("div", { class: "container-meta" }, [
+        el("strong", { text: item.container_name || "\u2014" }),
+        item.container_id ? el("span", { class: "mono muted", text: item.container_id.slice(0, 12), title: item.container_id }) : null,
+        item.removed_at ? el("span", { class: "badge container-removed", text: "removed" }) : null
+      ])
+    ]);
+    const imageBits = [];
+    if (item.image_repo || item.image_tag) {
+      imageBits.push(`${item.image_repo || "\u2014"}${item.image_tag ? `:${item.image_tag}` : ""}`);
+    } else if (item.image_ref) {
+      imageBits.push(item.image_ref);
+    }
+    const imageCell = el("td", {}, [
+      el("div", { text: imageBits[0] || "\u2014" }),
+      item.image_digest ? el("div", { class: "mono muted small-text", text: item.image_digest.slice(0, 22), title: item.image_digest }) :
+        (item.image_ref && imageBits[0] !== item.image_ref ? el("div", { class: "muted small-text", text: item.image_ref }) : null)
+    ]);
+    const stateBadge = el("span", {
+      class: `badge ${containerStateClass(stateName)}`,
+      text: item.state || "unknown"
+    });
+    const stateCell = el("td", {}, [
+      stateBadge,
+      item.status ? el("div", { class: "muted small-text", text: item.status }) : null
+    ]);
+    const osBits = [item.os_name || item.os_id, item.os_version].filter(Boolean).join(" ");
+    const osCell = el("td", {}, [
+      el("div", { text: osBits || "\u2014" }),
+      el("div", { class: "muted small-text", text: [item.codename, item.architecture].filter(Boolean).join(" \u00b7 ") })
+    ]);
+    const projectBits = [];
+    if (item.compose_project) {
+      projectBits.push(`compose ${item.compose_project}${item.compose_service ? ` / ${item.compose_service}` : ""}`);
+    }
+    if (item.k8s_pod) {
+      projectBits.push(`pod ${item.k8s_namespace ? `${item.k8s_namespace}/` : ""}${item.k8s_pod}`);
+    }
+    const projectCell = el("td", {}, [
+      el("div", { text: projectBits[0] || "\u2014" }),
+      projectBits[1] ? el("div", { class: "muted small-text", text: projectBits[1] }) : null,
+      item.k8s_uid ? el("div", { class: "mono muted small-text", text: item.k8s_uid.slice(0, 18), title: item.k8s_uid }) : null
+    ]);
+    const hostCell = el("td", {}, [
+      el("div", { text: item.agent_display_name || item.hostname || item.agent_id || "\u2014" }),
+      el("div", { class: "muted small-text", text: [item.hostname, item.ci_name].filter(Boolean).join(" \u00b7 ") })
+    ]);
+    const ownerSelect = el("select", {
+      class: "container-owner-select",
+      "aria-label": `Owner CI for container ${item.container_name}`,
+      onchange: (event) => linkContainerCi(item.id, event.target)
+    });
+    ownerSelect.append(el("option", {
+      value: "",
+      text: item.ci_name ? "Same as host CI" : "Unassigned"
+    }));
+    for (const ci of state.cis || []) {
+      ownerSelect.append(el("option", { value: ci.id, text: ci.name || ci.id }));
+    }
+    if (item.owner_ci_id && !(state.cis || []).some((ci) => ci.id === item.owner_ci_id)) {
+      ownerSelect.append(el("option", {
+        value: item.owner_ci_id,
+        text: item.owner_ci_name || item.owner_ci_id
+      }));
+    }
+    ownerSelect.value = item.owner_ci_id || "";
+    const ownerCell = el("td", {}, [
+      ownerSelect,
+      el("div", { class: "muted small-text", text: containerOwnerLabel(item) })
+    ]);
+    const historyButton = el("button", {
+      type: "button",
+      class: "secondary small",
+      text: state.containerExpandedId === item.id ? "Hide history" : "History",
+      onclick: () => toggleContainerHistory(item)
+    });
+    tbody.append(el("tr", {}, [
+      containerCell,
+      imageCell,
+      stateCell,
+      osCell,
+      projectCell,
+      hostCell,
+      ownerCell,
+      el("td", { text: String(item.app_count || 0) }),
+      el("td", { text: formatAgentTime(item.last_seen_at) }),
+      el("td", {}, el("div", { class: "table-actions" }, [historyButton]))
+    ]));
+    if (state.containerExpandedId === item.id) {
+      const historyBody = el("div", { class: "table-wrap compact" });
+      if (!state.containerEvents.length) {
+        historyBody.append(el("p", { class: "muted small-text", text: "No container history recorded." }));
+      } else {
+        const table = el("table", { class: "container-history-table" });
+        const head = el("tr", {}, [
+          el("th", { text: "When" }),
+          el("th", { text: "Event" }),
+          el("th", { text: "Image / state" }),
+          el("th", { text: "Detail" })
+        ]);
+        table.append(el("thead", {}, head));
+        const body = el("tbody");
+        for (const evt of state.containerEvents) {
+          let detail = {};
+          try { detail = JSON.parse(evt.detail || "{}"); } catch (error) { detail = {}; }
+          const detailText = [detail.image, detail.digest, detail.state, detail.os_name, detail.k8s_pod, detail.compose_project].filter(Boolean).join(" \u00b7 ");
+          body.append(el("tr", {}, [
+            el("td", { text: formatAgentTime(evt.occurred_at) }),
+            el("td", { text: evt.event_type || "\u2014" }),
+            el("td", { class: "mono", text: detailText || "\u2014" }),
+            el("td", { class: "mono small-text", text: evt.detail || "" })
+          ]));
+        }
+        table.append(body);
+        historyBody.append(table);
+      }
+      tbody.append(el("tr", { class: "container-history-row" },
+        el("td", { colspan: "10" }, historyBody)));
+    }
+  }
+  $("container-empty").classList.toggle("hidden", items.length !== 0);
+  const wrap = tbody.closest(".table-wrap");
+  if (wrap) {
+    wrap.classList.toggle("hidden", items.length === 0);
+  }
+}
+
+async function loadContainers() {
+  try {
+    const query = $("container-search") ? $("container-search").value.trim() : "";
+    const stateFilter = $("container-state-filter") ? $("container-state-filter").value : "";
+    const includeRemoved = $("container-show-removed") ? $("container-show-removed").checked : false;
+    const result = await api("containers.list", {
+      query,
+      state: stateFilter,
+      include_removed: includeRemoved,
+      limit: 200,
+      offset: 0
+    });
+    state.containers = result.items || [];
+    state.containerTotal = Number(result.total) || state.containers.length;
+    if (state.containerExpandedId && !state.containers.some((item) => item.id === state.containerExpandedId)) {
+      state.containerExpandedId = null;
+      state.containerEvents = [];
+    }
+    renderContainers();
+  } catch (error) {
+    if ($("containers-summary")) {
+      $("containers-summary").textContent = formatError(error);
+    }
+    toast(formatError(error), "error");
+  }
+}
+
+async function toggleContainerHistory(item) {
+  if (state.containerExpandedId === item.id) {
+    state.containerExpandedId = null;
+    state.containerEvents = [];
+    renderContainers();
+    return;
+  }
+  try {
+    const result = await api("containers.events", { id: item.id });
+    state.containerExpandedId = item.id;
+    state.containerEvents = result.items || [];
+    renderContainers();
+  } catch (error) {
+    toast(formatError(error), "error");
+  }
+}
+
+async function linkContainerCi(id, select) {
+  select.disabled = true;
+  try {
+    await api("containers.link_ci", { id, ci_id: select.value });
+    toast("Container owner CI updated.", "success");
+    await loadContainers();
+  } catch (error) {
+    toast(formatError(error), "error");
+    select.disabled = false;
+  }
+}
+
+function renderArtifacts() {
+  const tbody = $("artifact-table");
+  if (!tbody) {
+    return;
+  }
+  clear(tbody);
+  const items = state.artifacts || [];
+  for (const item of items) {
+    const checksum = item.content_checksum || "";
+    const historyButton = el("button", {
+      type: "button",
+      class: "secondary small",
+      text: state.artifactExpandedId === item.id ? "Hide history" : "History",
+      onclick: () => toggleArtifactHistory(item)
+    });
+    tbody.append(el("tr", {}, [
+      el("td", {}, [
+        el("strong", { text: item.artifact_key || "\u2014" }),
+        el("div", { class: "muted small-text", text: item.agent_display_name || item.agent_id || "" })
+      ]),
+      el("td", { text: item.ci_name || item.ci_id || "\u2014" }),
+      el("td", { text: `${String(item.format || "\u2014").toUpperCase()}${item.spec_version ? ` ${item.spec_version}` : ""}` }),
+      el("td", { text: `${Number(item.components || 0)}${Number(item.skipped || 0) ? ` (${item.skipped} skipped)` : ""}` }),
+      el("td", { class: "mono", text: checksum ? checksum.slice(0, 16) : "\u2014", title: checksum }),
+      el("td", { text: String(item.import_count || 0) }),
+      el("td", { text: formatAgentTime(item.last_imported_at) }),
+      el("td", {}, el("div", { class: "table-actions" }, [historyButton]))
+    ]));
+    if (state.artifactExpandedId === item.id) {
+      const list = el("div", { class: "container-history-table" });
+      if (!state.artifactEvents.length) {
+        list.append(el("p", { class: "muted small-text", text: "No artifact import history recorded." }));
+      } else {
+        for (const evt of state.artifactEvents) {
+          list.append(el("div", {
+            class: "muted small-text",
+            text: `${formatAgentTime(evt.occurred_at)} \u00b7 ${evt.event_type || "import"} \u00b7 ${evt.format || ""} ${evt.spec_version || ""} \u00b7 ${Number(evt.components || 0)} components \u00b7 ${evt.content_checksum || ""}`
+          }));
+        }
+      }
+      tbody.append(el("tr", { class: "container-history-row" },
+        el("td", { colspan: "8" }, list)));
+    }
+  }
+  $("artifact-empty").classList.toggle("hidden", items.length !== 0);
+  const wrap = tbody.closest(".table-wrap");
+  if (wrap) {
+    wrap.classList.toggle("hidden", items.length === 0);
+  }
+}
+
+async function loadArtifacts() {
+  try {
+    const result = await api("artifacts.list", { limit: 200, offset: 0 });
+    state.artifacts = result.items || [];
+    if (state.artifactExpandedId && !state.artifacts.some((item) => item.id === state.artifactExpandedId)) {
+      state.artifactExpandedId = null;
+      state.artifactEvents = [];
+    }
+    renderArtifacts();
+  } catch (error) {
+    toast(formatError(error), "error");
+  }
+}
+
+async function toggleArtifactHistory(item) {
+  if (state.artifactExpandedId === item.id) {
+    state.artifactExpandedId = null;
+    state.artifactEvents = [];
+    renderArtifacts();
+    return;
+  }
+  try {
+    const result = await api("artifacts.events", { id: item.id });
+    state.artifactExpandedId = item.id;
+    state.artifactEvents = result.items || [];
+    renderArtifacts();
+  } catch (error) {
+    toast(formatError(error), "error");
+  }
+}
+
 async function loadAgents() {
   try {
     const result = await api("agents.list");
@@ -5366,6 +5789,7 @@ function renderVulnerabilities() {
   renderCvePostureHistory();
   renderCveSyncUi();
   renderCveSources();
+  renderArtifacts();
   renderCveViewTabs();
   renderCveList();
 }
@@ -6488,16 +6912,22 @@ async function openCveModal(cveId) {
 
 async function loadVulnerabilities(showErrors = true) {
   try {
-    const [assessments, matches, sources, history] = await Promise.all([
+    const [assessments, matches, sources, history, artifacts] = await Promise.all([
       api("cve.assessments_list", {}),
       api("cve.matches_list", {}),
       api("cve.sources_list", {}),
-      api("cve.history_list", { limit: 200 })
+      api("cve.history_list", { limit: 200 }),
+      api("artifacts.list", { limit: 200, offset: 0 })
     ]);
     state.cveAssessments = assessments.items || [];
     state.cveMatches = matches.items || [];
     state.cveSources = sources.items || [];
     state.cveHistory = (history && history.items) || [];
+    state.artifacts = (artifacts && artifacts.items) || [];
+    if (state.artifactExpandedId && !state.artifacts.some((item) => item.id === state.artifactExpandedId)) {
+      state.artifactExpandedId = null;
+      state.artifactEvents = [];
+    }
     if (state.serverMode) {
       try {
         state.cveSyncState = await api("cve.sync_state", {});
@@ -6625,6 +7055,8 @@ function bindEvents() {
   $("theme-app").addEventListener("change", changeTheme);
   $("theme-unlock").addEventListener("change", changeTheme);
   $("backup-db").addEventListener("click", backupDatabase);
+  $("restore-db").addEventListener("click", () => $("restore-db-file").click());
+  $("restore-db-file").addEventListener("change", restoreServerBackup);
   $("lock-button").addEventListener("click", lockApplication);
 
   $("fleet-app-search-button").addEventListener("click", searchFleetApps);
@@ -6712,6 +7144,14 @@ function bindEvents() {
   $("export-format").addEventListener("change", updateExportFormat);
   $("export-form").addEventListener("submit", runExport);
   $("cve-refresh").addEventListener("click", () => loadVulnerabilities());
+  $("containers-refresh").addEventListener("click", loadContainers);
+  $("container-search").addEventListener("input", () => {
+    window.clearTimeout(state.containerSearchTimer);
+    state.containerSearchTimer = window.setTimeout(loadContainers, 250);
+  });
+  $("container-state-filter").addEventListener("change", loadContainers);
+  $("container-show-removed").addEventListener("change", loadContainers);
+  $("artifacts-refresh").addEventListener("click", loadArtifacts);
   $("cve-sync-now").addEventListener("click", syncCveNow);
   $("cve-view-ci").addEventListener("click", () => setCveView("ci"));
   $("cve-view-cve").addEventListener("click", () => setCveView("cve"));
@@ -6874,6 +7314,9 @@ function activateTab(name) {
   }
   if (name === "audit") {
     loadAudit();
+  }
+  if (name === "containers") {
+    loadContainers();
   }
   if (name === "diagrams") {
     renderDiagramSelects();

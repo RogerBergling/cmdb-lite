@@ -31,15 +31,18 @@ fields, schema v10 added CI product match tables, schema v11 added advisory
 enrichment fields, the `cve_enrichment` lookup cache, and seeded CPE fields,
 schema v12 added product-match `fixed_version` values, schema v13 added
 `vendor_wont_fix` status support and CVE-level bulk triage dispositions, and
-schema v14 adds accepted-risk metadata, vendor/VEX statuses, posture history
-snapshots, and VEX statements. A database backup therefore includes
+schema v14 added accepted-risk metadata, vendor/VEX statuses, posture history
+snapshots, and VEX statements, and schema v15 adds first-class container records
+(`containers`/`container_events`) and imported SBOM artifact records
+(`artifacts`/`artifact_events`). A database backup therefore includes
 authentication state, agent identity, current software (including Flatpak/Snap,
 Docker container/image metadata, scanned container packages and language
 dependencies, synthetic SBOM import agents/components, and per-user Windows
-apps), agent/SBOM change history, planned IP addresses, ports, network links,
-vulnerability matches/status history, risk/triage/vendor metadata, posture
-history, product matches, bulk triage dispositions, VEX statements, and advisory
-enrichment data. Restore tests must include login, TOTP, recovery-code validation, the
+apps), first-class container/artifact metadata and history, agent/SBOM change
+history, planned IP addresses, ports, network links, vulnerability
+matches/status history, risk/triage/vendor metadata, posture history, product
+matches, bulk triage dispositions, VEX statements, and advisory enrichment
+data. Restore tests must include login, TOTP, recovery-code validation, the
 Applications view, the IP Planner, and the Vulnerabilities view. Sessions are memory-only and are not part of a backup;
 restarting the server logs everyone out.
 
@@ -59,18 +62,34 @@ backup. Use **Backup** instead.
 
 ## Server mode
 
-`cmdb-server` does not expose a backup API in this release, and the server-mode
-UI hides the desktop **Backup** action. To take a consistent backup:
+`cmdb-server` exposes authenticated administrator-only online backup and restore
+endpoints and UI actions (ordinary authenticated users cannot call them):
 
-1. Stop the server process.
-2. Copy the `.cmdb` and matching `.meta` sidecar together.
-3. Restart the server and confirm that accounts and inventory are present.
+- **Backup:** `POST /api/v1/backup` (requires an admin session, CSRF token, and
+  a ready MFA/recovery state) runs `db.backup_to` in the C core using SQLite's
+  online backup API, then streams a single encrypted zip containing
+  `inventory.cmdb` and `inventory.cmdb.meta`. The backup remains encrypted with
+  the current database passphrase. Keep the zip and passphrase separate.
+- **Restore:** `POST /api/v1/restore` accepts an encrypted backup zip up to 512
+  MB (expanded database limit 1 GiB), validates the extracted pair with the
+  server's configured database passphrase, writes a pre-restore safety pair to
+  `--backup-dir` (default `<database dir>/backups`, retaining the newest five
+  `pre-restore-*.cmdb` pairs), atomically replaces the live database, reloads
+  auth state from the restored database, and revokes all sessions. The browser
+  then returns to the login page. Invalid zips, unexpected entries, wrong
+  passphrases, active scans, or missing files are rejected and leave the current
+  database open.
 
-Stopping the server also ends all sessions. Do not copy the file while the
-server is running. Keep the state directory `0700` and run the service with
-`UMask=0077` so newly created WAL/SHM files are not group/world-readable. A
-future release should add an authenticated server-side backup action with
-destination and retention controls.
+Keep `--backup-dir` on the encrypted database's protected volume (mode `0700`).
+Safety backups are encrypted and contain `auth.state`; apply the same retention
+and off-host copy policy as manual backups. A server restore requires the backup
+to be readable with the server's configured passphrase; backups created with a
+different passphrase must be restored offline to a separate database.
+
+Stopping the service also ends all sessions. For offline maintenance or
+rollback, stop `cmdb-server`, copy the `.cmdb` and matching `.meta` pair
+together, then restart. Keep the state directory `0700` and run the service with
+`UMask=0077` so newly created WAL/SHM files are not group/world-readable.
 
 ## Restore
 
@@ -108,9 +127,9 @@ will not open it. Use the passphrase that was active when the backup was taken.
 ## Backup policy for the production rollout
 
 Desktop-local mode provides **manual in-app backup** and **automatic
-pre-migration backup**. Server mode has no online backup API, so a consistent
-backup requires stopping the service and copying the database pair. Neither
-mode provides configured automatic or scheduled backups yet.
+pre-migration backup**. Server mode provides admin-triggered online encrypted
+zip backup/restore and pre-restore safety backups. Neither mode provides
+configured automatic or scheduled backups yet.
 
 The planned go-live requirement is configurable backup policy:
 
@@ -122,17 +141,17 @@ The planned go-live requirement is configurable backup policy:
 - last-run status and failure visibility;
 - restore verification instructions.
 
-Until that is implemented, use the manual **Backup** action and an external
-scheduler or file-copy procedure. Do not describe the current release as having
-scheduled backups.
+Until that is implemented, use the manual **Backup** action (desktop file
+dialog or server admin zip download) and an external scheduler or file-copy
+procedure. Do not describe the current release as having scheduled backups.
 
 ## What is not included
 
 - Passphrase recovery. A lost passphrase cannot be recovered.
 - Passphrase rotation. It is a future milestone; changing the passphrase
   requires a migration tool.
-- Configurable automatic/scheduled backups. The current backup is manual, plus
-  the automatic pre-migration backup.
+- Configurable automatic/scheduled backups. Current backups are manual/on
+  demand plus automatic pre-migration and pre-restore safety backups.
 - A plaintext export of the database. Exports such as `.drawio` are intentionally
   plaintext files chosen by the user.
 

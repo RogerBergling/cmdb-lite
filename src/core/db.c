@@ -670,6 +670,105 @@ int cmdb_db_restore(const char *source, const char *destination,
   return 0;
 }
 
+int cmdb_db_restore_replace(const char *source, const char *destination,
+                            cmdb_error_t *err) {
+  cmdb_meta_t meta;
+  char uuid[37];
+  char *tmp_db = NULL;
+  char *tmp_meta = NULL;
+  char *dest_meta = NULL;
+  size_t tmp_len;
+  int ok = 0;
+
+  if (source == NULL || destination == NULL || source[0] == '\0' ||
+      destination[0] == '\0' || strlen(source) >= CMDB_MAX_PATH ||
+      strlen(destination) >= CMDB_MAX_PATH) {
+    cmdb_error_set(err, CMDB_ERR_INVALID_ARGUMENT,
+                   "Invalid restore replacement arguments");
+    return -1;
+  }
+  if (strcmp(source, destination) == 0) {
+    cmdb_error_set(err, CMDB_ERR_CONFLICT,
+                   "Source and destination must be different");
+    return -1;
+  }
+  if (!cmdb_is_regular_file(source) || !cmdb_meta_exists(source)) {
+    cmdb_error_set(err, CMDB_ERR_NOT_FOUND,
+                   "Backup database or metadata file is missing");
+    return -1;
+  }
+  if (cmdb_meta_read(source, &meta, err) != 0) {
+    return -1;
+  }
+  if (cmdb_random_uuid(uuid) != 0) {
+    cmdb_error_set(err, CMDB_ERR_INTERNAL,
+                   "Cannot create restore temporary name");
+    return -1;
+  }
+  tmp_len = strlen(destination) + 64;
+  tmp_db = cmdb_malloc(tmp_len);
+  (void)snprintf(tmp_db, tmp_len, "%s.restore-%s.cmdb", destination, uuid);
+  tmp_meta = cmdb_path_meta(tmp_db);
+  dest_meta = cmdb_path_meta(destination);
+  if (tmp_meta == NULL || dest_meta == NULL) {
+    cmdb_error_set(err, CMDB_ERR_INTERNAL,
+                   "Cannot build restore metadata paths");
+    goto done;
+  }
+  if (cmdb_file_copy_atomic(source, tmp_db, 0600, err) != 0) {
+    goto done;
+  }
+  if (cmdb_meta_create(tmp_db, &meta, err) != 0) {
+    (void)cmdb_file_remove(tmp_db);
+    goto done;
+  }
+  if (cmdb_file_chmod_0600(tmp_db) != 0 ||
+      cmdb_file_chmod_0600(tmp_meta) != 0) {
+    cmdb_error_set(err, CMDB_ERR_IO,
+                   "Cannot set restore file permissions");
+    goto done;
+  }
+  db_remove_aux_files(destination);
+  (void)cmdb_file_remove(destination);
+  (void)cmdb_file_remove(dest_meta);
+#ifdef _WIN32
+  if (MoveFileExA(tmp_db, destination, MOVEFILE_REPLACE_EXISTING) == 0) {
+    cmdb_error_set(err, CMDB_ERR_IO,
+                   "Cannot install restored database file");
+    goto done;
+  }
+  if (MoveFileExA(tmp_meta, dest_meta, MOVEFILE_REPLACE_EXISTING) == 0) {
+    cmdb_error_set(err, CMDB_ERR_IO,
+                   "Cannot install restored metadata file");
+    goto done;
+  }
+#else
+  if (rename(tmp_db, destination) != 0) {
+    cmdb_error_set(err, CMDB_ERR_IO,
+                   "Cannot install restored database file");
+    goto done;
+  }
+  if (rename(tmp_meta, dest_meta) != 0) {
+    cmdb_error_set(err, CMDB_ERR_IO,
+                   "Cannot install restored metadata file");
+    goto done;
+  }
+#endif
+  ok = 1;
+
+done:
+  if (!ok) {
+    if (tmp_db != NULL) {
+      (void)cmdb_file_remove(tmp_db);
+      (void)cmdb_meta_delete(tmp_db);
+    }
+  }
+  free(tmp_db);
+  free(tmp_meta);
+  free(dest_meta);
+  return ok ? 0 : -1;
+}
+
 sqlite3 *cmdb_db_sqlite(cmdb_db_t *db) {
   return db != NULL ? db->handle : NULL;
 }

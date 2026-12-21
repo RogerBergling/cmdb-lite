@@ -50,14 +50,18 @@ Windows.
 
 ## Screenshots
 
-These captures show the desktop-local UI. Most pre-date the server/agent screens
-(Applications, the connect-to-server selector, and Satellites); the unlock
-capture may not show the current build identity. The IP planner and calculator
-captures reflect the current UI. Regenerate older captures when a browser is
-available.
+These captures show the desktop-local UI with sample data. The Applications,
+Containers, Vulnerabilities, and SBOM import captures reflect the schema v15
+UI with first-class container/artifact records; older captures pre-date the
+server/agent/Containers screens and may omit the updated navigation. Regenerate
+the older captures when a browser is available.
 
-| Inventory | Network discovery |
+| Applications and agents | Containers |
 |---|---|
+| ![Applications and agents](docs/screenshots/applications.png) | ![Containers](docs/screenshots/containers.png) |
+| **Vulnerabilities** | **SBOM import and artifacts** |
+| ![Vulnerabilities](docs/screenshots/vulnerabilities.png) | ![SBOM import](docs/screenshots/sbom-import.png) |
+| **Inventory** | **Network discovery** |
 | ![Inventory](docs/screenshots/inventory.png) | ![Network discovery](docs/screenshots/discovery.png) |
 | **IP planner** | **IP calculator** |
 | ![IP planner](docs/screenshots/ip-planner.png) | ![IP calculator](docs/screenshots/ip-calculator.png) |
@@ -70,9 +74,9 @@ available.
 | **Relationships and impact** | **Unlock / recent databases** |
 | ![Relationships and impact](docs/screenshots/dependencies.png) | ![Unlock](docs/screenshots/unlock.png) |
 
-The screenshots use sample inventory data. The IP planner and calculator
-captures were rendered from the same UI with a stubbed bridge and sample
-subnets.
+The screenshots use sample inventory data. The Applications, Containers,
+Vulnerabilities, SBOM import, IP planner, and calculator captures were rendered
+from the same UI with a stubbed bridge and sample data.
 
 ## At a glance
 
@@ -144,7 +148,7 @@ This repository is being prepared for one specific deployment:
 | Accounts | **One user / one administrator**; additional accounts are possible but not planned. |
 | Network | Server reachable only on a local private network; do not expose it directly to the internet. |
 | Operating systems | Current Ubuntu and current Fedora for the server; Windows remains desktop-only. Validate the built package on the exact target image. |
-| Backup / RPO | 24-hour RPO; a daily maintenance window may stop the service for a consistent stop/copy backup. |
+| Backup / RPO | 24-hour RPO; use administrator/server online **Backup** to download an encrypted backup zip, and perform a daily server backup/restore drill. |
 | Authentication | Mandatory TOTP plus at least one unused recovery code; optional passkeys as an additional second factor; temporary passwords must be changed at first use. |
 | One-admin recovery | Tested `cmdb-server --reset-auth` break-glass procedure; keep recovery codes and the database passphrase separately. |
 | RBAC / SSO | Out of scope for this rollout; all accounts share inventory privileges. |
@@ -449,8 +453,12 @@ HAProxy/VPN, bind to loopback or a private address, and add the proxy CIDR to
 `--proxy`.
 
 Authentication state lives inside the encrypted database under `app_meta`, so a
-normal database backup includes accounts and MFA material. The server has no
-backup API yet: stop it before copying the `.cmdb` and `.meta` files. Sessions are
+normal database backup includes accounts and MFA material. Server-mode
+administrators have **Backup** and **Restore** actions: Backup streams an
+encrypted `.zip` containing the consistent `.cmdb` + `.meta` pair, and Restore
+accepts such a `.zip`, validates it with the configured server passphrase,
+keeps a pre-restore safety backup under `--backup-dir`, replaces the database
+atomically, reloads auth state, and revokes all sessions. Sessions are
 memory-only and are lost on restart. Opening a server-managed database in local
 desktop mode bypasses application logins. See
 [`docs/authentication.md`](docs/authentication.md) for the full design and
@@ -472,14 +480,14 @@ in the same encrypted database and is included in backups. Retention defaults to
 | Vulnerability data | Inside the encrypted `.cmdb` database (`cve_sources`, `cve_advisories`, `cve_matches`, `cve_match_events`, `cve_product_matches`, `cve_product_match_events`, `cve_dispositions`, `cve_enrichment`, `cve_posture_history`, `cve_vex_statements`) | Feed status, public advisory metadata, CWE/SSVC/aliases/EUVD enrichment, matched package/product/Windows/Flatpak/Snap/Docker image, container OS/language package, and imported SBOM component versions, derived fixed versions, CPE/vendor mapping evidence, statuses, accepted-risk/vendor metadata, VEX/CSAF statements, posture snapshots, bulk triage dispositions, and match history. No passwords or tokens. |
 | KDF sidecar | `<database>.cmdb.meta` next to the database | Salt and KDF parameters only; required to open the database. |
 | Recent-database settings (desktop-local) | Linux: `$XDG_CONFIG_HOME/cmdb-lite/config.json` (normally `~/.config/cmdb-lite/config.json`). Windows: `%APPDATA%\cmdb-lite\config.json` | Database paths only; no passphrase or key. |
-| Server database | Operator path, typically `/var/lib/cmdb-lite/inventory.cmdb` | Encrypted inventory, audit log, `auth.state` (accounts, Argon2id hashes, TOTP secrets, recovery-code hashes), and agent inventory/history. |
+| Server database | Operator path, typically `/var/lib/cmdb-lite/inventory.cmdb` | Encrypted inventory, audit log, `auth.state` (accounts, Argon2id hashes, TOTP secrets, recovery-code hashes), container/artifact records, and agent inventory/history. |
 | Server web assets | `/usr/share/cmdb-lite/web/` | `index.html`, `app.js`, `style.css`; must match the server version. |
 | Server passphrase file | Operator-managed, typically `/etc/cmdb-lite/server.env` | Contains `CMDB_DB_PASSPHRASE`; root-owned, mode `0600`, read by systemd. |
 | Server sessions | Server process memory only | Session and CSRF tokens. Lost on restart. |
 | Agent configuration | Linux: `/etc/cmdb-lite-agent/agent.json` (`root:cmdb-agent`, `0640`). Windows: `%ProgramData%\cmdb-lite\agent.json` (SYSTEM/Administrators ACL). | Server URL, host identity, reporting interval, CA path, and the per-host agent token. Root/Administrator compromise can read it. |
 | Agent inventory and history | Inside the encrypted `.cmdb` database (`agents`, `agent_reports`, `agent_apps`, `agent_app_events`) | Host facts, current installed software, report summaries, and change events. Token hashes, not plaintext tokens. |
 | Server logs | systemd journal or process stdout/stderr | Startup, first-run setup token, database-open result, audit write failures. Restrict journal access. |
-| Backups | Desktop: the path you choose in **Backup**. Server: operator copy while stopped. | An encrypted `.cmdb` plus matching `.meta` sidecar. Server backups include `auth.state` and the agent inventory/history tables. |
+| Backups | Desktop: the path you choose in **Backup**; also automatic pre-migration backups. Server: admin **Backup** downloads an encrypted zip; **Restore** writes and prunes `pre-restore-*.cmdb` safety pairs in `--backup-dir` (default `<db dir>/backups`). | An encrypted `.cmdb` plus matching `.meta` sidecar. Server backups include `auth.state`, first-class containers/artifacts, and agent inventory/history tables. |
 | Exports, `.drawio`, HIBP CSV | The path you choose; server vulnerability reports stream through the authenticated endpoint | Plaintext. Store and delete according to your data-handling policy. |
 | Scan XML | Private temporary file (`0600` on POSIX), deleted after parsing | Discovery results before they enter encrypted staging. |
 | Application logs | Desktop: none by default. Server: systemd journal. | Server logs include startup, setup-token, and database-open lines; authentication and inventory events are in the encrypted audit table. |
@@ -517,8 +525,9 @@ Windows, use a per-user folder; the POSIX `0600` protection does not apply.
 
 **Not yet implemented:** configurable automatic and scheduled backups. The
 production rollout requires manual, automatic, and scheduled modes with
-destination/interval/retention settings. The current release has manual backup
-plus the automatic pre-migration backup only. See [`docs/backup.md`](docs/backup.md).
+destination/interval/retention settings. The current release has manual desktop
+and server-admin backup, automatic pre-migration backups, and pre-restore safety
+backups only. See [`docs/backup.md`](docs/backup.md).
 
 Full procedures: [`docs/backup.md`](docs/backup.md) and
 [`docs/upgrading.md`](docs/upgrading.md).
@@ -551,11 +560,14 @@ Application upgrades replace the executable only. Your database and `.meta`
 sidecar stay where they are. The application remembers the last database and
 shows recent databases on the unlock screen.
 
-Schema version 14 is current. A v13 database opens with a one-time migration
-that rebuilds `cve_matches`, `cve_product_matches`, and `cve_dispositions` to
+Schema version 15 is current. A v14 database opens with a one-time migration
+that adds first-class container records (`containers`, `container_events`) and
+artifact records (`artifacts`, `artifact_events`) plus their indexes and CI
+triggers while preserving all existing data. A v13 database receives v14 first,
+which rebuilds `cve_matches`, `cve_product_matches`, and `cve_dispositions` to
 add `accepted_risk` plus owner/justification/mitigation/expiry and vendor-status
 metadata while preserving match rows, dispositions, and event history, and
-creates `cve_posture_history` and `cve_vex_statements`. A v12 database first
+creates `cve_posture_history` and `cve_vex_statements`, then v15. A v12 database first
 receives v13, which rebuilds match tables for `vendor_wont_fix` and adds
 `cve_dispositions`, then v14. A v11 database first receives v12, which adds
 `fixed_version` to `cve_product_matches` so existing NVD product findings show
@@ -576,7 +588,8 @@ Debian/Kali hosts report dpkg source-package metadata and Flatpak/Snap, per-user
 Windows, and Docker deep container scanning (OS packages plus running-container
 language probes) are collected; existing agent rows fall back to binary package
 names/versions until their next report. SBOM imports use the existing
-agent/report/history tables on schema v14 and need no migration. Product matches,
+agent/report/history tables plus schema v15 artifact records; a v14 database
+migrates automatically when opened. Product matches,
 advisory enrichment, vendor statuses, posture history, and NVD derived fixed
 versions are populated by the next feed sync runs. A v7 database also receives
 the v8 migration that adds multi-port service records (`ip_address_ports`) and
@@ -681,12 +694,29 @@ password vault instead.
   Fedora: installed DEB/RPM packages, Flatpak/Snap applications, Docker
   container/image metadata plus deep container scans (dpkg including
   `/var/lib/dpkg/status.d`, apk, running RPM queries/stopped RPM host fallback,
-  and fixed read-only language probes for Python, Node, Ruby, and PHP in
-  running containers) when the CLI can reach the daemon, and machine-wide plus
-  per-user Windows uninstall registry entries, per-host token enrollment,
-  revocable access, current software, a bounded added/removed/updated timeline,
-  optional CI linking with a one-shot **Fill CI from agent** action, and a
-  dedicated Applications view.
+  and fixed read-only language probes for Python including virtualenv
+  site-packages, Node, Ruby, and PHP in running containers, plus bounded
+  manifest/file probes for Go `go.mod`/`vendor/modules.txt`, Maven JAR/Spring
+  Boot libraries, .NET `*.deps.json`, and Rust `Cargo.lock`) when the CLI can
+  reach the daemon, and machine-wide plus per-user Windows uninstall registry
+  entries, per-host token enrollment, revocable access, current software, a
+  bounded added/removed/updated timeline, optional CI linking with a one-shot
+  **Fill CI from agent** action, and a dedicated Applications view.
+- **First-class container and artifact records**: schema v15 `containers`
+  records track container ID, image repo/tag/digest, state/status, container OS,
+  compose project/service/working directory/config, Kubernetes namespace/pod/
+  container/UID, labels, optional owner CI, first/last seen, and an immutable
+  added/updated/removed event history. Imported CycloneDX/SPDX SBOMs are
+  tracked as first-class `artifacts` records with format/spec version,
+  content checksum, component/skipped counts, CI link, import count, and import
+  history. The **Containers** tab supports search/state/removed filters, owner
+  CI assignment, and inline history; **Imported artifacts** appears in the
+  Vulnerabilities tab.
+- **Online server backup and restore**: administrator-only **Backup** downloads
+  a consistent encrypted `.zip` (`.cmdb` + `.meta`) using SQLite's online
+  backup API; **Restore** validates and atomically replaces the live database
+  with a pre-restore safety backup (`--backup-dir`), reloads auth state, and
+  revokes all sessions. Local desktop Backup/Restore to a new path remains.
 - **Vulnerability assessment** for Ubuntu, Debian, Red Hat Enterprise Linux,
   AlmaLinux, Rocky Linux, SUSE, openSUSE, Kali, Fedora, Linux Flatpak/Snap/Docker,
   and Windows agents, plus imported CycloneDX/SPDX SBOM artifacts and CIs with
@@ -726,9 +756,12 @@ password vault instead.
   zone, and optional subnet splitting. IPv4 input accepts a CIDR prefix or a
   dotted-decimal subnet mask. The page also explains addressing, prefixes, DHCP
   modes, ports, private ranges, and IPv6 concepts.
-- **Encrypted database backup** from the application; the backup is consistent
-  while the database is open and includes the matching `.meta` sidecar.
-- **Restore to a new database path** from the unlock screen.
+- **Encrypted database backup**: desktop file-dialog backup or server admin
+  encrypted zip download; both use SQLite's online backup API and include the
+  matching `.meta` sidecar.
+- **Restore**: desktop restore to a new database path from the unlock screen;
+  server admin restore of an encrypted backup zip with passphrase validation,
+  pre-restore safety backup, and session revocation.
 - **Automatic pre-migration backup** before a schema upgrade, with the backup
   path shown after opening.
 - **Last database and recent database list**, stored in a per-user config file
@@ -983,9 +1016,10 @@ link, schema v9 added vulnerability assessment tables and agent source package
 fields, schema v10 added CI product match tables, schema v11 added advisory
 enrichment fields, lookup caching, and seeded CPE fields, schema v12 added
 product-match fixed versions, schema v13 added `vendor_wont_fix` and bulk
-triage dispositions, and schema v14 adds accepted-risk metadata, vendor
-statuses, posture history, and VEX/CSAF statements, but user authentication
-state stays in that JSON document.
+triage dispositions, schema v14 added accepted-risk metadata, vendor
+statuses, posture history, and VEX/CSAF statements, and schema v15 adds
+first-class container/artifact records, but user authentication state stays in
+that JSON document.
 Sessions are memory-only. The desktop client does not start the server
 automatically, and Windows server support is future work. See
 [`docs/authentication.md`](docs/authentication.md) for architecture, flags,
@@ -1014,15 +1048,17 @@ Before go-live:
   create additional administrators later if needed.
 - Enroll TOTP and generate recovery codes for every account. The server forces
   both before inventory access; changing either requires the current password.
-- Stop the server before copying the database pair. There is no online backup
-  API, and the user-facing Backup action is hidden in server mode.
-- Plan for sessions to be lost on every restart.
+- Use administrator **Backup** to download an encrypted backup zip while the
+  server is running; **Restore** replaces the live database after validation
+  and keeps a pre-restore safety pair under `--backup-dir`. Test restores on a
+  copy before relying on them.
+- Plan for sessions to be lost on every restart or restore.
 
 | Area | Current server behavior | Go-live implication |
 |---|---|---|
 | Availability | One process, one database, no clustering/HA | Plan a maintenance window for restarts and backups. |
 | Concurrency | All API requests are serialized | A long import, scan operation, or audit verification blocks other users. |
-| Backup | Offline copy only; no online API | Stop the service, copy `.cmdb` + `.meta`, restart. Test restore. |
+| Backup | Admin online encrypted zip download and zip restore; pre-restore safety backups under `--backup-dir` | Back up regularly, store the zip/key separately, and test restore + login on a copy. |
 | Export | Generic export/save operations are blocked in server mode | Vulnerability reports download through the authenticated `/api/v1/cve/report` endpoint; there is no browser download of inventory or `.drawio` files. |
 | Vulnerabilities | Server pulls public feeds over HTTPS on a schedule (default 6h; `0` disables), including Kali, Fedora, Alma/Rocky/SUSE/openSUSE OSV, NVD product matching, and per-CVE CVE List V5/CISA-ADP/OSV.dev/GitHub/EUVD enrichment; matches are in the encrypted database; administrators can trigger **Sync now** | Allow egress to the documented feed hosts or disable sync; review approximation/CPE limitations, GitHub API rate limits, and update agents for Debian/Kali source-package metadata. |
 | Accounts | First admin + admin-created users, including additional admins; delete and credential reset | Self-delete and deleting the last enabled administrator are blocked; there is no admin demotion after creation. |
@@ -1098,8 +1134,9 @@ Operations:
 - `SIGTERM` performs an HTTP shutdown with a 10-second grace period.
 - `nmap` is included. Unprivileged `-sT` and `-sV` work; `-O` does not.
   Restrict discovery egress to authorized networks.
-- Back up by stopping the service and copying the `/data` volume pair; restore
-  the same way. There is no online backup API.
+- Administrators can download an encrypted backup zip from the UI or copy the
+  volume pair while stopped; restore uploads the zip and keeps a pre-restore
+  safety backup in `--backup-dir` (default `<db dir>/backups`).
 - Pin an immutable image tag or digest in production. `main`/`edge` track the
   default branch; `0.7.3`, `0.7`, and `latest` are release tags.
 - The image is public and contains no secrets; the database passphrase is
@@ -1152,9 +1189,9 @@ the one-time setup token to the journal. Read it, then open
 
 Install either the desktop+server package or the server-only package on a host,
 not both: they share `cmdb-server`, `cmdb-rpc`, web assets, and the systemd unit.
-The server-only package intentionally has no online backup/export feature; use
-`/healthz` and `/readyz` for monitoring. See the limitations above and in
-[`docs/server.md`](docs/server.md).
+The server-only package has no generic inventory export, but server-mode admins
+can use the encrypted backup/restore endpoints and `/healthz`/`/readyz` for
+monitoring. See the limitations above and in [`docs/server.md`](docs/server.md).
 
 ### Install the application inventory agent
 
@@ -2145,8 +2182,8 @@ cmdb_tests                       ok
 `cmdb_server_tests` runs the Go unit tests (`auth_test.go`, `server_test.go`,
 `agent_test.go`, `cve_test.go`, `cve_report_test.go`,
 `cve_sources_test.go`, `cve_enrich_test.go`, `cve_ubuntu_test.go`,
-`cve_docker_test.go`, `cve_container_test.go`, `cve_lang_test.go`, and
-`cve_win_test.go`). The CVE tests cover Debian/RPM/APK/CPE version ordering,
+`cve_docker_test.go`, `cve_container_test.go`, `cve_lang_test.go`,
+`cve_win_test.go`, and `backup_test.go`). The CVE tests cover Debian/RPM/APK/CPE version ordering,
 CVSS scoring, OVAL/OSV/Fedora/Kali/NVD/CVE List/EUVD/GitHub parser and matching
 fixtures, OSV Alpine/Alma/Rocky/SUSE/openSUSE matching, OSV language targets
 and archive matching (PyPI, npm, RubyGems, Packagist, Go, crates.io, Maven,
@@ -2162,9 +2199,13 @@ fixed-version reopen, posture history, OpenVEX/CSAF ingestion, product mapping
 attributes/aliases and product match import/incremental resolution, real
 v13→v14 migration with preserved rows/events/dispositions, bulk
 vendor-disposition/handled assessment and inheritance, CSV/JSON/PDF exports with
-schema v14 fields, PDF pagination, and the CVE API handlers. `test_sbom` covers
-CycloneDX/SPDX imports, PURL mapping, synthetic CI-linked agent reuse/history,
-audit, limits, and validation; `test_api` covers `sbom.import`.
+schema v14 fields, PDF pagination, and the CVE API handlers. `test_sbom` covers CycloneDX/SPDX imports, PURL mapping, synthetic CI-linked
+agent reuse/history, audit, limits, and validation; `test_containers` covers
+first-class container records/metadata/history/owner-CI triggers and artifact
+records/import history; `test_api` covers `sbom.import`, artifact/container
+list/events, `db.backup_to`, and `db.restore_online`. Agent tests also cover
+Go mod/vendor, Cargo.lock, .NET deps.json, Maven fat-jar, and Python venv probe
+fixtures.
 `cmdb_agent_tests` runs the agent Go tests, including the dpkg/RPM,
 Flatpak/Snap/Docker, container OS-release/APK/archive parsing,
 `/var/lib/dpkg/status.d`, stopped-RPM fallback, language probe JSON/dedupe/caps,
@@ -2299,9 +2340,10 @@ Ready-to-use examples are in [`examples/`](examples/):
 - No single-instance guard. Two processes may attempt to open the same database;
   use the application lock and avoid shared or network filesystems. The server
   also assumes one process per database.
-- No configurable automatic or scheduled backups. **Backup** is manual; the
-  production rollout requires manual, automatic, and scheduled modes with
-  configurable destination/interval/retention.
+- No configurable automatic or scheduled backups. Desktop **Backup** is manual,
+  server **Backup** is an admin-triggered download, and schema migrations create
+  automatic pre-migration backups; the production rollout still requires
+  scheduled backup policy.
 - No automatic update mechanism. Users must install new releases manually and
   watch for security fixes.
 - No database integrity check on open. Corruption is detected through SQLCipher
@@ -2309,10 +2351,9 @@ Ready-to-use examples are in [`examples/`](examples/):
   launch.
 - No off-device audit export. The hash chain is local and can be rewritten by an
   attacker who has the database key.
-- No online server backup, restore, or export. Server-mode Backup and export
-  actions are hidden/blocked; a consistent backup requires stopping the server
-  and copying the `.cmdb` + `.meta` pair. There is no browser download of
-  inventory or `.drawio` files in server mode.
+- No generic server inventory export or `.drawio` browser download. Server-mode
+  admin **Backup/Restore** only streams/replaces the encrypted database zip;
+  other export actions remain hidden/blocked.
 - The server-only package installs a hardened systemd unit, but there is no
   separate flags/config file; paths and timeouts are edited in the unit. The
   server exposes `/healthz` and `/readyz` and handles `SIGTERM` gracefully, but
@@ -2361,7 +2402,10 @@ Ready-to-use examples are in [`examples/`](examples/):
   this removes its software, reports, and history but not linked CIs or audit
   entries.
 - Agent history retention is global, not per-host, and the UI has no export of
-  application inventory/history yet.
+  application inventory/history yet. First-class container/artifact records are
+  viewable and linkable to owner CIs in the UI/API; vulnerability findings still
+  roll up to the host agent's linked CI, and container/artifact records are not
+  yet copied into generic CSV/JSON exports.
 - The MSI `SERVER_URL`/`ENROLLMENT_TOKEN` properties can appear in installation
   logs; use a short-lived one-time token or post-install enrollment.
 - The agent Windows service runs as `LocalSystem` because it reads machine-wide
@@ -2406,6 +2450,10 @@ Ready-to-use examples are in [`examples/`](examples/):
   lengths, but the UI is the only consumer and no independent report signature is
   used.
 - Signing, SBOMs, and build provenance are not used for the current rollout.
+- Agent language probes require a running container with the runtime or manifest
+  files; Go/Java/.NET/Rust probes use manifests/JAR/deps/lock files rather than
+  binary build-info extraction, and Python virtualenv discovery covers common
+  paths plus cwd/.venv/venv, not arbitrary filesystem locations.
   Windows artifacts are unsigned and may trigger SmartScreen; `SHA256SUMS` is the
   only published integrity check. Reproducible-build verification is not yet
   performed.
@@ -2469,8 +2517,9 @@ is still needed before a public or enterprise production rollout.
 - [ ] Define the policy for admin-created initial passwords, forced changes,
       password resets, recovery-code storage, and account disable/removal.
 - [ ] Perform a server backup/restore drill, including `auth.state`, login,
-      TOTP, recovery-code, and audit-chain verification. The server must be
-      stopped for the copy.
+      TOTP, recovery-code, and audit-chain verification. Use the admin
+      **Backup** zip/Restore flow and verify the pre-restore safety pair; also
+      test an offline stop/copy/restore on a copy.
 - [ ] Perform a server upgrade/rollback drill and document that sessions are
       lost and future schema migrations create a pre-upgrade backup.
 - [ ] Define journald retention/access, audit retention, monitoring, alerting,

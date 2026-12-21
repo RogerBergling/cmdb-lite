@@ -273,6 +273,110 @@ static const char agents_schema_sql[] =
   "CREATE INDEX IF NOT EXISTS idx_ci_attributes_lookup\n"
   "  ON ci_attributes(field_key, value);\n";
 
+static const char containers_schema_sql[] =
+  "CREATE TABLE IF NOT EXISTS containers (\n"
+  "  id TEXT PRIMARY KEY NOT NULL,\n"
+  "  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,\n"
+  "  container_name TEXT NOT NULL,\n"
+  "  container_id TEXT NOT NULL DEFAULT '',\n"
+  "  image_ref TEXT NOT NULL DEFAULT '',\n"
+  "  image_repo TEXT NOT NULL DEFAULT '',\n"
+  "  image_tag TEXT NOT NULL DEFAULT '',\n"
+  "  image_id TEXT NOT NULL DEFAULT '',\n"
+  "  image_digest TEXT NOT NULL DEFAULT '',\n"
+  "  state TEXT NOT NULL DEFAULT '',\n"
+  "  status TEXT NOT NULL DEFAULT '',\n"
+  "  os_id TEXT NOT NULL DEFAULT '',\n"
+  "  os_name TEXT NOT NULL DEFAULT '',\n"
+  "  os_version TEXT NOT NULL DEFAULT '',\n"
+  "  codename TEXT NOT NULL DEFAULT '',\n"
+  "  architecture TEXT NOT NULL DEFAULT '',\n"
+  "  publisher TEXT NOT NULL DEFAULT '',\n"
+  "  compose_project TEXT NOT NULL DEFAULT '',\n"
+  "  compose_service TEXT NOT NULL DEFAULT '',\n"
+  "  compose_workdir TEXT NOT NULL DEFAULT '',\n"
+  "  compose_config TEXT NOT NULL DEFAULT '',\n"
+  "  k8s_namespace TEXT NOT NULL DEFAULT '',\n"
+  "  k8s_pod TEXT NOT NULL DEFAULT '',\n"
+  "  k8s_container TEXT NOT NULL DEFAULT '',\n"
+  "  k8s_uid TEXT NOT NULL DEFAULT '',\n"
+  "  labels_json TEXT NOT NULL DEFAULT '',\n"
+  "  owner_ci_id TEXT NOT NULL DEFAULT '',\n"
+  "  snapshot_hash TEXT NOT NULL DEFAULT '',\n"
+  "  first_seen_at TEXT NOT NULL,\n"
+  "  last_seen_at TEXT NOT NULL,\n"
+  "  last_report_id TEXT NOT NULL DEFAULT '',\n"
+  "  removed_at TEXT NOT NULL DEFAULT '',\n"
+  "  UNIQUE(agent_id, container_name)\n"
+  ");\n"
+  "CREATE INDEX IF NOT EXISTS idx_containers_agent\n"
+  "  ON containers(agent_id, removed_at);\n"
+  "CREATE INDEX IF NOT EXISTS idx_containers_owner_ci\n"
+  "  ON containers(owner_ci_id);\n"
+  "CREATE INDEX IF NOT EXISTS idx_containers_state\n"
+  "  ON containers(state);\n"
+  "CREATE INDEX IF NOT EXISTS idx_containers_image_repo\n"
+  "  ON containers(image_repo);\n"
+  "CREATE TABLE IF NOT EXISTS container_events (\n"
+  "  id INTEGER PRIMARY KEY AUTOINCREMENT,\n"
+  "  container_id TEXT NOT NULL REFERENCES containers(id) ON DELETE CASCADE,\n"
+  "  agent_id TEXT NOT NULL,\n"
+  "  report_id TEXT NOT NULL DEFAULT '',\n"
+  "  event_type TEXT NOT NULL\n"
+  "    CHECK (event_type IN ('added','updated','removed')),\n"
+  "  detail TEXT NOT NULL DEFAULT '',\n"
+  "  occurred_at TEXT NOT NULL\n"
+  ");\n"
+  "CREATE INDEX IF NOT EXISTS idx_container_events_container\n"
+  "  ON container_events(container_id, occurred_at DESC, id DESC);\n"
+  "CREATE INDEX IF NOT EXISTS idx_container_events_agent\n"
+  "  ON container_events(agent_id, occurred_at DESC);\n"
+  "CREATE TRIGGER IF NOT EXISTS trg_container_owner_ci_delete\n"
+  "AFTER DELETE ON cis\n"
+  "BEGIN\n"
+  "  UPDATE containers SET owner_ci_id = '' WHERE owner_ci_id = OLD.id;\n"
+  "END;\n"
+  "CREATE TABLE IF NOT EXISTS artifacts (\n"
+  "  id TEXT PRIMARY KEY NOT NULL,\n"
+  "  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,\n"
+  "  ci_id TEXT NOT NULL DEFAULT '',\n"
+  "  artifact_key TEXT NOT NULL,\n"
+  "  format TEXT NOT NULL DEFAULT '',\n"
+  "  spec_version TEXT NOT NULL DEFAULT '',\n"
+  "  content_checksum TEXT NOT NULL DEFAULT '',\n"
+  "  component_count INTEGER NOT NULL DEFAULT 0,\n"
+  "  skipped_count INTEGER NOT NULL DEFAULT 0,\n"
+  "  first_imported_at TEXT NOT NULL,\n"
+  "  last_imported_at TEXT NOT NULL,\n"
+  "  removed_at TEXT NOT NULL DEFAULT '',\n"
+  "  UNIQUE(ci_id, artifact_key)\n"
+  ");\n"
+  "CREATE INDEX IF NOT EXISTS idx_artifacts_ci\n"
+  "  ON artifacts(ci_id, removed_at);\n"
+  "CREATE INDEX IF NOT EXISTS idx_artifacts_agent\n"
+  "  ON artifacts(agent_id);\n"
+  "CREATE TABLE IF NOT EXISTS artifact_events (\n"
+  "  id INTEGER PRIMARY KEY AUTOINCREMENT,\n"
+  "  artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,\n"
+  "  ci_id TEXT NOT NULL DEFAULT '',\n"
+  "  event_type TEXT NOT NULL\n"
+  "    CHECK (event_type IN ('imported','updated')),\n"
+  "  format TEXT NOT NULL DEFAULT '',\n"
+  "  spec_version TEXT NOT NULL DEFAULT '',\n"
+  "  content_checksum TEXT NOT NULL DEFAULT '',\n"
+  "  component_count INTEGER NOT NULL DEFAULT 0,\n"
+  "  skipped_count INTEGER NOT NULL DEFAULT 0,\n"
+  "  detail TEXT NOT NULL DEFAULT '',\n"
+  "  occurred_at TEXT NOT NULL\n"
+  ");\n"
+  "CREATE INDEX IF NOT EXISTS idx_artifact_events_artifact\n"
+  "  ON artifact_events(artifact_id, occurred_at DESC, id DESC);\n"
+  "CREATE TRIGGER IF NOT EXISTS trg_artifact_ci_delete\n"
+  "AFTER DELETE ON cis\n"
+  "BEGIN\n"
+  "  UPDATE artifacts SET ci_id = '' WHERE ci_id = OLD.id;\n"
+  "END;\n";
+
 static const char ipam_schema_sql[] =
   "CREATE TABLE IF NOT EXISTS ip_subnets (\n"
   "  id TEXT PRIMARY KEY NOT NULL,\n"
@@ -755,7 +859,10 @@ int cmdb_schema_create(cmdb_db_t *db, cmdb_error_t *err) {
       cmdb_db_exec(db, cve_vex_schema_sql, err) != 0) {
     return -1;
   }
-  return cmdb_db_exec(db, cve_disposition_schema_sql, err);
+  if (cmdb_db_exec(db, cve_disposition_schema_sql, err) != 0) {
+    return -1;
+  }
+  return cmdb_db_exec(db, containers_schema_sql, err);
 }
 
 static int schema_migrate_v10(cmdb_db_t *db, cmdb_error_t *err) {
@@ -1850,6 +1957,10 @@ static int schema_migrate_v9(cmdb_db_t *db, cmdb_error_t *err) {
   return cmdb_db_exec(db, cve_schema_sql, err);
 }
 
+static int schema_migrate_v15(cmdb_db_t *db, cmdb_error_t *err) {
+  return cmdb_db_exec(db, containers_schema_sql, err);
+}
+
 int cmdb_schema_migrate(cmdb_db_t *db, cmdb_error_t *err) {
   char value[64];
   int version = 0;
@@ -1981,6 +2092,12 @@ int cmdb_schema_migrate(cmdb_db_t *db, cmdb_error_t *err) {
   }
   if (version < 14) {
     if (schema_migrate_v14(db, err) != 0) {
+      (void)cmdb_db_rollback(db, NULL);
+      return -1;
+    }
+  }
+  if (version < 15) {
+    if (schema_migrate_v15(db, err) != 0) {
       (void)cmdb_db_rollback(db, NULL);
       return -1;
     }

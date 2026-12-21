@@ -35,12 +35,14 @@ const (
 var dockerTagVersionPattern = regexp.MustCompile(`(?i)^v?(\d+(?:\.\d+){0,4}(?:[a-z]\d*)?)`)
 
 type dockerPSRecord struct {
-	ID      string `json:"ID"`
-	Names   string `json:"Names"`
-	Image   string `json:"Image"`
-	ImageID string `json:"ImageID"`
-	Labels  string `json:"Labels"`
-	State   string `json:"State"`
+	ID        string `json:"ID"`
+	Names     string `json:"Names"`
+	Image     string `json:"Image"`
+	ImageID   string `json:"ImageID"`
+	Labels    string `json:"Labels"`
+	State     string `json:"State"`
+	Status    string `json:"Status"`
+	CreatedAt string `json:"CreatedAt"`
 }
 
 type dockerContainer struct {
@@ -137,6 +139,42 @@ func dockerTagVersion(tag string) string {
 		return match[1]
 	}
 	return ""
+}
+
+type dockerContainerMeta struct {
+	Container      string            `json:"container"`
+	ContainerID    string            `json:"container_id,omitempty"`
+	Image          string            `json:"image,omitempty"`
+	Repo           string            `json:"repo,omitempty"`
+	Tag            string            `json:"tag,omitempty"`
+	ImageID        string            `json:"image_id,omitempty"`
+	ImageDigest    string            `json:"image_digest,omitempty"`
+	State          string            `json:"state,omitempty"`
+	Status         string            `json:"status,omitempty"`
+	Publisher      string            `json:"publisher,omitempty"`
+	ComposeProject string            `json:"compose_project,omitempty"`
+	ComposeService string            `json:"compose_service,omitempty"`
+	ComposeWorkdir string            `json:"compose_workdir,omitempty"`
+	ComposeConfig  string            `json:"compose_config,omitempty"`
+	K8sNamespace   string            `json:"k8s_namespace,omitempty"`
+	K8sPod         string            `json:"k8s_pod,omitempty"`
+	K8sContainer   string            `json:"k8s_container,omitempty"`
+	K8sUID         string            `json:"k8s_uid,omitempty"`
+	Labels         map[string]string `json:"labels,omitempty"`
+}
+
+func dockerLabelMap(labels string) map[string]string {
+	result := make(map[string]string)
+	for _, part := range strings.Split(labels, ",") {
+		name, value, found := strings.Cut(part, "=")
+		name = strings.TrimSpace(name)
+		value = strings.TrimSpace(value)
+		if !found || name == "" || value == "" {
+			continue
+		}
+		result[name] = value
+	}
+	return result
 }
 
 func dockerLabelValue(labels, key string) string {
@@ -248,8 +286,68 @@ func parseDockerContainers(output string) ([]dockerContainer, []string) {
 	return containers, errs
 }
 
+func dockerContainerMetadataMeta(container dockerContainer) dockerContainerMeta {
+	labels := dockerLabelMap(container.record.Labels)
+	imageID := cleanText(container.record.ImageID, 127)
+	meta := dockerContainerMeta{
+		Container:   cleanText(container.name, 255),
+		ContainerID: cleanText(container.record.ID, 127),
+		Image:       cleanText(container.image, 255),
+		Repo:        cleanText(container.repo, 255),
+		Tag:         cleanText(container.tag, 127),
+		ImageID:     imageID,
+		State:       cleanText(container.record.State, 31),
+		Status:      cleanText(container.record.Status, 127),
+		Publisher:   cleanText(container.publisher, 128),
+	}
+	if strings.HasPrefix(strings.ToLower(imageID), "sha256:") {
+		meta.ImageDigest = imageID
+	}
+	selected := map[string]string{}
+	for _, key := range []string{
+		"com.docker.compose.project",
+		"com.docker.compose.service",
+		"com.docker.compose.project.working_dir",
+		"com.docker.compose.project.config_files",
+		"io.kubernetes.pod.namespace",
+		"io.kubernetes.pod.name",
+		"io.kubernetes.container.name",
+		"io.kubernetes.pod.uid",
+	} {
+		if value, ok := labels[key]; ok {
+			selected[key] = cleanText(value, 127)
+		}
+	}
+	meta.ComposeProject = selected["com.docker.compose.project"]
+	meta.ComposeService = selected["com.docker.compose.service"]
+	meta.ComposeWorkdir = selected["com.docker.compose.project.working_dir"]
+	meta.ComposeConfig = selected["com.docker.compose.project.config_files"]
+	meta.K8sNamespace = selected["io.kubernetes.pod.namespace"]
+	meta.K8sPod = selected["io.kubernetes.pod.name"]
+	meta.K8sContainer = selected["io.kubernetes.container.name"]
+	meta.K8sUID = selected["io.kubernetes.pod.uid"]
+	if len(selected) > 0 {
+		meta.Labels = selected
+	}
+	return meta
+}
+
 func dockerContainerMetadataApp(container dockerContainer) Application {
 	arch := normalizedArchitecture(runtime.GOARCH)
+	installLocation := container.installLoc
+	meta := dockerContainerMetadataMeta(container)
+	if payload, err := json.Marshal(meta); err == nil &&
+		len("docker-meta:")+len(payload) <= 1023 {
+		installLocation = "docker-meta:" + string(payload)
+	} else {
+		meta.Labels = nil
+		meta.ComposeWorkdir = ""
+		meta.ComposeConfig = ""
+		if payload, err := json.Marshal(meta); err == nil &&
+			len("docker-meta:")+len(payload) <= 1023 {
+			installLocation = "docker-meta:" + string(payload)
+		}
+	}
 	return Application{
 		Key:             cleanText("docker:"+container.name, 255),
 		Name:            container.displayName,
@@ -259,7 +357,7 @@ func dockerContainerMetadataApp(container dockerContainer) Application {
 		SourcePackage:   cleanText(container.repo, 255),
 		SourceVersion:   container.sourceVersion,
 		Architecture:    arch,
-		InstallLocation: container.installLoc,
+		InstallLocation: installLocation,
 	}
 }
 

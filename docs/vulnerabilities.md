@@ -123,9 +123,14 @@ core, creates or updates a synthetic active agent named for the artifact with
 `os_family='sbom'`, links it to the selected CI, stores current components plus
 report/event history, and returns format, component, added, removed, updated,
 and skipped counts. The same CI + artifact reuses the same synthetic agent;
-different artifacts or CIs create separate synthetic agents. A synthetic agent
-is marked **SBOM import** in the Applications tab and can be deleted like any
-other agent; revoking it blocks further imports of that artifact until deleted.
+different artifacts or CIs create separate synthetic agents. Each import also
+updates a first-class `artifacts` record with format/spec version, content
+checksum, component/skipped counts, import count, and append-only
+`artifact_events` history, shown in the **Imported artifacts** card in the
+Vulnerabilities tab and available through `artifacts.list`/`artifacts.events`.
+A synthetic agent is marked **SBOM import** in the Applications tab and can be
+deleted like any other agent; revoking it blocks further imports of that
+artifact until deleted.
 
 Language PURLs feed the OSV language targets (`osv:pypi`, `osv:npm`,
 `osv:rubygems`, `osv:packagist`, `osv:golang`, `osv:cargo`, `osv:maven`,
@@ -158,8 +163,8 @@ product attributes:
 | Any CI with complete product mapping attributes | NVD CPE product matching | Uses `nvd-cpe` plus the CPE aliases below; no agent is required. |
 | Windows 10/11 and Windows Server 2016–2025 agents | Windows OS build + curated machine-wide and per-user uninstall-registry application catalog | Uses the same `nvd-cpe` feed for OS build thresholds and mapped installed applications collected from HKLM and loaded HKEY_USERS hives. |
 | Flatpak and Snap applications on Linux agents | Agent app inventory + curated NVD CPE application catalog | Reports application ID, name, version, branch, architecture, origin, and installation as `flatpak`/`snap` sources; recognized desktop apps map to NVD CPE vendor/product/version (for example Firefox, Chrome, Edge, VLC, LibreOffice, Wireshark, Git). |
-| Docker containers/images on agent hosts | Docker CLI inventory + deep container scan + curated NVD CPE image catalog | Collects all local containers (`docker ps --all`) when the agent can reach the daemon. Each container's `/etc/os-release` (or `/usr/lib/os-release`, with known-image fallback) sets its OS identity. OS packages are read from the container's own package database: dpkg `/var/lib/dpkg/status` with `/var/lib/dpkg/status.d` archive fallback for distroless Debian images (`docker cp`), Alpine `/lib/apk/db/installed` (`docker cp`), and RPM distributions via fixed read-only `docker exec rpm -qa --qf ...` for running containers plus a host-`rpm` fallback that copies the stopped container's `rpmdb.sqlite` from `/var/lib/rpm` or `/usr/lib/sysimage/rpm`; unknown OS images try dpkg, apk, then RPM. Packages match that container OS's feed: Ubuntu/Debian OVAL, Alpine OSV, Fedora updateinfo, Red Hat/AlmaLinux/Rocky/SUSE/openSUSE OSV. Running containers are also probed with fixed read-only `docker exec` scripts for language dependencies: Python (`importlib.metadata`), Node (`package.json`/`node_modules`), Ruby (`Gem::Specification`), and PHP Composer (`vendor/composer/installed.json`), capped at 4,000 packages/source, 8 MiB output, and 10 seconds per probe. Those language entries match the OSV language ecosystem feeds for their container. Image repository and numeric tag/OCI version additionally map common server images (nginx, Apache HTTP Server, PostgreSQL, MySQL, MariaDB, Redis, MongoDB, Memcached, RabbitMQ, Node.js, Python, Go, PHP, WordPress, Nextcloud, Grafana, Prometheus, Elasticsearch/Kibana/Logstash, Traefik, Caddy, HAProxy, Vault, Consul, MinIO, Jenkins, Gitea, Ghost, InfluxDB, Keycloak, SonarQube, Portainer, Pi-hole, Synapse, Vaultwarden) to NVD CPE data. Container findings remain linked to the host CI and include the container name. `latest`/digest-only/unrecognized images stay visible in Applications but are not NVD image-matched. Scratch/distroless containers without a readable package database, a running language runtime probe, or an imported SBOM remain unassessed. |
-| Imported CycloneDX/SPDX SBOM artifacts | SBOM import PURL extraction + language/OS feeds | Imported via **Import SBOM** or `sbom.import`, associated with a CI and optional artifact key, stored as a synthetic `os_family='sbom'` agent with normal report/history diffing. PURL language components match PyPI/npm/RubyGems/Packagist/Go/crates.io/Maven/NuGet OSV feeds; `deb`/`apk`/`rpm` PURLs match the inferred distro feed when a distro is identifiable. Generic components are inventory-only; CPE-only components are not matched. Up to 32 MB and 20,000 components. |
+| Docker containers/images on agent hosts | Docker CLI inventory + deep container scan + curated NVD CPE image catalog | Collects all local containers (`docker ps --all`) when the agent can reach the daemon. Each container's `/etc/os-release` (or `/usr/lib/os-release`, with known-image fallback) sets its OS identity. OS packages are read from the container's own package database: dpkg `/var/lib/dpkg/status` with `/var/lib/dpkg/status.d` archive fallback for distroless Debian images (`docker cp`), Alpine `/lib/apk/db/installed` (`docker cp`), and RPM distributions via fixed read-only `docker exec rpm -qa --qf ...` for running containers plus a host-`rpm` fallback that copies the stopped container's `rpmdb.sqlite` from `/var/lib/rpm` or `/usr/lib/sysimage/rpm`; unknown OS images try dpkg, apk, then RPM. Packages match that container OS's feed: Ubuntu/Debian OVAL, Alpine OSV, Fedora updateinfo, Red Hat/AlmaLinux/Rocky/SUSE/openSUSE OSV. Running containers are also probed with fixed read-only `docker exec` scripts for language dependencies: Python (`importlib.metadata`, including common virtualenv site-packages), Node (`package.json`/`node_modules`), Ruby (`Gem::Specification`), and PHP Composer (`vendor/composer/installed.json`), capped at 4,000 packages/source, 8 MiB output, 10 seconds per interpreter probe, and 12,000 total entries per container. A fixed-argv `find` plus bounded read-only `docker cp`/parsing also discovers Go (`go.mod`, `vendor/modules.txt`), Rust (`Cargo.lock`), .NET (`*.deps.json`), and Maven JAR/pom/nested lib dependencies in running containers. Those language entries match the OSV language ecosystem feeds for their container. Image repository and numeric tag/OCI version additionally map common server images (nginx, Apache HTTP Server, PostgreSQL, MySQL, MariaDB, Redis, MongoDB, Memcached, RabbitMQ, Node.js, Python, Go, PHP, WordPress, Nextcloud, Grafana, Prometheus, Elasticsearch/Kibana/Logstash, Traefik, Caddy, HAProxy, Vault, Consul, MinIO, Jenkins, Gitea, Ghost, InfluxDB, Keycloak, SonarQube, Portainer, Pi-hole, Synapse, Vaultwarden) to NVD CPE data. Container findings remain linked to the host CI and include the container name. `latest`/digest-only/unrecognized images stay visible in Applications but are not NVD image-matched. Scratch/distroless containers without a readable package database, a running language runtime probe, or an imported SBOM remain unassessed. |
+| Imported CycloneDX/SPDX SBOM artifacts | SBOM import PURL extraction + language/OS feeds | Imported via **Import SBOM** or `sbom.import`, associated with a CI and optional artifact key, stored as a synthetic `os_family='sbom'` agent with normal report/history diffing and a schema v15 `artifacts` record with checksum/import history. PURL language components match PyPI/npm/RubyGems/Packagist/Go/crates.io/Maven/NuGet OSV feeds; `deb`/`apk`/`rpm` PURLs match the inferred distro feed when a distro is identifiable. Generic components are inventory-only; CPE-only components are not matched. Up to 32 MB and 20,000 components. |
 | Cloud, SaaS, and appliance/firmware CIs | CI product mapping attributes | Any CI type (including Firewall, Router, Switch, Cloud Service, or Business Service) with complete vendor/product/version or CPE/firmware attributes is matched against NVD CPE data. |
 | Other platforms without a product mapping | Not supported | Appear as **Unassessed** until a supported feed/mapping or matching rule is available. |
 
@@ -419,14 +424,19 @@ inventory size while still converging to full coverage.
   take precedence over the source package range. Alpine uses the exact
   `Alpine:v<major>.<minor>` ecosystem and APK version ordering.
 - **Container deep scan:** running containers are probed with fixed read-only
-  `docker exec` scripts (Python, Node, Ruby, PHP Composer) and stopped
-  containers use read-only `docker cp` package database extraction where
-  supported; RPM containers try fixed `docker exec rpm` while running and a
-  host-`rpm` copied-database fallback for stopped containers when the host has
-  RPM available. Language findings use synthetic per-container targets with
-  `package_source` equal to the language ecosystem source (`pypi`, `npm`,
-  `rubygems`, `packagist`), `source_id='osv:<source>'`, and container-scoped app
-  keys. Container findings remain linked to the host agent and CI.
+  `docker exec` scripts (Python including common venvs, Node, Ruby, PHP
+  Composer) plus fixed `find`/bounded `docker cp` manifest/JAR/deps/lock probes
+  for Go, Maven, .NET, and Rust; stopped containers use read-only `docker cp`
+  package database extraction where supported; RPM containers try fixed
+  `docker exec rpm` while running and a host-`rpm` copied-database fallback for
+  stopped containers when the host has RPM available. Language findings use
+  synthetic per-container targets with `package_source` equal to the language
+  ecosystem source (`pypi`, `npm`, `rubygems`, `packagist`, `golang`, `cargo`,
+  `maven`, `nuget`), `source_id='osv:<source>'`, and container-scoped app keys.
+  Container findings remain linked to the host agent and CI. First-class
+  container records (`containers`/`container_events`) track ID, digest,
+  state/status, OS, compose/Kubernetes metadata, owner CI, and change history;
+  legacy host-linked findings are unchanged.
 - **SBOM PURL components:** imported CycloneDX/SPDX components map PURL types to
   language sources or `deb`/`apk`/`rpm` OS sources as described above and are
   matched only by the synthetic `os_family='sbom'` agent's target split. Generic
@@ -691,9 +701,29 @@ server mode authenticated users download it from
 delete them according to data-handling policy. Exports are audited with the
 format used.
 
+## First-class container and artifact records
+
+Schema v15 introduces `containers`/`container_events` and
+`artifacts`/`artifact_events` (see [`data-model.md`](data-model.md)). Agents send
+structured `docker-meta:` metadata for each container; the C core syncs current
+container records and event history inside agent report transactions, merging
+`docker-pkg:` OS/package metadata and marking missing containers removed only on
+complete reports. The **Containers** tab lists records with search, state and
+removed filters, image/digest/OS/compose/Kubernetes columns, app counts, inline
+history (`containers.events`), and an optional owner CI assignment separate
+from the host agent's CI (`containers.link_ci`). Deleting a CI clears container
+owner links; deleting an agent cascades its containers/events. Imported SBOM
+artifacts are first-class records shown in **Imported artifacts** and exposed
+through `artifacts.list`/`artifacts.events`. These records are inventory and
+history metadata: CVE findings still attach to agents and roll up through the
+host agent's linked CI; generic CSV/JSON exports do not yet include container or
+artifact rows.
+
 ## Relevant database tables
 
-Schema v14 is current. Schema v9 added the vulnerability tables and agent
+Schema v15 is current. Schema v15 adds `containers`, `container_events`,
+`artifacts`, and `artifact_events` plus CI-delete triggers/owner links. Schema
+v9 added the vulnerability tables and agent
 source-package columns; v10 added CI product match tables; v11 added advisory
 enrichment columns (`cwe_json`, `ssvc_json`, `aliases_json`, `euvd_id`,
 `enrichment_json`), the `cve_enrichment` cache table, and seeded CPE fields on
@@ -721,6 +751,8 @@ normal `agents`/`agent_apps`/`agent_reports` tables with `os_family='sbom'` and
 - `cve_enrichment` (per-CVE/source cache with `ok` or `not_found` status)
 - `cve_posture_history` (posture snapshots for trend chart/table)
 - `cve_vex_statements` (imported OpenVEX/CSAF statements and provenance)
+- `containers`, `container_events` (first-class schema v15 container inventory/history)
+- `artifacts`, `artifact_events` (first-class schema v15 SBOM artifact records/history)
 - `agent_apps.source_package` / `agent_apps.source_version`
 
 See [`data-model.md`](data-model.md) for the full schema.
@@ -740,23 +772,29 @@ error handling. `tests/test_sbom.c` covers CycloneDX and SPDX JSON imports, PURL
 mapping (language and OS), generic inventory components, dedupe/limits, CI and
 artifact association, synthetic agent reuse and history diffs, distinct
 artifact/CI identities, SBOM feed coverage and assessment/match workflow
-(including Alpine APK distro inference), audit events, and validation errors. `tests/test_api.c`
-covers the CVE and SBOM APIs (including `sbom.import`, bulk status routing,
-history capture/list, VEX import, risk expiry, and filtered enrichment
-pending), and export methods. Server Go tests cover Debian/RPM/APK/CPE version
-ordering, CVSS scoring, OVAL/OSV/Fedora/Kali/NVD/CVE List/EUVD/GitHub parser
-and matching fixtures, OSV ecosystem targets (Alpine, AlmaLinux, Rocky Linux,
-SUSE, openSUSE), OSV language targets and archive matching (PyPI, npm, RubyGems,
-Packagist, Go, crates.io, Maven, NuGet) with package/version normalization and
-SemVer/loose comparators, SBOM target splitting, Ubuntu CVE vendor-status
-mapping, Flatpak/Snap/Docker NVD app mappings, Docker container package and
-language target grouping, per-container OS matching, Windows OS/application NVD
-CPE mapping and fixed-version tests, target detection, product mapping
-normalization/aliases/fingerprinting, and report route validation. Agent Go
-tests cover Flatpak/Snap/Docker parsers, container OS-release/APK/archive
-parsing, language probe JSON/dedupe/caps, `/var/lib/dpkg/status.d`, unknown-OS
-and stopped-RPM fallbacks, dpkg/RPM/APK parsers, user-hive filtering, config
-permissions, enrollment/report contract, and token validation.
+(including Alpine APK distro inference), audit events, and validation errors.
+`tests/test_containers.c` covers first-class container metadata sync, image
+digest/state/compose/Kubernetes fields, app counts, partial/complete removal,
+reappearance/ownership preservation, CI-delete owner clearing, agent cascade,
+and artifact/import-history records. `tests/test_api.c` covers the CVE, SBOM,
+container, and artifact APIs plus `db.backup_to`/`db.restore_online`; server
+`backup_test.go` covers zip extraction limits and auth requirements. Server Go
+tests cover Debian/RPM/APK/CPE version ordering, CVSS scoring,
+OVAL/OSV/Fedora/Kali/NVD/CVE List/EUVD/GitHub parser and matching fixtures, OSV
+ecosystem targets (Alpine, AlmaLinux, Rocky Linux, SUSE, openSUSE), OSV language
+targets and archive matching (PyPI, npm, RubyGems, Packagist, Go, crates.io,
+Maven, NuGet) with package/version normalization and SemVer/loose comparators,
+SBOM target splitting, Ubuntu CVE vendor-status mapping, Flatpak/Snap/Docker NVD
+app mappings, Docker container package and language target grouping (including
+Go/crates.io/Maven/NuGet container sources), per-container OS matching, Windows
+OS/application NVD CPE mapping and fixed-version tests, target detection,
+product mapping normalization/aliases/fingerprinting, and report route
+validation. Agent Go tests cover Flatpak/Snap/Docker parsers, container
+OS-release/APK/archive parsing, language probe JSON/dedupe/caps, Python venv
+probe script/parsers for Go mod/vendor, Cargo.lock, .NET deps.json, and Maven
+fat-JAR pom properties, `/var/lib/dpkg/status.d`, unknown-OS and stopped-RPM
+fallbacks, dpkg/RPM/APK parsers, user-hive filtering, config permissions,
+enrollment/report contract, and token validation.
 
 Optional live Go tests are skipped unless the environment variables are set:
 

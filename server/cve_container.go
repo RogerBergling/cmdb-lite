@@ -53,6 +53,14 @@ func normalizeDockerPackageApp(app *cveApp) (dockerPackageMeta, cveApp, bool) {
 		packageSource = "rubygems"
 	case "docker-packagist":
 		packageSource = "packagist"
+	case "docker-golang":
+		packageSource = "golang"
+	case "docker-cargo":
+		packageSource = "cargo"
+	case "docker-maven":
+		packageSource = "maven"
+	case "docker-nuget":
+		packageSource = "nuget"
 	default:
 		return dockerPackageMeta{}, cveApp{}, false
 	}

@@ -109,6 +109,7 @@ void test_api(void) {
   char ipam_subnet_id[37] = "";
   char ipam_address_id[37] = "";
   char sbom_agent_id[37] = "";
+  char artifact_id[37] = "";
   cmdb_api_host_t host;
   char drawio_path[4096];
   char backup_path[4096];
@@ -374,6 +375,58 @@ void test_api(void) {
     cJSON_Delete(response);
   }
   TEST_ASSERT(sbom_agent_id[0] != '\0');
+  response = api_call(app,
+    "{\"id\":48,\"method\":\"artifacts.list\",\"params\":{}}");
+  TEST_ASSERT(response != NULL);
+  if (response != NULL) {
+    cJSON *items;
+    TEST_ASSERT(cJSON_IsTrue(
+      cJSON_GetObjectItemCaseSensitive(response, "ok")));
+    result = cJSON_GetObjectItemCaseSensitive(response, "result");
+    items = cJSON_GetObjectItemCaseSensitive(result, "items");
+    TEST_ASSERT(cJSON_IsArray(items) && cJSON_GetArraySize(items) == 1);
+    if (cJSON_IsArray(items) && cJSON_GetArraySize(items) == 1) {
+      cJSON *item = cJSON_GetArrayItem(items, 0);
+      cJSON *id = cJSON_GetObjectItemCaseSensitive(item, "id");
+      TEST_ASSERT(strcmp(cJSON_GetObjectItemCaseSensitive(item, "artifact_key")
+                           ->valuestring, "api-sbom") == 0);
+      TEST_ASSERT(cJSON_GetObjectItemCaseSensitive(item, "components")
+                    ->valueint == 1);
+      if (cJSON_IsString(id)) {
+        (void)cmdb_str_copy(artifact_id, sizeof(artifact_id),
+                            id->valuestring);
+      }
+    }
+    cJSON_Delete(response);
+  }
+  TEST_ASSERT(artifact_id[0] != '\0');
+  (void)snprintf(request, sizeof(request),
+                 "{\"id\":49,\"method\":\"artifacts.events\",\"params\":{"
+                 "\"id\":\"%s\"}}", artifact_id);
+  response = api_call(app, request);
+  TEST_ASSERT(response != NULL);
+  if (response != NULL) {
+    cJSON *items;
+    TEST_ASSERT(cJSON_IsTrue(
+      cJSON_GetObjectItemCaseSensitive(response, "ok")));
+    result = cJSON_GetObjectItemCaseSensitive(response, "result");
+    items = cJSON_GetObjectItemCaseSensitive(result, "items");
+    TEST_ASSERT(cJSON_IsArray(items) && cJSON_GetArraySize(items) == 1);
+    if (cJSON_IsArray(items) && cJSON_GetArraySize(items) == 1) {
+      TEST_ASSERT(strcmp(cJSON_GetObjectItemCaseSensitive(
+                           cJSON_GetArrayItem(items, 0), "event_type")
+                           ->valuestring, "imported") == 0);
+    }
+    cJSON_Delete(response);
+  }
+  response = api_call(app,
+    "{\"id\":50,\"method\":\"containers.list\",\"params\":{}}");
+  TEST_ASSERT(response != NULL);
+  if (response != NULL) {
+    TEST_ASSERT(cJSON_IsTrue(
+      cJSON_GetObjectItemCaseSensitive(response, "ok")));
+    cJSON_Delete(response);
+  }
   (void)snprintf(request, sizeof(request),
                  "{\"id\":47,\"method\":\"agents.delete\",\"params\":{"
                  "\"id\":\"%s\"}}", sbom_agent_id);
@@ -949,6 +1002,62 @@ void test_api(void) {
       TEST_ASSERT(cmdb_ci_count(restored_db, &count, &err) == 0);
       TEST_ASSERT(count == 2);
       cmdb_db_close(restored_db);
+    }
+    {
+      char online_backup[4096];
+      char safety_backup[4096];
+      char third_ci[37];
+      test_path(online_backup, sizeof(online_backup), dir,
+                "online-backup.cmdb");
+      test_path(safety_backup, sizeof(safety_backup), dir,
+                "pre-restore-safety.cmdb");
+      (void)snprintf(request, sizeof(request),
+                     "{\"id\":140,\"method\":\"db.backup_to\",\"params\":{"
+                     "\"path\":\"%s\"}}", online_backup);
+      response = api_call(app, request);
+      TEST_ASSERT(response != NULL);
+      if (response != NULL) {
+        TEST_ASSERT(cJSON_IsTrue(
+          cJSON_GetObjectItemCaseSensitive(response, "ok")));
+        cJSON_Delete(response);
+      }
+      (void)snprintf(request, sizeof(request),
+                     "{\"id\":141,\"method\":\"cis.create\",\"params\":{"
+                     "\"name\":\"after backup\",\"type_id\":\"%s\"}}",
+                     type_id);
+      response = api_call(app, request);
+      TEST_ASSERT(response != NULL);
+      if (response != NULL) {
+        TEST_ASSERT(cJSON_IsTrue(
+          cJSON_GetObjectItemCaseSensitive(response, "ok")));
+        result = cJSON_GetObjectItemCaseSensitive(response, "result");
+        (void)cmdb_str_copy(third_ci, sizeof(third_ci),
+                            cJSON_GetObjectItemCaseSensitive(result, "id")
+                              ->valuestring);
+        cJSON_Delete(response);
+      }
+      TEST_ASSERT(cmdb_ci_count(cmdb_app_db(app), &count, &err) == 0);
+      TEST_ASSERT(count == 3);
+      (void)snprintf(request, sizeof(request),
+                     "{\"id\":142,\"method\":\"db.restore_online\","
+                     "\"params\":{\"source\":\"%s\","
+                     "\"passphrase\":\"%s\",\"backup_path\":\"%s\"}}",
+                     online_backup, TEST_PASSPHRASE, safety_backup);
+      response = api_call(app, request);
+      TEST_ASSERT(response != NULL);
+      if (response != NULL) {
+        TEST_ASSERT_MSG(cJSON_IsTrue(
+          cJSON_GetObjectItemCaseSensitive(response, "ok")), response->valuestring);
+        result = cJSON_GetObjectItemCaseSensitive(response, "result");
+        TEST_ASSERT(result != NULL &&
+                    cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(result,
+                                                                  "restored")));
+        cJSON_Delete(response);
+      }
+      TEST_ASSERT(cmdb_ci_count(cmdb_app_db(app), &count, &err) == 0);
+      TEST_ASSERT(count == 2);
+      TEST_ASSERT(cmdb_is_regular_file(safety_backup));
+      (void)third_ci;
     }
   }
   {

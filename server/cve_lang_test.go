@@ -336,3 +336,36 @@ func TestSBOMAndLanguageContainerTargets(t *testing.T) {
 		t.Fatalf("container PyPI target = %+v", targets)
 	}
 }
+
+func TestContainerExtraLanguageSources(t *testing.T) {
+	agentID := "55555555-5555-4555-8555-555555555555"
+	cases := []struct {
+		dockerSource string
+		source       string
+		targetID     string
+	}{
+		{"docker-golang", "golang", "osv:golang"},
+		{"docker-cargo", "cargo", "osv:cargo"},
+		{"docker-maven", "maven", "osv:maven"},
+		{"docker-nuget", "nuget", "osv:nuget"},
+	}
+	for _, test := range cases {
+		meta := dockerPackageMeta{
+			Container: "app", Image: "example:1", OSID: "", OSName: "example",
+			OSVersion: "", Architecture: "x86_64",
+		}
+		agent := cveAgent{
+			ID: agentID, OSName: "example:1",
+			Apps: []cveApp{dockerPackageTestApp(
+				"docker:app:"+test.source+":pkg:1.0", "pkg", "1.0",
+				test.dockerSource, dockerPackageLocation(t, meta))},
+		}
+		targets := buildCVETargets([]cveAgent{agent})
+		target := targets[test.targetID]
+		if target == nil || len(target.Agents) != 1 ||
+			len(target.Agents[0].Apps) != 1 ||
+			target.Agents[0].Apps[0].Source != test.source {
+			t.Fatalf("%s target = %+v", test.dockerSource, target)
+		}
+	}
+}

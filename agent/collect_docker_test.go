@@ -41,7 +41,7 @@ func TestParseDockerImageReference(t *testing.T) {
 }
 
 func TestParseDockerPSOutput(t *testing.T) {
-	output := `{"ID":"abcdefabcdef","Names":"/web","Image":"nginx:1.25.3","Labels":"org.opencontainers.image.vendor=NGINX,org.opencontainers.image.version=1.25.3"}
+	output := `{"ID":"abcdefabcdef","Names":"/web","Image":"nginx:1.25.3","ImageID":"sha256:abc123","State":"running","Status":"Up 2 hours","Labels":"org.opencontainers.image.vendor=NGINX,org.opencontainers.image.version=1.25.3,com.docker.compose.project=shop,com.docker.compose.service=web,io.kubernetes.pod.namespace=prod,io.kubernetes.pod.name=web-0"}
 {"ID":"123456123456","Names":"grafana","Image":"grafana/grafana:11.2.0","Labels":""}
 {"ID":"999999999999","Names":"tool","Image":"ghcr.io/acme/tool:v2.1.0","Labels":""}
 {"ID":"777777777777","Names":"cloud","Image":"nextcloud@sha256:deadbeef","Labels":"org.opencontainers.image.version=30.0.2"}
@@ -61,8 +61,21 @@ not-json
 		web.Version != "1.25.3" || web.Publisher != "NGINX" ||
 		web.Source != "docker" || web.SourcePackage != "nginx" ||
 		web.SourceVersion != "1.25.3" || web.Architecture != arch ||
-		web.InstallLocation != "container web \u00b7 nginx:1.25.3" {
+		!strings.HasPrefix(web.InstallLocation, "docker-meta:") {
 		t.Fatalf("unexpected nginx app: %#v", web)
+	}
+	var webMeta dockerContainerMeta
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(web.InstallLocation,
+		"docker-meta:")), &webMeta); err != nil {
+		t.Fatal(err)
+	}
+	if webMeta.Container != "web" || webMeta.Repo != "nginx" ||
+		webMeta.Tag != "1.25.3" || webMeta.State != "running" ||
+		webMeta.ContainerID != "abcdefabcdef" ||
+		webMeta.ImageDigest != "sha256:abc123" ||
+		webMeta.ComposeProject != "shop" || webMeta.ComposeService != "web" ||
+		webMeta.K8sNamespace != "prod" || webMeta.K8sPod != "web-0" {
+		t.Fatalf("unexpected nginx container metadata: %#v", webMeta)
 	}
 	if apps[1].Key != "docker:grafana" ||
 		apps[1].Name != "grafana/grafana (grafana)" ||

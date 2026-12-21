@@ -24,6 +24,9 @@ void cmdb_db_close(cmdb_db_t *db);
 int cmdb_db_backup(cmdb_db_t *db, const char *path, cmdb_error_t *err);
 int cmdb_db_restore(const char *source, const char *destination,
                     cmdb_error_t *err);
+/* Replaces an existing database pair with a validated encrypted backup pair. */
+int cmdb_db_restore_replace(const char *source, const char *destination,
+                            cmdb_error_t *err);
 
 sqlite3 *cmdb_db_sqlite(cmdb_db_t *db);
 const char *cmdb_db_path(const cmdb_db_t *db);

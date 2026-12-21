@@ -127,8 +127,14 @@ matching scope, and reports.
 ## Data, backup, and restore
 
 The database is `/data/inventory.cmdb` plus the required
-`/data/inventory.cmdb.meta` sidecar on the `cmdb-data` volume. A consistent
-backup requires a short stop:
+`/data/inventory.cmdb.meta` sidecar on the `cmdb-data` volume. Administrators
+can use the in-app **Backup** and **Restore** actions while the server is
+running: Backup downloads an encrypted zip of the consistent `.cmdb` + `.meta`
+pair, and Restore validates an encrypted zip with the configured passphrase,
+writes a pre-restore safety pair under `/data/backups` (the default
+`--backup-dir`), replaces the database atomically, and revokes sessions.
+
+For an offline volume copy, stop the service first:
 
 ```bash
 docker compose stop cmdb-server
@@ -137,7 +143,7 @@ docker compose run --rm --no-deps --entrypoint sh cmdb-server \
 docker compose start cmdb-server
 ```
 
-Restore into an empty or stopped deployment:
+Restore an offline volume copy into an empty or stopped deployment:
 
 ```bash
 docker compose stop cmdb-server
@@ -146,13 +152,14 @@ docker compose run --rm --no-deps --entrypoint sh cmdb-server \
 docker compose start cmdb-server
 ```
 
-The backup includes accounts, TOTP secrets, recovery-code hashes, agent tokens,
-and the audit log. Store it separately from the passphrase. Never copy a live
-SQLite database with `cp`; stop the service first.
+Backups include accounts, TOTP secrets, recovery-code hashes, agent tokens,
+first-class container/artifact records, and the audit log. Store backups
+separately from the passphrase. Never copy a live SQLite database with `cp`; use
+admin **Backup**, stop the service, or use a WAL-consistent filesystem snapshot.
 
 ## Upgrade
 
-1. Back up the volume pair.
+1. Download an admin **Backup** zip or copy the volume pair while stopped.
 2. Change the image tag to the new immutable version or digest.
 3. `docker compose pull`
 4. `docker compose up -d`

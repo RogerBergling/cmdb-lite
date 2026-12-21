@@ -158,9 +158,10 @@ network-CI link, schema v9 added vulnerability assessment tables and agent
 source package fields, schema v10 added CI product match tables, schema v11
 added advisory enrichment fields, lookup caching, and seeded CPE fields, schema
 v12 added product-match fixed versions, schema v13 added vendor-disposition
-statuses and CVE-level bulk triage, and schema v14 adds accepted-risk/vendor
-metadata, posture history, and VEX statements, but user accounts remain one
-JSON document in the existing `app_meta` table under the key `auth.state`:
+statuses and CVE-level bulk triage, schema v14 added accepted-risk/vendor
+metadata, posture history, and VEX statements, and schema v15 adds first-class
+container/artifact records, but user accounts remain one JSON document in the
+existing `app_meta` table under the key `auth.state`:
 
 ```json
 {
@@ -483,7 +484,7 @@ clearing. Before a production rollout, also exercise:
   admin session is effectively full administrative control.
 - No RBAC beyond the admin flag; all non-admin accounts have full inventory
   privileges.
-- No online backup, restore, or export/download in server mode.
+- Admin online Backup/Restore downloads/replaces encrypted database zips and revokes sessions; generic inventory export/download remains unavailable in server mode.
 - No metrics endpoint, structured request log, request ID, or tracing. The
   `/healthz` and `/readyz` endpoints expose only process readiness. The server-only package installs a systemd unit, but there is no
   separate flags/config file; paths and timeouts live in the unit.

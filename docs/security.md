@@ -93,7 +93,14 @@ sidecar without its database is useless.
   in the C core with field sanitization/prepared SQL, stored in the encrypted
   database, and rendered with DOM text nodes. SBOM components are never
   executed and are stored as inventory for the selected CI-linked synthetic
-  agent.
+  agent. Container/artifact records, owner-CI links, and restore backups are
+  validated and bounded; restore preserves a safety copy before replacing the
+  database and revokes every session on success.
+- Malformed backup uploads causing traversal or oversized writes: restore accepts
+  only zip entries named `inventory.cmdb` and `inventory.cmdb.meta`, rejects
+  unexpected/duplicate entries, caps upload/expanded sizes, extracts into a
+  private temporary directory with `0600` files, and validates the database with
+  the configured passphrase before replacement.
 
 ### Not protected against
 
@@ -126,11 +133,15 @@ sidecar without its database is useless.
   EUVD depends on those public services and may be rate-limited or incomplete;
   OSV language version matching uses bounded SemVer/loose comparators that do
   not reproduce every ecosystem's full version semantics, and OSV records
-  without a CVE alias are skipped; imported SBOM component/CI association is
-  operator-supplied and generic/CPE-only SBOM components and OS SBOM packages
-  without an inferable distro are not feed-matched; container language probes
-  require a running container with the interpreter and execute fixed scripts
-  through binaries from the container image. The assessment is a
+  without a CVE alias are skipped; imported SBOM component/CI association and
+  container owner-CI links are operator-supplied and generic/CPE-only SBOM
+  components and OS SBOM packages without an inferable distro are not
+  feed-matched; container language probes require a running container with the
+  interpreter or manifest files and execute fixed scripts through binaries from
+  the container image, while Go/Maven/.NET/Rust manifest/JAR/lock probes are
+  inventory approximations rather than binary build-info extraction. Online
+  restore requires the backup to decrypt with the configured server passphrase;
+  a backup from a different passphrase must be restored offline. The assessment is a
   version-matching aid, not a penetration test or guarantee that a host is
   unaffected. Feed signatures are not verified, and NVD CPE data comes from the
   community fkie-cad release mirror of NVD JSON.
@@ -222,13 +233,15 @@ Server-specific requirements and limitations:
   A long import, scan, or audit verification blocks other users.
 - `/healthz` and `/readyz` are unauthenticated and expose only readiness. There
   is no metrics endpoint, structured request log, or tracing in this release.
-- Server accounts and MFA material are inside the database backup. Protect the
-  backup and passphrase separately. The server has no online backup API; stop
-  the service before copying the database pair.
-- The server mode UI hides the desktop Backup action and blocks generic
-  export/save methods. The only server download is the authenticated
-  vulnerability report endpoint (`pdf`, `csv`, or `json`); there is no browser
-  download of inventory or `.drawio` files.
+- Server accounts, MFA material, first-class container/artifact records, and
+  agent history are inside the database backup. Protect backup zips, safety
+  backups, and the passphrase separately. Online Backup/Restore endpoints require
+  an admin session with CSRF and enforce 512 MiB upload / 1 GiB expanded limits;
+  Restore validates the pair with the configured passphrase, keeps a pre-restore
+  safety pair under `--backup-dir`, and revokes sessions. Generic export/save
+  methods remain blocked in server mode; other than the encrypted backup zip and
+  authenticated vulnerability reports, there is no browser download of inventory
+  or `.drawio` files.
 - The optional vulnerability feed sync worker makes outbound HTTPS GET requests
   to fixed public feed URLs for supported OS releases, distribution trackers,
   OSV archives, NVD product matching, CVE List V5/CISA-ADP, OSV.dev/GitHub
@@ -268,17 +281,20 @@ database locally therefore bypasses server accounts.
   `flatpak list`, `snap list`, optional `docker ps --all --no-trunc --format
   '{{json .}}'`, read-only `docker cp ... -` file extraction including temporary
   RPM database copies, and fixed bounded `docker exec` probes for running
-  containers: `rpm -qa --qf ...`, Python `importlib.metadata`, Node
-  `package.json`/`node_modules`, Ruby `Gem::Specification`, and PHP Composer
-  `installed.json`) on Linux and reads the Windows registry directly (plus the
-  same optional Docker queries); it never invokes a shell inside a container and
+  containers: `rpm -qa --qf ...`, Python `importlib.metadata` including common
+  virtualenv site-packages, Node `package.json`/`node_modules`, Ruby
+  `Gem::Specification`, PHP Composer `installed.json`, and fixed-argv `find`
+  discovery for bounded `go.mod`/`vendor/modules.txt`/`Cargo.lock`/`*.deps.json`/
+  `*.jar` reads) on Linux and reads the Windows registry directly (plus the same
+  optional Docker queries); it never invokes a shell inside a container and
   accepts no remote commands. Docker collection is skipped silently when the
   daemon or socket permission is unavailable; granting socket access is
   root-equivalent and should be a deliberate choice or use rootless Docker.
-  Running `rpm`, `python3`/`python`, `node`, `ruby`, or `php` inside a container
-  executes code from that container's filesystem with container privileges, so
-  only grant the agent Docker access when container images are trusted or
-  isolated appropriately.
+  Running `rpm`, `python3`/`python`, `node`, `ruby`, `php`, or `find` inside a
+  container executes code from that container's filesystem with container
+  privileges, and copied JAR/deps/lock/manifest files are untrusted input parsed
+  with size/count bounds, so only grant the agent Docker access when container
+  images are trusted or isolated appropriately.
 
 An agent token is a bearer credential. A host compromise can read it, and a
 stolen token can submit false inventory for that one host. It cannot read the
@@ -345,8 +361,11 @@ penetration-testing tool.
 - Back up the database and the `.meta` sidecar together.
 - Backups remain encrypted; protect the passphrase separately.
 - The in-app **Backup** action uses the SQLite online backup API and writes the
-  matching `.meta` sidecar. It is consistent while the database is open.
-- Test restore procedures before relying on them.
+  matching `.meta` sidecar. Server admins download an encrypted zip of the same
+  pair; Restore validates it with the configured passphrase, keeps a pre-restore
+  safety pair under `--backup-dir`, and revokes all sessions.
+- Test restore procedures, including login/TOTP and container/artifact history,
+  before relying on them.
 - The derived SQLCipher key is retained in process memory while the database is
   open so backup can run without re-entering the passphrase. It is zeroized on
   close and never written to disk.
@@ -393,7 +412,8 @@ The monitored fallback contact is `github@bergling.net`. See
 - No passphrase rotation/rekey, local auto-lock, or database passphrase attempt
   rate limiting. Server login/TOTP/recovery/passkey endpoints are rate-limited.
 - No configurable automatic or scheduled backups; the current release has manual
-  backup and automatic pre-migration backup only.
+  desktop/server backup, automatic pre-migration backups, and pre-restore safety
+  backups only.
 - The derived key is not `sodium_mlock`ed. Swap, hibernation, and core dumps are
   OS-level concerns; zeroization happens on normal close, not on a crash.
 - The Go server holds the database passphrase in a Go string. Go strings cannot

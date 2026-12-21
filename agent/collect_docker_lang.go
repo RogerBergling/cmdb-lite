@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	dockerLanguageTimeout     = 10 * time.Second
-	dockerMaxLanguageOutput   = 8 << 20
-	dockerMaxLanguagePackages = 4000
+	dockerLanguageTimeout          = 10 * time.Second
+	dockerMaxLanguageOutput        = 8 << 20
+	dockerMaxLanguagePackages      = 4000
+	dockerMaxTotalLanguagePackages = 12000
 )
 
 type dockerLanguagePackage struct {
@@ -24,18 +25,43 @@ type dockerLanguagePackage struct {
 	Version string `json:"version"`
 }
 
-const dockerPythonListScript = `import importlib.metadata as m, json
+const dockerPythonListScript = `import glob, importlib.metadata as m, json, os
 out = []
 seen = set()
-for d in m.distributions():
-    md = d.metadata
-    name = md.get("Name", "") if md is not None else ""
-    version = d.version or ""
-    if name and version:
-        key = name.lower() + "@" + version
-        if key not in seen:
-            seen.add(key)
-            out.append({"name": name, "version": version})
+def add(name, version):
+    name = str(name or "")
+    version = str(version or "")
+    if not name or not version:
+        return
+    key = name.lower() + "@" + version
+    if key in seen:
+        return
+    seen.add(key)
+    out.append({"name": name, "version": version})
+def collect(paths=None):
+    try:
+        dists = m.distributions(path=paths) if paths else m.distributions()
+        for d in dists:
+            md = d.metadata
+            add(md.get("Name", "") if md is not None else "", d.version or "")
+    except Exception:
+        pass
+collect(None)
+roots = [os.getcwd(), '/opt/venv', '/venv', '/app', '/opt/app', '/usr/src/app', '/var/www', '/var/www/html']
+seen_dirs = set()
+for root in roots:
+    for rel in ('', '.venv', 'venv'):
+        base = os.path.join(root, rel) if rel else root
+        for pattern in ('lib/python*/site-packages', 'lib64/python*/site-packages', 'Lib/site-packages', 'site-packages'):
+            try:
+                matches = glob.glob(os.path.join(base, pattern))
+            except Exception:
+                continue
+            for p in matches[:4]:
+                if p in seen_dirs or not os.path.isdir(p):
+                    continue
+                seen_dirs.add(p)
+                collect([p])
 print(json.dumps(out))
 `
 
@@ -155,6 +181,59 @@ func dockerLanguageApps(source string, packages []dockerLanguagePackage) []Appli
 	return apps
 }
 
+func appendDockerLanguageApps(apps []Application, seen map[string]bool,
+	source string, packages []dockerLanguagePackage) []Application {
+	for _, app := range dockerLanguageApps(source, packages) {
+		if len(apps) >= dockerMaxTotalLanguagePackages {
+			break
+		}
+		key := strings.ToLower(app.Source) + "\x00" +
+			strings.ToLower(app.Name) + "\x00" + app.Version
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		apps = append(apps, app)
+	}
+	return apps
+}
+
+func dockerExecCaptureTolerant(ctx context.Context, binary, containerID string,
+	timeout time.Duration, args ...string) ([]byte, error) {
+	subctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	argv := append([]string{"exec", "-e", "LC_ALL=C", containerID}, args...)
+	command := exec.CommandContext(subctx, binary, argv...)
+	command.Env = append(os.Environ(), "LC_ALL=C")
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	if err := command.Start(); err != nil {
+		return nil, err
+	}
+	data, readErr := io.ReadAll(io.LimitReader(stdout, dockerMaxLanguageOutput+1))
+	if len(data) > dockerMaxLanguageOutput {
+		_ = command.Process.Kill()
+		_ = command.Wait()
+		return nil, fmt.Errorf("Docker probe output exceeded %d bytes", dockerMaxLanguageOutput)
+	}
+	waitErr := command.Wait()
+	if subctx.Err() != nil {
+		_ = command.Process.Kill()
+		return nil, subctx.Err()
+	}
+	if readErr != nil {
+		return nil, readErr
+	}
+	if len(data) == 0 && waitErr != nil {
+		return nil, waitErr
+	}
+	return data, nil
+}
+
 func readDockerLanguagePackages(ctx context.Context, binary, containerID string) ([]Application, []string) {
 	type probe struct {
 		source  string
@@ -165,6 +244,8 @@ func readDockerLanguagePackages(ctx context.Context, binary, containerID string)
 		{source: "pypi", timeout: dockerLanguageTimeout, paths: [][]string{
 			{"python3", "-c", dockerPythonListScript},
 			{"python", "-c", dockerPythonListScript},
+			{"/opt/venv/bin/python", "-c", dockerPythonListScript},
+			{"/venv/bin/python", "-c", dockerPythonListScript},
 		}},
 		{source: "npm", timeout: dockerLanguageTimeout, paths: [][]string{
 			{"node", "-e", dockerNodeListScript},
@@ -177,6 +258,7 @@ func readDockerLanguagePackages(ctx context.Context, binary, containerID string)
 		}},
 	}
 	var apps []Application
+	seen := make(map[string]bool)
 	for _, probe := range probes {
 		if ctx.Err() != nil {
 			break
@@ -191,10 +273,11 @@ func readDockerLanguagePackages(ctx context.Context, binary, containerID string)
 			}
 			packages := parseDockerLanguageJSON(output)
 			if len(packages) > 0 {
-				apps = append(apps, dockerLanguageApps(probe.source, packages)...)
+				apps = appendDockerLanguageApps(apps, seen, probe.source, packages)
 				break
 			}
 		}
 	}
+	apps = readDockerExtraLanguagePackages(ctx, binary, containerID, apps, seen)
 	return apps, nil
 }

@@ -57,23 +57,39 @@ dependencies. OS package access uses read-only `docker cp` where possible:
 Running containers are also probed with fixed read-only `docker exec` scripts
 for language dependencies (each probe is bounded to 10 seconds, 8 MiB output,
 and 4,000 packages/source):
-- Python: `python3 -c` or `python -c` enumerating `importlib.metadata`.
+- Python: `python3 -c`, `python -c`, `/opt/venv/bin/python -c`, or
+  `/venv/bin/python -c` enumerating `importlib.metadata`; the script also
+  scans common virtualenv `site-packages` paths (cwd and common app roots with
+  `.venv`/`venv`/direct `lib/python*/site-packages` or `Lib/site-packages`).
 - Node.js: `node -e` scanning the working directory, `/app`, `/usr/src/app`,
   `/opt/app`, `/var/www/html`, nested `node_modules` (depth limit 2), and the
   global Node `lib/node_modules` for `package.json` name/version pairs.
 - Ruby: `ruby -e` enumerating `Gem::Specification`.
 - PHP: `php -r` reading `vendor/composer/installed.json` under common app roots.
+- Go/Java/.NET/Rust manifest/file probe (running containers): a fixed-argv
+  `find` under common app roots (`/app`, `/opt`, `/srv`, `/workspace`,
+  `/usr/src`, `/var/www`, `/usr/local`, `/home`, max depth 4, pruning
+  `node_modules`/`.git`/`.venv`/`venv`/`site-packages`) discovers bounded
+  `go.mod`, `vendor/modules.txt`, `Cargo.lock`, `*.deps.json`, and `*.jar`
+  files. Each file is copied with bounded read-only `docker cp` (manifest up to
+  4 MiB, `.deps.json` 8 MiB, JAR 128 MiB) and parsed: Go require/vendor module
+  versions, Cargo.lock packages, .NET deps libraries (excluding `runtimepack.*`),
+  and Maven `pom.properties` plus nested `BOOT-INF/lib`/`WEB-INF/lib` JAR
+  dependencies in fat JARs.
 
 A container's packages are tagged with that container's OS identity and matched
 against its distro's feeds (not the host's). Language entries use sources
-`docker-pypi`, `docker-npm`, `docker-rubygems`, and `docker-packagist` and
-match the corresponding OSV language ecosystems. Language probes require the
-container to be running and the interpreter to exist inside it; packages in
-scratch/distroless images without those runtimes can be supplied through SBOM
-import in the server UI. Up to 128 containers are scanned per report with a
-60-second collection budget; malformed or unreadable files are skipped.
-Package scanning uses the container layer state at report time, so updates
-performed inside a container appear on the next report.
+`docker-pypi`, `docker-npm`, `docker-rubygems`, `docker-packagist`,
+`docker-golang`, `docker-cargo`, `docker-maven`, and `docker-nuget` and match
+the corresponding OSV language ecosystems. Language probes require the
+container to be running; interpreter probes require the corresponding runtime,
+and Go/Java/.NET/Rust probes require discoverable manifest/JAR/deps/lock files
+(they do not extract binary build-info). Packages in scratch/distroless images
+without those files can be supplied through SBOM import in the server UI. Up to
+128 containers are scanned per report with a 60-second collection budget,
+12,000 total language entries per container, and malformed or unreadable files
+are skipped. Package scanning uses the container layer state at report time, so
+updates performed inside a container appear on the next report.
 
 ## Data collected
 
@@ -97,11 +113,17 @@ Each report contains host facts and an application list:
   set to the image tag/version label, and `source_version`/`version` derived
   from numeric tags or OCI labels. Numeric image tags feed the NVD image match;
   images tagged only `latest`/non-numeric or referenced only by digest remain
-  visible in Applications but are not NVD image-matched.
+  visible in Applications but are not NVD image-matched. Metadata entries use a
+  structured `docker-meta:` JSON `install_location` carrying container ID,
+  image ID/digest, state/status, compose project/service/working directory/
+  config files, Kubernetes namespace/pod/container/UID, and selected labels.
+  The server uses this to maintain first-class schema v15 `containers` records
+  and immutable `container_events` history, separate from `agent_apps`.
 
   Container package entries use `source` values `docker-deb`, `docker-apk`,
-  `docker-rpm`, `docker-pypi`, `docker-npm`, `docker-rubygems`, or
-  `docker-packagist`, with name/version from the container package database or
+  `docker-rpm`, `docker-pypi`, `docker-npm`, `docker-rubygems`,
+  `docker-packagist`, `docker-golang`, `docker-cargo`, `docker-maven`, or
+  `docker-nuget`, with name/version from the container package database or
   language metadata and a `docker-pkg:` JSON `install_location` carrying the
   container name, image reference, container OS ID/version/codename, and
   architecture. Keys include the container name followed by the package key
@@ -342,7 +364,11 @@ values on every report; change them with `--agent-retention-days` and
 report and event history is pruned.
 
 The **Applications** tab shows the host list, current software with search,
-linked/suggested CI, the change timeline, and the report list. **Fill CI from
+linked/suggested CI, the change timeline, and the report list. The **Containers**
+tab shows first-class container records reported by Docker hosts (container ID,
+image repo/tag/digest, state, OS, compose/Kubernetes metadata, app count,
+optional owner CI, and expandable history). Imported SBOM records appear under
+**Imported artifacts** in the Vulnerabilities tab. **Fill CI from
 agent** copies the latest host facts into the linked CI's matching attributes
 (hostname, IP address, serial number, OS version, CPU cores, memory, kernel
 version, and architecture where the CI type declares them). It is a one-time
@@ -359,16 +385,20 @@ applications that were absent from that report.
   `flatpak list`, `snap list`, optional `docker ps --all --no-trunc --format
   '{{json .}}'`, read-only `docker cp ... -` file extraction (including
   temporary RPM database copies), and fixed `docker exec` probes with fixed argv
-  for running containers: `rpm -qa --qf ...`, Python `importlib.metadata`, Node
-  `package.json`/`node_modules`, Ruby `Gem::Specification`, and PHP Composer
-  `installed.json`. On Windows it reads registry keys directly and may run the
+  for running containers: `rpm -qa --qf ...`, Python `importlib.metadata`
+  (including common virtualenv site-packages), Node `package.json`/`node_modules`,
+  Ruby `Gem::Specification`, PHP Composer `installed.json`, and fixed `find`
+  discovery plus bounded `docker cp` of Go/Java/.NET/Rust manifest/JAR/deps/lock
+  files. On Windows it reads registry keys directly and may run the
   same fixed Docker CLI queries. It never invokes a shell inside a container and
   accepts no remote commands. Docker access is optional and skipped when the
   socket is unavailable or permission is denied; do not grant Docker socket
   access unless the operational risk is accepted. A compromised/malicious
   container image can influence executable probes (`rpm`, `python3`/`python`,
-  `node`, `ruby`, `php`) executed in its namespace; the probes are bounded and
-  read-only by script but run code from the container image. Use trusted images
+  `node`, `ruby`, `php`, `find`) executed in its namespace; the probes are
+  bounded and read-only by script/argv but run code from the container image,
+  and copied JAR/deps/lock/manifest files are untrusted input parsed with size
+  and count bounds. Use trusted images
   or avoid granting the agent Docker access on untrusted multi-tenant hosts.
 - XML/CSV readers are not involved. Package data is parsed with bounded loops
   and field limits.
@@ -399,7 +429,7 @@ applications that were absent from that report.
 | Service does not start on Linux | `/etc/cmdb-lite-agent/agent.json` must exist; check `systemctl status cmdb-agent`. |
 | No applications on Fedora | `rpm -qa` must work for the `cmdb-agent` user and the RPM database must be healthy. |
 | Missing Flatpak/Snap apps | Confirm `flatpak`/`snap` CLI tools are on `PATH` and their user/system installations are readable by the agent. |
-| Missing Docker containers | Confirm `docker` is on the agent's `PATH` and the agent service user can reach the Docker daemon (rootless context or deliberate socket access). Metadata covers all containers (`docker ps --all`); Debian/Alpine/status.d package scans work on stopped containers via `docker cp`; RPM scans work while running with `rpm`, or for stopped containers when host `rpm` is available and the RPM database is SQLite. Language probes need a running container with Python, Node, Ruby, or PHP installed. Scratch/distroless containers without those need SBOM import in the server UI. |
+| Missing Docker containers | Confirm `docker` is on the agent's `PATH` and the agent service user can reach the Docker daemon (rootless context or deliberate socket access). Metadata covers all containers (`docker ps --all`); Debian/Alpine/status.d package scans work on stopped containers via `docker cp`; RPM scans work while running with `rpm`, or for stopped containers when host `rpm` is available and the RPM database is SQLite. Language probes need a running container with Python, Node, Ruby, or PHP installed or discoverable Go/Maven/.NET/Rust manifest/JAR/deps/lock files. Without those (for example scratch/distroless images), use SBOM import in the server UI. |
 | No applications on Windows | Machine-wide and loaded per-user uninstall entries are collected; Store/Appx packages and unloaded user hives are not enumerated. |
 | Host status is Stale | No report for more than 48 hours. Check service status and network access. |
 | History is missing | Retention defaults to 365 days / 90 reports; adjust the server flags. |

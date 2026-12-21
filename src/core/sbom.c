@@ -3,6 +3,7 @@
 #include "cmdb/agents.h"
 #include "cmdb/audit.h"
 #include "cmdb/ci.h"
+#include "cmdb/containers.h"
 #include "cmdb/crypto.h"
 #include "cmdb/util.h"
 
@@ -1098,6 +1099,10 @@ int cmdb_sbom_import(cmdb_db_t *db, const char *ci_id, const char *artifact,
   (void)cmdb_str_copy(result.ci_id, sizeof(result.ci_id), ci_id);
   (void)cmdb_str_copy(result.artifact, sizeof(result.artifact), artifact_buf);
   (void)cmdb_str_copy(result.format, sizeof(result.format), parse.format);
+  (void)cmdb_str_copy(result.spec_version, sizeof(result.spec_version),
+                      parse.spec_version);
+  (void)cmdb_str_copy(result.content_checksum, sizeof(result.content_checksum),
+                      content_hash);
   result.components = parse.count;
   result.skipped = parse.skipped;
 
@@ -1153,6 +1158,17 @@ int cmdb_sbom_import(cmdb_db_t *db, const char *ci_id, const char *artifact,
   if (cmdb_agent_report(db, agent_id, &facts, NULL, parse.items, parse.count,
                         "", 1, CMDB_AGENT_RETENTION_DAYS,
                         CMDB_AGENT_RETENTION_REPORTS, &report, err) != 0) {
+    if (created) {
+      cmdb_error_t cleanup_err;
+      cmdb_error_clear(&cleanup_err);
+      (void)cmdb_agent_delete(db, agent_id, &cleanup_err);
+    }
+    free(parse.items);
+    return -1;
+  }
+  if (cmdb_artifact_record_import(
+        db, agent_id, ci_id, artifact_buf, result.format, result.spec_version,
+        result.content_checksum, result.components, result.skipped, err) != 0) {
     if (created) {
       cmdb_error_t cleanup_err;
       cmdb_error_clear(&cleanup_err);

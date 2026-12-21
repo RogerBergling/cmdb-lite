@@ -7,6 +7,8 @@
 #include "cmdb/audit.h"
 #include "cmdb/categories.h"
 #include "cmdb/ci.h"
+#include "cmdb/containers.h"
+#include "cmdb/crypto.h"
 #include "cmdb/cve.h"
 #include "cmdb/diagram.h"
 #include "cmdb/drawio.h"
@@ -2071,6 +2073,166 @@ static cJSON *handle_db_restore(cJSON *params, cmdb_error_t *err) {
     cJSON_AddBoolToObject(result, "restored", 1);
     cJSON_AddStringToObject(result, "path", destination);
   }
+  return result;
+}
+
+static cJSON *handle_db_backup_to(cmdb_app_t *app, cJSON *params,
+                                  cmdb_error_t *err) {
+  const char *path = NULL;
+  cJSON *result;
+  cJSON *detail;
+  char *json;
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "path", &path, 1, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_db_backup(app->db, path, err) != 0) {
+    return NULL;
+  }
+  detail = cJSON_CreateObject();
+  if (detail != NULL) {
+    cJSON_AddStringToObject(detail, "path", path);
+    json = cJSON_PrintUnformatted(detail);
+    cJSON_Delete(detail);
+    if (json != NULL) {
+      (void)cmdb_audit_add(app->db, cmdb_audit_actor(), "backup", "database",
+                           "", json, NULL);
+      free(json);
+    }
+  }
+  result = cJSON_CreateObject();
+  if (result != NULL) {
+    cJSON_AddBoolToObject(result, "saved", 1);
+    cJSON_AddStringToObject(result, "path", path);
+  }
+  return result;
+}
+
+static cJSON *handle_db_restore_online(cmdb_app_t *app, cJSON *params,
+                                       cmdb_error_t *err) {
+  const char *source = NULL;
+  const char *passphrase_in = NULL;
+  char *passphrase = NULL;
+  const char *backup_path = NULL;
+  cmdb_db_t *verify = NULL;
+  cmdb_db_t *reopened = NULL;
+  cmdb_db_t *fallback = NULL;
+  char *destination = NULL;
+  char backup_path_buf[CMDB_MAX_PATH + 64];
+  cJSON *result = NULL;
+  cJSON *detail;
+  char *json;
+  int rc = -1;
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "source", &source, 1, err) != 0 ||
+      get_string(params, "passphrase", &passphrase_in, 1, err) != 0 ||
+      get_string(params, "backup_path", &backup_path, 1, err) != 0) {
+    cmdb_json_wipe_string(params, "passphrase");
+    return NULL;
+  }
+  passphrase = cmdb_strdup(passphrase_in);
+  cmdb_json_wipe_string(params, "passphrase");
+  if (passphrase == NULL) {
+    cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot copy restore passphrase");
+    return NULL;
+  }
+  if (app->scan_manager != NULL &&
+      cmdb_scan_manager_active(app->scan_manager)) {
+    cmdb_error_set(err, CMDB_ERR_CONFLICT,
+                   "Cancel the running scan before restoring the database");
+    goto done;
+  }
+  (void)cmdb_str_copy(backup_path_buf, sizeof(backup_path_buf), backup_path);
+  if (cmdb_db_open(source, passphrase, &verify, err) != 0) {
+    goto done;
+  }
+  cmdb_db_close(verify);
+  verify = NULL;
+  if (cmdb_db_backup(app->db, backup_path_buf, err) != 0) {
+    goto done;
+  }
+  destination = cmdb_strdup(cmdb_db_path(app->db));
+  if (destination == NULL || destination[0] == '\0') {
+    cmdb_error_set(err, CMDB_ERR_INTERNAL,
+                   "Cannot determine current database path");
+    goto done;
+  }
+  cmdb_db_close(app->db);
+  app->db = NULL;
+  if (cmdb_db_restore_replace(source, destination, err) == 0 &&
+      cmdb_db_open(destination, passphrase, &reopened, err) == 0) {
+    app->db = reopened;
+    reopened = NULL;
+    (void)cmdb_scan_jobs_recover(app->db, NULL);
+    rc = 0;
+  } else {
+    cmdb_error_t recover_err;
+    cmdb_db_t *opened = NULL;
+    cmdb_error_clear(&recover_err);
+    if (cmdb_db_open(destination, passphrase, &opened, &recover_err) != 0) {
+      cmdb_error_t restore_err;
+      cmdb_error_clear(&restore_err);
+      if (cmdb_db_restore_replace(backup_path_buf, destination,
+                                  &restore_err) == 0 &&
+          cmdb_db_open(destination, passphrase, &opened, &recover_err) == 0) {
+        fallback = opened;
+      }
+    } else {
+      fallback = opened;
+    }
+    if (fallback != NULL) {
+      app->db = fallback;
+      fallback = NULL;
+    }
+  }
+
+done:
+  if (verify != NULL) {
+    cmdb_db_close(verify);
+  }
+  if (reopened != NULL) {
+    cmdb_db_close(reopened);
+  }
+  if (fallback != NULL) {
+    cmdb_db_close(fallback);
+  }
+  if (rc == 0 && app->db == NULL) {
+    cmdb_error_t reopen_err;
+    cmdb_error_clear(&reopen_err);
+    if (destination == NULL ||
+        cmdb_db_open(destination, passphrase, &app->db, &reopen_err) != 0) {
+      app->db = NULL;
+      cmdb_error_set(err, CMDB_ERR_IO, "Cannot reopen restored database");
+      rc = -1;
+    }
+  }
+  if (rc == 0) {
+    detail = cJSON_CreateObject();
+    if (detail != NULL) {
+      cJSON_AddStringToObject(detail, "backup_path", backup_path_buf);
+      json = cJSON_PrintUnformatted(detail);
+      cJSON_Delete(detail);
+      if (json != NULL) {
+        (void)cmdb_audit_add(app->db, cmdb_audit_actor(), "restore",
+                             "database", "", json, NULL);
+        free(json);
+      }
+    }
+    result = cJSON_CreateObject();
+    if (result != NULL) {
+      cJSON_AddBoolToObject(result, "restored", 1);
+      cJSON_AddStringToObject(result, "backup_path", backup_path_buf);
+    }
+  } else if (err->code == CMDB_OK) {
+    cmdb_error_set(err, CMDB_ERR_IO, "Cannot restore database");
+  }
+  if (passphrase != NULL) {
+    cmdb_crypto_wipe(passphrase, strlen(passphrase));
+    free(passphrase);
+  }
+  free(destination);
   return result;
 }
 
@@ -4876,6 +5038,379 @@ static cJSON *handle_cve_import_vex(cmdb_app_t *app, cJSON *params,
   return result;
 }
 
+static cJSON *container_to_json(const cmdb_container_t *item) {
+  cJSON *obj = cJSON_CreateObject();
+  cJSON *labels = NULL;
+
+  if (obj == NULL) {
+    return NULL;
+  }
+  cJSON_AddStringToObject(obj, "id", item->id);
+  cJSON_AddStringToObject(obj, "agent_id", item->agent_id);
+  cJSON_AddStringToObject(obj, "agent_display_name", item->agent_display_name);
+  cJSON_AddStringToObject(obj, "hostname", item->hostname);
+  cJSON_AddStringToObject(obj, "ci_id", item->ci_id);
+  cJSON_AddStringToObject(obj, "ci_name", item->ci_name);
+  cJSON_AddStringToObject(obj, "owner_ci_id", item->owner_ci_id);
+  cJSON_AddStringToObject(obj, "owner_ci_name", item->owner_ci_name);
+  cJSON_AddStringToObject(obj, "container_name", item->container_name);
+  cJSON_AddStringToObject(obj, "container_id", item->container_id);
+  cJSON_AddStringToObject(obj, "image_ref", item->image_ref);
+  cJSON_AddStringToObject(obj, "image_repo", item->image_repo);
+  cJSON_AddStringToObject(obj, "image_tag", item->image_tag);
+  cJSON_AddStringToObject(obj, "image_id", item->image_id);
+  cJSON_AddStringToObject(obj, "image_digest", item->image_digest);
+  cJSON_AddStringToObject(obj, "state", item->state);
+  cJSON_AddStringToObject(obj, "status", item->status);
+  cJSON_AddStringToObject(obj, "os_id", item->os_id);
+  cJSON_AddStringToObject(obj, "os_name", item->os_name);
+  cJSON_AddStringToObject(obj, "os_version", item->os_version);
+  cJSON_AddStringToObject(obj, "codename", item->codename);
+  cJSON_AddStringToObject(obj, "architecture", item->architecture);
+  cJSON_AddStringToObject(obj, "publisher", item->publisher);
+  cJSON_AddStringToObject(obj, "compose_project", item->compose_project);
+  cJSON_AddStringToObject(obj, "compose_service", item->compose_service);
+  cJSON_AddStringToObject(obj, "compose_workdir", item->compose_workdir);
+  cJSON_AddStringToObject(obj, "compose_config", item->compose_config);
+  cJSON_AddStringToObject(obj, "k8s_namespace", item->k8s_namespace);
+  cJSON_AddStringToObject(obj, "k8s_pod", item->k8s_pod);
+  cJSON_AddStringToObject(obj, "k8s_container", item->k8s_container);
+  cJSON_AddStringToObject(obj, "k8s_uid", item->k8s_uid);
+  labels = item->labels_json[0] != '\0' ? cJSON_Parse(item->labels_json)
+                                       : cJSON_CreateObject();
+  if (labels == NULL || !cJSON_IsObject(labels)) {
+    cJSON_Delete(labels);
+    labels = cJSON_CreateObject();
+  }
+  if (labels != NULL) {
+    cJSON_AddItemToObject(obj, "labels", labels);
+  }
+  cJSON_AddNumberToObject(obj, "app_count", (double)item->app_count);
+  cJSON_AddStringToObject(obj, "first_seen_at", item->first_seen_at);
+  cJSON_AddStringToObject(obj, "last_seen_at", item->last_seen_at);
+  cJSON_AddStringToObject(obj, "removed_at", item->removed_at);
+  return obj;
+}
+
+static cJSON *handle_containers_list(cmdb_app_t *app, cJSON *params,
+                                     cmdb_error_t *err) {
+  cmdb_container_filter_t filter;
+  const char *query = NULL;
+  const char *agent_id = NULL;
+  const char *ci_id = NULL;
+  const char *state = NULL;
+  int include_removed = 0;
+  int limit = 200;
+  int offset = 0;
+  cmdb_container_t *items = NULL;
+  size_t count = 0;
+  size_t total = 0;
+  size_t i;
+  cJSON *result;
+  cJSON *array;
+
+  memset(&filter, 0, sizeof(filter));
+  if (params != NULL &&
+      (get_string(params, "query", &query, 0, err) != 0 ||
+       get_string(params, "agent_id", &agent_id, 0, err) != 0 ||
+       get_string(params, "ci_id", &ci_id, 0, err) != 0 ||
+       get_string(params, "state", &state, 0, err) != 0 ||
+       get_bool(params, "include_removed", 0, &include_removed, err) != 0 ||
+       get_int(params, "limit", 200, 1, 500, &limit, err) != 0 ||
+       get_int(params, "offset", 0, 0, 1000000, &offset, err) != 0)) {
+    return NULL;
+  }
+  if ((query != NULL && strlen(query) >= sizeof(filter.query)) ||
+      (agent_id != NULL && strlen(agent_id) >= sizeof(filter.agent_id)) ||
+      (ci_id != NULL && strlen(ci_id) >= sizeof(filter.ci_id)) ||
+      (state != NULL && strlen(state) >= sizeof(filter.state))) {
+    cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                   "Container filter value is too long");
+    return NULL;
+  }
+  if (query != NULL) {
+    (void)cmdb_str_copy(filter.query, sizeof(filter.query), query);
+  }
+  if (agent_id != NULL) {
+    (void)cmdb_str_copy(filter.agent_id, sizeof(filter.agent_id), agent_id);
+  }
+  if (ci_id != NULL) {
+    (void)cmdb_str_copy(filter.ci_id, sizeof(filter.ci_id), ci_id);
+  }
+  if (state != NULL) {
+    (void)cmdb_str_copy(filter.state, sizeof(filter.state), state);
+  }
+  filter.include_removed = include_removed;
+  filter.limit = (size_t)limit;
+  filter.offset = (size_t)offset;
+  if (cmdb_container_list(app->db, &filter, &items, &count, &total, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  array = cJSON_CreateArray();
+  if (result == NULL || array == NULL) {
+    cmdb_containers_free(items);
+    cJSON_Delete(result);
+    cJSON_Delete(array);
+    cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot create container list");
+    return NULL;
+  }
+  for (i = 0; i < count; i++) {
+    cJSON *obj = container_to_json(&items[i]);
+    if (obj != NULL) {
+      cJSON_AddItemToArray(array, obj);
+    }
+  }
+  cmdb_containers_free(items);
+  cJSON_AddItemToObject(result, "items", array);
+  cJSON_AddNumberToObject(result, "count", (double)count);
+  cJSON_AddNumberToObject(result, "total", (double)total);
+  cJSON_AddNumberToObject(result, "limit", (double)limit);
+  cJSON_AddNumberToObject(result, "offset", (double)offset);
+  return result;
+}
+
+static cJSON *container_event_to_json(const cmdb_container_event_t *event) {
+  cJSON *obj = cJSON_CreateObject();
+  if (obj == NULL) {
+    return NULL;
+  }
+  cJSON_AddNumberToObject(obj, "id", (double)event->id);
+  cJSON_AddStringToObject(obj, "container_id", event->container_id);
+  cJSON_AddStringToObject(obj, "agent_id", event->agent_id);
+  cJSON_AddStringToObject(obj, "report_id", event->report_id);
+  cJSON_AddStringToObject(obj, "event_type", event->event_type);
+  cJSON_AddStringToObject(obj, "detail", event->detail);
+  cJSON_AddStringToObject(obj, "occurred_at", event->occurred_at);
+  return obj;
+}
+
+static cJSON *handle_containers_events(cmdb_app_t *app, cJSON *params,
+                                       cmdb_error_t *err) {
+  const char *id = NULL;
+  cmdb_container_event_t *items = NULL;
+  size_t count = 0;
+  size_t i;
+  cJSON *result;
+  cJSON *array;
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "id", &id, 1, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_container_events(app->db, id, &items, &count, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  array = cJSON_CreateArray();
+  if (result == NULL || array == NULL) {
+    cmdb_container_events_free(items);
+    cJSON_Delete(result);
+    cJSON_Delete(array);
+    cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot create container events");
+    return NULL;
+  }
+  for (i = 0; i < count; i++) {
+    cJSON *obj = container_event_to_json(&items[i]);
+    if (obj != NULL) {
+      cJSON_AddItemToArray(array, obj);
+    }
+  }
+  cmdb_container_events_free(items);
+  cJSON_AddItemToObject(result, "items", array);
+  cJSON_AddNumberToObject(result, "count", (double)count);
+  return result;
+}
+
+static cJSON *handle_containers_link_ci(cmdb_app_t *app, cJSON *params,
+                                        cmdb_error_t *err) {
+  const char *id = NULL;
+  const char *ci_id = NULL;
+  cJSON *result;
+  cJSON *detail;
+  char *json;
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "id", &id, 1, err) != 0 ||
+      get_string(params, "ci_id", &ci_id, 0, err) != 0) {
+    return NULL;
+  }
+  if (ci_id == NULL) {
+    ci_id = "";
+  }
+  if (cmdb_container_link_ci(app->db, id, ci_id, err) != 0) {
+    return NULL;
+  }
+  detail = cJSON_CreateObject();
+  if (detail != NULL) {
+    cJSON_AddStringToObject(detail, "owner_ci_id", ci_id);
+    json = cJSON_PrintUnformatted(detail);
+    cJSON_Delete(detail);
+    if (json != NULL) {
+      (void)cmdb_audit_add(app->db, cmdb_audit_actor(), "link-ci",
+                           "container", id, json, NULL);
+      free(json);
+    }
+  }
+  result = cJSON_CreateObject();
+  if (result != NULL) {
+    cJSON_AddStringToObject(result, "id", id);
+    cJSON_AddStringToObject(result, "owner_ci_id", ci_id);
+  }
+  return result;
+}
+
+static cJSON *artifact_to_json(const cmdb_artifact_t *item) {
+  cJSON *obj = cJSON_CreateObject();
+  if (obj == NULL) {
+    return NULL;
+  }
+  cJSON_AddStringToObject(obj, "id", item->id);
+  cJSON_AddStringToObject(obj, "agent_id", item->agent_id);
+  cJSON_AddStringToObject(obj, "agent_display_name", item->agent_display_name);
+  cJSON_AddStringToObject(obj, "ci_id", item->ci_id);
+  cJSON_AddStringToObject(obj, "ci_name", item->ci_name);
+  cJSON_AddStringToObject(obj, "artifact_key", item->artifact_key);
+  cJSON_AddStringToObject(obj, "format", item->format);
+  cJSON_AddStringToObject(obj, "spec_version", item->spec_version);
+  cJSON_AddStringToObject(obj, "content_checksum", item->content_checksum);
+  cJSON_AddNumberToObject(obj, "components", (double)item->component_count);
+  cJSON_AddNumberToObject(obj, "skipped", (double)item->skipped_count);
+  cJSON_AddNumberToObject(obj, "import_count", (double)item->import_count);
+  cJSON_AddStringToObject(obj, "first_imported_at", item->first_imported_at);
+  cJSON_AddStringToObject(obj, "last_imported_at", item->last_imported_at);
+  cJSON_AddStringToObject(obj, "removed_at", item->removed_at);
+  return obj;
+}
+
+static cJSON *handle_artifacts_list(cmdb_app_t *app, cJSON *params,
+                                    cmdb_error_t *err) {
+  cmdb_artifact_filter_t filter;
+  const char *query = NULL;
+  const char *ci_id = NULL;
+  const char *agent_id = NULL;
+  int include_removed = 0;
+  int limit = 200;
+  int offset = 0;
+  cmdb_artifact_t *items = NULL;
+  size_t count = 0;
+  size_t total = 0;
+  size_t i;
+  cJSON *result;
+  cJSON *array;
+
+  memset(&filter, 0, sizeof(filter));
+  if (params != NULL &&
+      (get_string(params, "query", &query, 0, err) != 0 ||
+       get_string(params, "ci_id", &ci_id, 0, err) != 0 ||
+       get_string(params, "agent_id", &agent_id, 0, err) != 0 ||
+       get_bool(params, "include_removed", 0, &include_removed, err) != 0 ||
+       get_int(params, "limit", 200, 1, 500, &limit, err) != 0 ||
+       get_int(params, "offset", 0, 0, 1000000, &offset, err) != 0)) {
+    return NULL;
+  }
+  if ((query != NULL && strlen(query) >= sizeof(filter.query)) ||
+      (ci_id != NULL && strlen(ci_id) >= sizeof(filter.ci_id)) ||
+      (agent_id != NULL && strlen(agent_id) >= sizeof(filter.agent_id))) {
+    cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                   "Artifact filter value is too long");
+    return NULL;
+  }
+  if (query != NULL) {
+    (void)cmdb_str_copy(filter.query, sizeof(filter.query), query);
+  }
+  if (ci_id != NULL) {
+    (void)cmdb_str_copy(filter.ci_id, sizeof(filter.ci_id), ci_id);
+  }
+  if (agent_id != NULL) {
+    (void)cmdb_str_copy(filter.agent_id, sizeof(filter.agent_id), agent_id);
+  }
+  filter.include_removed = include_removed;
+  filter.limit = (size_t)limit;
+  filter.offset = (size_t)offset;
+  if (cmdb_artifact_list(app->db, &filter, &items, &count, &total, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  array = cJSON_CreateArray();
+  if (result == NULL || array == NULL) {
+    cmdb_artifacts_free(items);
+    cJSON_Delete(result);
+    cJSON_Delete(array);
+    cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot create artifact list");
+    return NULL;
+  }
+  for (i = 0; i < count; i++) {
+    cJSON *obj = artifact_to_json(&items[i]);
+    if (obj != NULL) {
+      cJSON_AddItemToArray(array, obj);
+    }
+  }
+  cmdb_artifacts_free(items);
+  cJSON_AddItemToObject(result, "items", array);
+  cJSON_AddNumberToObject(result, "count", (double)count);
+  cJSON_AddNumberToObject(result, "total", (double)total);
+  cJSON_AddNumberToObject(result, "limit", (double)limit);
+  cJSON_AddNumberToObject(result, "offset", (double)offset);
+  return result;
+}
+
+static cJSON *artifact_event_to_json(const cmdb_artifact_event_t *event) {
+  cJSON *obj = cJSON_CreateObject();
+  if (obj == NULL) {
+    return NULL;
+  }
+  cJSON_AddNumberToObject(obj, "id", (double)event->id);
+  cJSON_AddStringToObject(obj, "artifact_id", event->artifact_id);
+  cJSON_AddStringToObject(obj, "ci_id", event->ci_id);
+  cJSON_AddStringToObject(obj, "event_type", event->event_type);
+  cJSON_AddStringToObject(obj, "format", event->format);
+  cJSON_AddStringToObject(obj, "spec_version", event->spec_version);
+  cJSON_AddStringToObject(obj, "content_checksum", event->content_checksum);
+  cJSON_AddNumberToObject(obj, "components", (double)event->component_count);
+  cJSON_AddNumberToObject(obj, "skipped", (double)event->skipped_count);
+  cJSON_AddStringToObject(obj, "detail", event->detail);
+  cJSON_AddStringToObject(obj, "occurred_at", event->occurred_at);
+  return obj;
+}
+
+static cJSON *handle_artifacts_events(cmdb_app_t *app, cJSON *params,
+                                      cmdb_error_t *err) {
+  const char *id = NULL;
+  cmdb_artifact_event_t *items = NULL;
+  size_t count = 0;
+  size_t i;
+  cJSON *result;
+  cJSON *array;
+
+  if (require_params(params, err) != 0 ||
+      get_string(params, "id", &id, 1, err) != 0) {
+    return NULL;
+  }
+  if (cmdb_artifact_events(app->db, id, &items, &count, err) != 0) {
+    return NULL;
+  }
+  result = cJSON_CreateObject();
+  array = cJSON_CreateArray();
+  if (result == NULL || array == NULL) {
+    cmdb_artifact_events_free(items);
+    cJSON_Delete(result);
+    cJSON_Delete(array);
+    cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot create artifact events");
+    return NULL;
+  }
+  for (i = 0; i < count; i++) {
+    cJSON *obj = artifact_event_to_json(&items[i]);
+    if (obj != NULL) {
+      cJSON_AddItemToArray(array, obj);
+    }
+  }
+  cmdb_artifact_events_free(items);
+  cJSON_AddItemToObject(result, "items", array);
+  cJSON_AddNumberToObject(result, "count", (double)count);
+  return result;
+}
+
 static cJSON *handle_sbom_import(cmdb_app_t *app, cJSON *params,
                                    cmdb_error_t *err) {
   const char *ci_id = NULL;
@@ -4904,6 +5439,9 @@ static cJSON *handle_sbom_import(cmdb_app_t *app, cJSON *params,
   cJSON_AddStringToObject(result, "ci_id", imported.ci_id);
   cJSON_AddStringToObject(result, "artifact", imported.artifact);
   cJSON_AddStringToObject(result, "format", imported.format);
+  cJSON_AddStringToObject(result, "spec_version", imported.spec_version);
+  cJSON_AddStringToObject(result, "content_checksum",
+                          imported.content_checksum);
   cJSON_AddNumberToObject(result, "components", (double)imported.components);
   cJSON_AddNumberToObject(result, "added", (double)imported.added);
   cJSON_AddNumberToObject(result, "removed", (double)imported.removed);
@@ -5232,6 +5770,14 @@ cJSON *cmdb_api_handle(cmdb_app_t *app, cJSON *request) {
     }
   } else if (strcmp(method, "db.restore") == 0) {
     result = handle_db_restore(params, &err);
+  } else if (strcmp(method, "db.backup_to") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_db_backup_to(app, params, &err);
+    }
+  } else if (strcmp(method, "db.restore_online") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_db_restore_online(app, params, &err);
+    }
   } else if (strcmp(method, "dialog.choose_database") == 0) {
     result = handle_choose_database(app, params, &err);
   } else if (strcmp(method, "types.list") == 0) {
@@ -5405,6 +5951,26 @@ cJSON *cmdb_api_handle(cmdb_app_t *app, cJSON *request) {
   } else if (strcmp(method, "sbom.import") == 0) {
     if (require_db(app, &err) == 0) {
       result = handle_sbom_import(app, params, &err);
+    }
+  } else if (strcmp(method, "containers.list") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_containers_list(app, params, &err);
+    }
+  } else if (strcmp(method, "containers.events") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_containers_events(app, params, &err);
+    }
+  } else if (strcmp(method, "containers.link_ci") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_containers_link_ci(app, params, &err);
+    }
+  } else if (strcmp(method, "artifacts.list") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_artifacts_list(app, params, &err);
+    }
+  } else if (strcmp(method, "artifacts.events") == 0) {
+    if (require_db(app, &err) == 0) {
+      result = handle_artifacts_events(app, params, &err);
     }
   } else if (strcmp(method, "cve.expire_risks") == 0) {
     if (require_db(app, &err) == 0) {

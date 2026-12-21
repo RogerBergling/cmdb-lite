@@ -95,12 +95,15 @@
       <button id="security-button" type="button" class="secondary small hidden">Security</button>
       <button id="users-button" type="button" class="secondary small hidden">Users</button>
       <button id="backup-db" type="button" class="secondary small">Backup</button>
+      <button id="restore-db" type="button" class="secondary small hidden">Restore</button>
+      <input id="restore-db-file" type="file" accept=".zip,application/zip" class="hidden" aria-label="Choose cmdb-lite backup archive">
       <button id="lock-button" type="button" class="secondary small">Lock</button>
     </header>
 
     <nav class="tabs" aria-label="Main navigation">
       <button class="tab active" type="button" data-tab="inventory">Inventory</button>
       <button class="tab" type="button" data-tab="applications">Applications</button>
+      <button class="tab" type="button" data-tab="containers">Containers</button>
       <button class="tab" type="button" data-tab="vulnerabilities">Vulnerabilities</button>
       <button class="tab" type="button" data-tab="ipam">IP Planner</button>
       <button class="tab" type="button" data-tab="iptools">IP Calculator</button>
@@ -338,6 +341,52 @@
         </div>
       </section>
 
+      <section id="panel-containers" class="panel">
+        <div class="panel-heading">
+          <div>
+            <h2>Containers</h2>
+            <p class="muted" id="containers-summary">Loading containers...</p>
+          </div>
+          <div class="button-row">
+            <button id="containers-refresh" type="button" class="secondary">Refresh</button>
+          </div>
+        </div>
+        <p class="hint">First-class Docker container/image records reported by agents, including image digests, OS identity, compose projects, Kubernetes pod metadata, optional owner CI, and change history.</p>
+        <div class="toolbar container-toolbar">
+          <input id="container-search" type="search" placeholder="Search container, image, digest, project, pod, host..." aria-label="Search containers">
+          <select id="container-state-filter" aria-label="Filter containers by state">
+            <option value="">All states</option>
+            <option value="running">Running</option>
+            <option value="exited">Exited</option>
+            <option value="created">Created</option>
+            <option value="paused">Paused</option>
+            <option value="restarting">Restarting</option>
+            <option value="dead">Dead</option>
+          </select>
+          <label class="checkbox-inline"><input id="container-show-removed" type="checkbox"> Show removed</label>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Container</th>
+                <th>Image</th>
+                <th>State</th>
+                <th>OS</th>
+                <th>Project / Pod</th>
+                <th>Host / CI</th>
+                <th>Owner CI</th>
+                <th>Apps</th>
+                <th>Last seen</th>
+                <th class="actions-col">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="container-table"></tbody>
+          </table>
+        </div>
+        <p id="container-empty" class="empty hidden">No container records match the current filters.</p>
+      </section>
+
       <section id="panel-vulnerabilities" class="panel">
         <div class="panel-heading">
           <div>
@@ -446,6 +495,36 @@
             </div>
             <p id="cve-sources-empty" class="empty hidden">No vulnerability feeds have been synced yet.</p>
           </div>
+        </div>
+
+        <div class="card cve-artifacts-card">
+          <div class="detail-heading">
+            <div>
+              <h3>Imported artifacts</h3>
+              <p class="muted small-text">CycloneDX and SPDX SBOM records linked to CIs, with checksum and import history.</p>
+            </div>
+            <div class="button-row">
+              <button id="artifacts-refresh" type="button" class="secondary small">Refresh</button>
+            </div>
+          </div>
+          <div class="table-wrap compact">
+            <table>
+              <thead>
+                <tr>
+                  <th>Artifact</th>
+                  <th>CI</th>
+                  <th>Format</th>
+                  <th>Components</th>
+                  <th>Checksum</th>
+                  <th>Imports</th>
+                  <th>Last imported</th>
+                  <th class="actions-col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="artifact-table"></tbody>
+            </table>
+          </div>
+          <p id="artifact-empty" class="empty hidden">No SBOM artifacts imported yet. Use Import SBOM above.</p>
         </div>
 
         <div class="toolbar cve-toolbar">

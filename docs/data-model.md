@@ -1,8 +1,11 @@
 # Data model
 
 The database is a single SQLCipher file. All tables live in the same encrypted
-file. Schema version 14 is created and migrated by `src/core/schema.c`.
+file. Schema version 15 is created and migrated by `src/core/schema.c`.
 
+Schema v15 adds first-class container inventory/history (`containers`,
+`container_events`) and imported SBOM artifact records/history (`artifacts`,
+`artifact_events`), plus indexes and CI-delete triggers for owner links.
 Schema v14 adds the `accepted_risk` match status and triage metadata columns
 (`owner`, `justification`, `mitigation`, `expires_at`) plus vendor-status columns
 (`vendor_status`, `vendor_status_source`, `vendor_status_note`) to agent and
@@ -36,7 +39,7 @@ Key/value application metadata stored inside the encrypted database.
 
 | Key | Meaning |
 |---|---|
-| `schema_version` | Integer schema version; currently `14`. |
+| `schema_version` | Integer schema version; currently `15`. |
 | `created_at` | Database creation timestamp (UTC). |
 | `app_version` | Application version that created/updated the schema. |
 | `ui.theme` | Optional `system`, `light`, or `dark` preference. |
@@ -187,13 +190,14 @@ UUID and may carry a relationship type; connecting nodes creates a real row in
 
 ## Authentication state
 
-Server-mode accounts do **not** add a schema version. Schema v14 keeps the same
+Server-mode accounts do **not** add a schema version. Schema v15 keeps the same
 `auth.state` JSON document in the existing `app_meta` table (schema v9 added
 vulnerability tables and source-package columns, schema v10 added product match
 tables, schema v11 added advisory enrichment and lookup caching, schema v12
 added product fixed versions, schema v13 added bulk triage dispositions and
-additional match statuses, and schema v14 adds accepted-risk metadata, vendor
-statuses, posture history, and VEX/CSAF statements):
+additional match statuses, schema v14 added accepted-risk metadata, vendor
+statuses, posture history, and VEX/CSAF statements, and schema v15 adds
+container/artifact records):
 
 | Key | Contents |
 |---|---|
@@ -323,7 +327,8 @@ Current application state per host.
 Primary key: `(agent_id, app_key)`. Reinstalling the same key clears
 `removed_at` and creates a new `added` event. Docker container package rows use
 `sources` `docker-deb`, `docker-apk`, `docker-rpm`, `docker-pypi`, `docker-npm`,
-`docker-rubygems`, or `docker-packagist` and a `docker-pkg:` JSON
+`docker-rubygems`, `docker-packagist`, `docker-golang`, `docker-cargo`,
+`docker-maven`, or `docker-nuget` and a `docker-pkg:` JSON
 `install_location` carrying container name, image, container OS identity, and
 architecture; the server normalizes them to per-container `deb`/`apk`/`rpm` or
 language targets while keeping host-linked matches and container-scoped keys.
@@ -354,6 +359,62 @@ Retention deletes old `agent_reports` rows and cascades to their events. Current
 `agent_apps` rows are retained. Defaults are 365 days and 90 reports per host;
 the server flags `--agent-retention-days` and `--agent-reports-per-host` control
 the bounds.
+
+## First-class container and artifact records (schema v15)
+
+### `containers`
+
+Current container/image record reported per host/agent. A container is uniquely
+identified by `(agent_id, container_name)` and is updated from the agent's
+`docker-meta:` metadata and `docker-pkg:` package metadata; legacy agents with
+only `source='docker'` metadata still create a basic record.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | TEXT | UUID primary key. |
+| `agent_id` | TEXT | FK to `agents.id`, cascade delete. |
+| `container_name` | TEXT | Docker container name (without leading `/`). |
+| `container_id` | TEXT | Docker container ID. |
+| `image_ref`, `image_repo`, `image_tag` | TEXT | Image reference and normalized repository/tag. |
+| `image_id`, `image_digest` | TEXT | Docker image ID and `sha256:` digest when provided. |
+| `state`, `status` | TEXT | Docker state (`running`, `exited`, etc.) and human status text. |
+| `os_id`, `os_name`, `os_version`, `codename`, `architecture` | TEXT | Container OS identity from `/etc/os-release`, known image fallback, or package metadata. |
+| `publisher` | TEXT | Image vendor/label or repository publisher. |
+| `compose_project`, `compose_service`, `compose_workdir`, `compose_config` | TEXT | Docker Compose labels. |
+| `k8s_namespace`, `k8s_pod`, `k8s_container`, `k8s_uid` | TEXT | Kubernetes container/pod labels. |
+| `labels_json` | TEXT | Selected Compose/Kubernetes labels as JSON (bounded). |
+| `owner_ci_id` | TEXT | Optional owner CI separate from the host agent's CI; cleared by trigger when the CI is deleted. |
+| `snapshot_hash` | TEXT | Digest of metadata fields used to detect `updated` events. |
+| `first_seen_at`, `last_seen_at`, `removed_at` | TEXT | ISO 8601 UTC lifecycle. |
+| `last_report_id` | TEXT | Last report confirming the container. |
+
+Partial reports do not remove missing containers. A complete report without a
+container marks `removed_at` and records a `removed` event; reappearance clears
+`removed_at` and records `added` while preserving the row ID, first-seen time,
+and owner CI.
+
+### `container_events`
+
+Append-only `added`, `updated`, or `removed` history for `containers`, keyed to
+the container (cascade delete), with reporting `agent_id`, optional `report_id`,
+bounded `detail` JSON snapshot, and `occurred_at`. Exposed through
+`containers.events`.
+
+### `artifacts`
+
+One record per imported CycloneDX/SPDX SBOM, uniquely keyed by
+`(ci_id, artifact_key)`: synthetic `agent_id`, CI, format, spec version,
+content checksum, component and skipped counts, first/last import timestamps,
+and `removed_at`. Re-import updates the same record. `artifact_events` stores
+each `imported` or `updated` event with counts and checksum; counts are exposed
+through `artifacts.list` and events through `artifacts.events`.
+
+### Container/artifact APIs
+
+`containers.list` accepts query, agent, CI (host or owner), state, removed, and
+paging filters; `containers.link_ci` assigns/clears the owner CI;
+`containers.events` returns history. `artifacts.list` filters by query, CI,
+agent, and removed; `artifacts.events` returns import history.
 
 ## IP planner
 
@@ -423,8 +484,8 @@ masks must have contiguous one bits.
 
 ## Vulnerability assessment
 
-Schema v14 stores normalized vulnerability feeds, advisories, package and
-product matches, match history, advisory enrichment, NVD product fixed
+Schema v14 introduced and schema v15 retains normalized vulnerability feeds,
+advisories, package and product matches, match history, advisory enrichment, NVD product fixed
 versions, CVE-level triage dispositions, accepted-risk metadata, vendor/VEX
 statuses, and posture history snapshots in the same encrypted database.
 Windows OS/application matches are stored in `cve_matches` with

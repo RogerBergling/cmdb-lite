@@ -9,6 +9,7 @@ void test_csv(void);
 void test_cve(void);
 void test_types(void);
 void test_ci(void);
+void test_containers(void);
 void test_relationships(void);
 void test_graph(void);
 void test_drawio(void);
@@ -25,6 +26,7 @@ int main(void) {
   RUN_TEST(test_cve);
   RUN_TEST(test_types);
   RUN_TEST(test_ci);
+  RUN_TEST(test_containers);
   RUN_TEST(test_relationships);
   RUN_TEST(test_graph);
   RUN_TEST(test_drawio);

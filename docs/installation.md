@@ -350,10 +350,11 @@ Flatpak and Snap applications when the CLI tools are available, and Docker
 container/image metadata plus deep container scans when the Docker CLI can
 reach the daemon: OS package databases (dpkg including `/var/lib/dpkg/status.d`
 fallback, apk, running-container RPM queries, and host-`rpm` stopped-container
-RPM database fallback) and fixed read-only language probes for Python, Node,
-Ruby, and PHP in running containers. Scratch/distroless containers without a
-package database or runtime can be covered with CI-linked SBOM import in the
-server UI.
+RPM database fallback) and fixed read-only language probes for Python
+(including common virtualenv site-packages), Node, Ruby, and PHP in running
+containers, plus bounded manifest/JAR/deps/lock probes for Go, Maven, .NET, and
+Rust. Scratch/distroless containers without a package database, runtime, or
+manifest files can be covered with CI-linked SBOM import in the server UI.
 
 ## 12. Verify the installation
 
@@ -400,9 +401,11 @@ Before calling the installation complete:
 - [ ] Configure journald retention and access controls.
 - [ ] Configure external monitoring. Use `/healthz` for liveness and `/readyz`
       for readiness, or a TCP/proxy check.
-- [ ] Perform a stop/copy/start backup of the `.cmdb` and `.meta` pair.
+- [ ] Download an administrator **Backup** zip (or perform a stop/copy/start
+      copy of the `.cmdb` and `.meta` pair).
 - [ ] Restore the backup to a test host and verify login, TOTP, recovery codes,
-      inventory, and application history.
+      inventory, container/artifact records, and application history. Confirm the
+      server keeps a pre-restore safety pair under `--backup-dir`.
 - [ ] Record the installed versions, commit/build identifiers, and package
       checksums.
 - [ ] Test an upgrade and rollback on a copy.
@@ -413,8 +416,13 @@ Before calling the installation complete:
 
 ## Backup and upgrade
 
-There is no online backup API. Stop the service before copying the database
-pair:
+Administrators can use the online **Backup** button to download an encrypted
+zip containing the consistent `.cmdb` + `.meta` pair while the server is
+running, and **Restore** to replace the database from an encrypted backup zip.
+Restore validates with the configured passphrase, keeps a pre-restore safety
+pair in `--backup-dir` (default `<db dir>/backups`), and revokes sessions.
+
+For offline maintenance, stop the service before copying the database pair:
 
 ```bash
 sudo systemctl stop cmdb-server
@@ -425,8 +433,8 @@ sudo cp -a /var/lib/cmdb-lite/inventory.cmdb \
 sudo systemctl start cmdb-server
 ```
 
-Schedule this for the required RPO and ship the pair off-host. Never `cp` a live
-database.
+Schedule backups for the required RPO and ship the encrypted backup off-host.
+Never `cp` a live database.
 
 For upgrades, install the new package from the same major release family and
 verify:
@@ -467,17 +475,18 @@ for the image, Compose example, external TLS proxy, backup, and upgrade
 procedure.
 
 The server is still single-node and stateful: one container, one local
-persistent volume, one `cmdb-rpc` child, no online backup API, and no TLS
-listener. Terminate TLS at the external proxy; do not publish the HTTP port
+persistent volume, one `cmdb-rpc` child, admin encrypted online backup/restore,
+and no TLS listener. Terminate TLS at the external proxy; do not publish the HTTP port
 directly. Do not use Kubernetes Deployments, Swarm scaling, or multiple
 replicas against the same volume, and do not run `cmdb-agent` in a container
 to inventory the host.
 
 For container inventory on a host running the agent, ensure the agent user can
 reach the Docker daemon (rootless or deliberate socket permission). Deep-scan
-probes require running containers with the corresponding Linux package manager
-or language runtime; distroless/scratch images can be assessed by uploading a
-CycloneDX or SPDX SBOM for the CI from the **Vulnerabilities** tab.
+probes require running containers with the corresponding Linux package manager,
+language runtime, or discoverable manifest/JAR/deps/lock files; distroless or
+scratch images can be assessed by uploading a CycloneDX or SPDX SBOM for the CI
+from the **Vulnerabilities** tab.
 
 A separate **public demo** image exists in [`../demo/`](../demo/README.md). It
 contains fake data, a public demo account, a fake `nmap`, and an automatic

@@ -683,7 +683,7 @@ static void test_cve_products(const char *dir) {
     char schema[32];
     TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                      sizeof(schema), &err) == 0);
-    TEST_ASSERT(strcmp(schema, "14") == 0);
+    TEST_ASSERT(strcmp(schema, "15") == 0);
     TEST_ASSERT(cve_write_product_feed(feed_path, firewall_id, 1, 0, "ok",
                                        NULL) == 0);
     TEST_ASSERT(cmdb_cve_import_file(db, feed_path, &err) == 0);
@@ -1324,7 +1324,7 @@ static void test_cve_v12_migration(const char *dir) {
   }
   TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                    sizeof(schema), &err) == 0);
-  TEST_ASSERT(strcmp(schema, "14") == 0);
+  TEST_ASSERT(strcmp(schema, "15") == 0);
   TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
               0);
   TEST_ASSERT(match_count == 2);
@@ -1395,7 +1395,7 @@ static void test_cve_v11_migration(const char *dir) {
   }
   TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                    sizeof(schema), &err) == 0);
-  TEST_ASSERT(strcmp(schema, "14") == 0);
+  TEST_ASSERT(strcmp(schema, "15") == 0);
   TEST_ASSERT(cmdb_types_find_by_name(db, "Firewall", &firewall_type,
                                       &err) == 0);
   TEST_ASSERT(cmdb_type_fields_list(db, firewall_type.id, &fields,
@@ -1978,7 +1978,7 @@ static void test_cve_v13_migration(const char *dir) {
   }
   TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                    sizeof(schema), &err) == 0);
-  TEST_ASSERT(strcmp(schema, "14") == 0);
+  TEST_ASSERT(strcmp(schema, "15") == 0);
   TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
               0);
   TEST_ASSERT(match_count == 1);
@@ -2064,7 +2064,7 @@ void test_cve(void) {
   cmdb_error_clear(&err);
   TEST_ASSERT(cmdb_schema_meta_get(db, "schema_version", schema,
                                    sizeof(schema), &err) == 0);
-  TEST_ASSERT(strcmp(schema, "14") == 0);
+  TEST_ASSERT(strcmp(schema, "15") == 0);
 
   TEST_ASSERT(cve_create_ci(db, "Linux Server", "Affected Server",
                             apps[0]) == 0);

@@ -18,6 +18,8 @@ typedef struct {
   char ci_id[37];
   char artifact[256];
   char format[16];
+  char spec_version[64];
+  char content_checksum[65];
   size_t components;
   size_t added;
   size_t removed;

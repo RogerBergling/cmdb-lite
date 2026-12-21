@@ -165,6 +165,23 @@ func TestReadDockerAppsDeepScanCoverage(t *testing.T) {
 		[]byte("openssl\t0\t3.2.2\t3.fc41\tx86_64\tFedora Project\t1700000000\t1234567\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(fakeDir, "find.txt"),
+		[]byte("/app/go.mod\n/app/Cargo.lock\n/app/app.deps.json\n/app/app.jar\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeDockerTar(t, fakeDir, "pyid123456789012", "/app/go.mod",
+		"module example.com/app\nrequire github.com/example/mod v1.2.3\n")
+	writeFakeDockerTar(t, fakeDir, "pyid123456789012", "/app/Cargo.lock",
+		"[[package]]\nname = \"time\"\nversion = \"0.2.22\"\n")
+	writeFakeDockerTar(t, fakeDir, "pyid123456789012", "/app/app.deps.json",
+		"{\"libraries\":{\"Newtonsoft.Json/12.0.1\":{},\"runtimepack.Microsoft.NETCore.App.Runtime.linux-x64/8.0.0\":{}}}")
+	jarData := buildTestJar(t, map[string]string{
+		"META-INF/maven/com.example/demo-app/pom.properties": "groupId=com.example\nartifactId=demo-app\nversion=1.0.0\n",
+		"BOOT-INF/lib/log4j-core-2.14.1.jar": string(buildTestJar(t, map[string]string{
+			"META-INF/maven/org.apache.logging.log4j/log4j-core/pom.properties": "groupId=org.apache.logging.log4j\nartifactId=log4j-core\nversion=2.14.1\n",
+		})),
+	})
+	writeFakeDockerTar(t, fakeDir, "pyid123456789012", "/app/app.jar", string(jarData))
 	dockerScript := `#!/bin/sh
 set -eu
 case "${1:-}" in
@@ -189,6 +206,7 @@ case "${1:-}" in
     case "$key" in
       pyid123456789012:python3) cat "$FAKE_DIR/python.json" ;;
       pyid123456789012:node) cat "$FAKE_DIR/node.json" ;;
+      pyid123456789012:find) cat "$FAKE_DIR/find.txt" ;;
       polyid1234567890:ruby) cat "$FAKE_DIR/ruby.json" ;;
       polyid1234567890:php) cat "$FAKE_DIR/php.json" ;;
       *) exit 1 ;;
@@ -227,6 +245,11 @@ esac
 		{"docker:distroless:deb:openssl:amd64", "openssl", "3.0.13-0ubuntu3", "docker-deb"},
 		{"docker:distroless:deb:curl:amd64", "curl", "8.5.0-2ubuntu10.1", "docker-deb"},
 		{"docker:stopped-rpm:rpm:openssl:x86_64", "openssl", "3.2.2-3.fc41", "docker-rpm"},
+		{"docker:pyapp:golang:github.com/example/mod:v1.2.3", "github.com/example/mod", "v1.2.3", "docker-golang"},
+		{"docker:pyapp:cargo:time:0.2.22", "time", "0.2.22", "docker-cargo"},
+		{"docker:pyapp:nuget:Newtonsoft.Json:12.0.1", "Newtonsoft.Json", "12.0.1", "docker-nuget"},
+		{"docker:pyapp:maven:com.example:demo-app:1.0.0", "com.example:demo-app", "1.0.0", "docker-maven"},
+		{"docker:pyapp:maven:org.apache.logging.log4j:log4j-core:2.14.1", "org.apache.logging.log4j:log4j-core", "2.14.1", "docker-maven"},
 	}
 	for _, check := range checks {
 		app, ok := byKey[check.key]

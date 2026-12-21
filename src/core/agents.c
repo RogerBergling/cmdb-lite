@@ -1,6 +1,7 @@
 #include "cmdb/agents.h"
 
 #include "cmdb/ci.h"
+#include "cmdb/containers.h"
 #include "cmdb/crypto.h"
 #include "cmdb/types.h"
 #include "cmdb/util.h"
@@ -1537,6 +1538,11 @@ int cmdb_agent_report(cmdb_db_t *db, const char *agent_id,
                      "Cannot mark removed applications");
       goto fail;
     }
+  }
+
+  if (cmdb_container_sync_report(db, agent_id, report_id, now, apps,
+                                  app_count, complete, err) != 0) {
+    goto fail;
   }
 
   if (sqlite3_prepare_v2(

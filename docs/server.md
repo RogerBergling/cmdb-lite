@@ -11,10 +11,10 @@ the server-specific parts.
 
 > **Status:** v0.7.3 ships server-only DEB/RPM/TGZ packages and a server-only
 > container image, with hardened startup, `/healthz` and `/readyz`, and
-> graceful shutdown. It does not yet ship a separate flags/config file or an
-> online backup API. The samples below cover the packaged unit, container, and
-> remaining operational gaps. Validate them on your target distribution before
-> go-live.
+> graceful shutdown, and admin-only encrypted online backup/restore endpoints.
+> It does not yet ship a separate flags/config file or scheduled backups. The
+> samples below cover the packaged unit, container, and remaining operational
+> gaps. Validate them on your target distribution before go-live.
 
 ## What is installed
 
@@ -44,7 +44,8 @@ file and external TLS proxy. See
 [`../packaging/docker/server/README.md`](../packaging/docker/server/README.md).
 
 The same single-node rules apply: one replica, one local volume, no NFS/SMB,
-stop before copying the database pair, and terminate TLS outside the container.
+use admin **Backup**/**Restore** or stop before copying the database pair, and
+terminate TLS outside the container.
 
 ## Install the server-only package
 
@@ -230,6 +231,7 @@ Retention is controlled at server start:
 | `--agent-retention-days` | `365` | Delete report/event history older than this. |
 | `--agent-reports-per-host` | `90` | Keep at most this many reports per host. |
 | `--cve-sync-interval` | `6h` | Public CVE feed sync interval (`0` disables; 1h–168h). |
+| `--backup-dir` | `<db dir>/backups` | Directory for pre-restore safety backup pairs created by admin Restore (mode `0700`, newest five retained). |
 
 The server applies both retention bounds on every report. Current application
 rows and the `agents` record remain after a token is revoked. Administrators
@@ -454,8 +456,32 @@ store recovery codes offline separately from the passphrase.
 
 ## Backup and restore
 
-There is no online backup API in this release. A consistent backup requires a
-short service stop:
+Administrators with a ready MFA/recovery session and CSRF token have online
+Backup and Restore actions in the top bar:
+
+- `POST /api/v1/backup` calls the internal `db.backup_to` RPC (SQLite online
+  backup API) and streams an encrypted `cmdb-lite-backup-<timestamp>.zip`
+  containing `inventory.cmdb` and `inventory.cmdb.meta`. The snapshot is
+  consistent while the server is open and includes `auth.state`, inventory,
+  first-class container/artifact records, and agent history.
+- `POST /api/v1/restore` accepts an encrypted backup zip (maximum upload 512
+  MiB, expanded database limit 1 GiB). It extracts only
+  `inventory.cmdb`/`inventory.cmdb.meta`, validates the backup with the
+  server's configured passphrase (`--backup-dir` receives a
+  `pre-restore-<timestamp>-<random>.cmdb` safety pair; the newest five are
+  retained), atomically replaces the live database, reloads auth state, and
+  revokes all sessions. The UI then sends the operator to the login page.
+  Invalid archives, wrong passphrases, unexpected zip entries, and active scans
+  are rejected without replacing the current database.
+
+Online restore requires the backup to use the server's configured passphrase.
+Keep the backup zip and passphrase separate, copy the latest backup off-host
+on a schedule, and test restores on a separate server/path before relying on
+them. Safety backups and the database stay encrypted; `--backup-dir` should be
+on the protected state volume with mode `0700`.
+
+A stopped-service copy remains available for maintenance or if the server
+cannot start:
 
 ```bash
 sudo systemctl stop cmdb-server
@@ -468,15 +494,8 @@ sudo systemctl start cmdb-server
 
 The pair includes `auth.state` inside the encrypted database: accounts, Argon2id
 hashes, TOTP secrets, recovery-code hashes, and passkey public keys. Sessions are
-not included.
-
-For a 24-hour RPO, schedule this stop/copy/start window daily (cron, systemd timer,
-or your backup system) and ship the pair off-host. Because sessions are
-memory-only, every backup window also logs users out.
-
-Test a restore on a separate path and a separate server instance before relying
-on the procedure. Never copy a live database with `cp`; use the stop/copy
-procedure or a filesystem snapshot that is consistent with SQLite WAL.
+not included. Never copy a live database with `cp`; use **Backup**, a
+stop/copy/start window, or a WAL-consistent filesystem snapshot.
 
 ## Upgrade and rollback
 
@@ -487,21 +506,22 @@ procedure or a filesystem snapshot that is consistent with SQLite WAL.
 5. Log in, verify inventory and relationships, and run **Audit verify**.
 6. Keep the previous package and backup until validation is complete.
 
-The schema is currently version 14. Schema migrations are performed by the C core
+The schema is currently version 15. Schema migrations are performed by the C core
 on open and create a pre-migration backup next to the database before migrating;
 the server logs the `db.open` result. Schema v9 added the vulnerability tables
 and agent source-package metadata, schema v10 added CI product match tables,
 schema v11 added advisory enrichment fields, the `cve_enrichment` cache, and
 seeded CPE fields, schema v12 added product-match `fixed_version` values,
 schema v13 added `vendor_wont_fix`, rebuilt match status constraints preserving
-history, and added CVE-level bulk triage dispositions, and schema v14 adds
+history, and added CVE-level bulk triage dispositions, schema v14 added
 `accepted_risk` plus owner/justification/mitigation/expiry and vendor-status
-metadata, rebuilds match/disposition tables preserving rows and history, and
-adds `cve_posture_history` and `cve_vex_statements`. When upgrading from schema
-v8 or earlier, upgrade agents as well as the server so Debian and Kali hosts
-report dpkg source-package metadata; upgrade agents for Flatpak/Snap,
-per-user Windows, optional Docker container/image/package-scan and
-running-container language coverage, and CI-linked SBOM imports. Restarting the server invalidates all sessions.
+metadata, rebuilt match/disposition tables preserving rows and history, and
+added `cve_posture_history` and `cve_vex_statements`, and schema v15 adds
+first-class container/artifact records and event history. Upgrade agents for
+Flatpak/Snap, per-user Windows, optional Docker container/image/package-scan and
+running-container language coverage (including virtualenvs/Go/Maven/.NET/Rust
+manifest probes), and CI-linked SBOM imports. Restarting the server invalidates
+all sessions.
 Rollback means restoring the database pair and the previous package; never open
 a migrated database with an older binary.
 
@@ -530,7 +550,9 @@ a migrated database with an older binary.
   plus up to ten recovery-code hashes. Plan the account count accordingly.
 - The audit log grows without automatic retention.
 - Imports are capped at 20 MiB / 10,000 rows. SBOM imports are capped at 32 MiB
-  / 20,000 components. API/RPC requests are capped at 64 MiB.
+  / 20,000 components. API/RPC requests are capped at 64 MiB. Encrypted backup
+  zip uploads are capped at 512 MiB (expanded database 1 GiB); pre-restore
+  safety pairs accumulate only under `--backup-dir` and are pruned to five.
 - Graph traversal is capped at 500 nodes, 5 levels, and 5,000 edges.
 - A CVE feed sync parses OVAL/OSV/XML/JSON data in the `cmdb-server` process; a
   full Ubuntu OVAL sync can use several hundred MiB of transient memory, a Kali

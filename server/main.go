@@ -99,6 +99,8 @@ type server struct {
 	appTheme            string
 	passkeys            *passkeyService
 	cveSync             *cveSync
+	passphrase          string
+	backupDir           string
 }
 
 type attemptLimiter struct {
@@ -160,6 +162,8 @@ func main() {
 			"days of application history to keep")
 		agentReportsPerHost = flag.Int("agent-reports-per-host", 90,
 			"application reports to keep per host")
+		backupDir = flag.String("backup-dir", "",
+			"directory for server-side safety backups (default: <database dir>/backups)")
 		cveSyncInterval = flag.Duration("cve-sync-interval", 6*time.Hour,
 			"CVE feed sync interval (0 disables; 1h-168h)")
 		webauthnRPID = flag.String("webauthn-rp-id", "",
@@ -283,6 +287,11 @@ func main() {
 		agentReportsPerHost: *agentReportsPerHost,
 		appTheme:            themeDefault(),
 		passkeys:            passkeySvc,
+		passphrase:          passphrase,
+		backupDir:           *backupDir,
+	}
+	if s.backupDir == "" {
+		s.backupDir = filepath.Join(filepath.Dir(*dbPath), "backups")
 	}
 	if *cveSyncInterval > 0 {
 		s.cveSync = newCVESync(rpc, *cveSyncInterval)
@@ -503,6 +512,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/users/{id}", s.requireAdmin(s.handleDeleteUser))
 	mux.HandleFunc("POST /api/v1/rpc", s.requireReady(s.handleRPC))
 	mux.HandleFunc("GET /api/v1/cve/report", s.requireReady(s.handleCVEReport))
+	mux.HandleFunc("POST /api/v1/backup", s.requireAdmin(s.handleBackupDownload))
+	mux.HandleFunc("POST /api/v1/restore", s.requireAdmin(s.handleRestoreUpload))
 	mux.HandleFunc("GET /", s.handleIndex)
 	mux.HandleFunc("GET /index.html", s.handleIndex)
 	mux.HandleFunc("GET /theme.js", s.handleTheme)
@@ -1756,6 +1767,11 @@ var serverRPCAllowed = map[string]bool{
 	"cve.history_list":         true,
 	"cve.import_vex":           true,
 	"sbom.import":              true,
+	"containers.list":          true,
+	"containers.events":        true,
+	"containers.link_ci":       true,
+	"artifacts.list":           true,
+	"artifacts.events":         true,
 	"cve.match_events":         true,
 	"cve.match_set_status":     true,
 	"cve.matches_list":         true,

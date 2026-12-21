@@ -233,6 +233,7 @@ add_library(cmdb_core STATIC
   src/core/audit.c
   src/core/categories.c
   src/core/ci.c
+  src/core/containers.c
   src/core/crypto.c
   src/core/cve.c
   src/core/cve_vex.c
@@ -530,6 +531,7 @@ if(CMDB_BUILD_TESTS)
     tests/test_agents.c
     tests/test_api.c
     tests/test_ci.c
+    tests/test_containers.c
     tests/test_crypto.c
     tests/test_csv.c
     tests/test_cve.c
