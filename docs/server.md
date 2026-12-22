@@ -629,10 +629,10 @@ a migrated database with an older binary.
   streamed). Language OSV archives are downloaded only when a matching
   container-language or SBOM target exists: npm is about 225 MB compressed,
   PyPI about 39 MB, Maven about 11 MB, Packagist about 12 MB, Go about 13 MB,
-  RubyGems about 5.5 MB, crates.io about 4 MB, and NuGet about 3 MB. The 1 GiB
-  compose memory limit provides headroom for normal use; allow more memory and
-  time for the first full NVD product sync or first sync of large language
-  archives on a constrained host.
+  RubyGems about 5.5 MB, crates.io about 4 MB, and NuGet about 3 MB. The default
+  8 GiB Compose memory limit (`CMDB_MEM_LIMIT` in `.env`) provides headroom for
+  normal use; raise it and allow more time for the first full NVD product sync
+  or first sync of large language archives on a constrained host.
 - Feed downloads have per-response limits (128 MiB for OVAL/OSV/Linux archives,
   600 MiB for language OSV archives, 160 MiB for the Kali tracker JSON and full
   NVD feed, 16 MiB for the NVD modified feed, 64 MiB for Fedora updateinfo and

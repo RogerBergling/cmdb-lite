@@ -350,8 +350,9 @@ version, architecture, and uninstall-registry applications.
 The full NVD baseline is about 121 MB compressed and roughly 3.5 GB
 decompressed. The server fetches the compressed download into memory and
 streams it through xz/JSON parsing, so a first full sync can take a minute or
-more and needs headroom inside the 1 GiB default container limit. The
-incremental feed is roughly 2.2 MB compressed and normally completes quickly.
+more and needs headroom inside the default 8 GiB container limit
+(`CMDB_MEM_LIMIT` in Compose). The incremental feed is roughly 2.2 MB
+compressed and normally completes quickly.
 
 ## Advisory enrichment
 
@@ -655,9 +656,10 @@ download is about 121 MB compressed and streams roughly 3.5 GB decompressed.
 The OSV SUSE and openSUSE archives are about 51 MB and 23 MB compressed, the
 EUVD mapping dump about 13 MB, and per-CVE enrichment payloads are bounded
 (EUVD lookups up to 16 MiB; OSV/GitHub lookups up to 4 MiB; CVE List and Ubuntu
-lookups up to 2 MiB). The default 1 GiB container limit is sufficient for
-normal use, but avoid running the sync alongside other memory-heavy jobs on a
-constrained host and allow headroom if the container limit is lowered.
+lookups up to 2 MiB). The default 8 GiB Compose container limit
+(`CMDB_MEM_LIMIT`) provides generous headroom for normal use, but avoid running
+the sync alongside other memory-heavy jobs on a constrained host and allow
+headroom if the container limit is lowered.
 
 ### Egress hosts
 

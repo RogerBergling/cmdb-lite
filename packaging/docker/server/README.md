@@ -102,6 +102,21 @@ The vulnerability worker also matches Windows agent OS builds and curated
 uninstall-registry applications through the NVD CPE feed, and stores derived
 fixed versions for NVD product/Windows matches.
 
+## Container memory
+
+`compose.yaml` enforces a cgroup memory cap:
+
+```yaml
+mem_limit: "${CMDB_MEM_LIMIT:-8g}"
+```
+
+The default is `8g` in both `compose.yaml` and `.env.example`. The cap is
+independent of host RAM; a 36 GB VM still runs the container under this limit
+unless you raise it. Set `CMDB_MEM_LIMIT` in `.env` (for example `4g`, `8g`, or
+`12288m`) and recreate the container with `docker compose up -d
+--force-recreate`. The variable is consumed by Compose and is not read by
+`cmdb-server`.
+
 The worker makes outbound HTTPS `GET` requests only to the public feed hosts
 listed in [`docs/vulnerabilities.md`](../../../docs/vulnerabilities.md) and
 uploads no inventory or CMDB data. Allow egress to those hosts (including
@@ -111,9 +126,9 @@ and advisory hosts, raw CVE List/CISA-ADP hosts, and ENISA EUVD), or set
 can transiently use several hundred MiB of memory, Kali reads roughly 100 MB of
 tracker JSON, OSV SUSE/openSUSE archives are about 51 MB/23 MB compressed, the
 EUVD mapping dump is about 13 MB, and the first full NVD product sync downloads
-about 121 MB compressed (about 3.5 GB decompressed, streamed); the Compose
-`mem_limit: 1g` provides headroom, but allow time and memory for that first NVD
-sync. See
+about 121 MB compressed (about 3.5 GB decompressed, streamed); the default
+`8g` Compose cap provides headroom, but allow time and memory for that first
+NVD sync. See
 [`docs/vulnerabilities.md`](../../../docs/vulnerabilities.md) for sources,
 matching scope, and reports.
 

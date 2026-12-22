@@ -36,7 +36,9 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    mem_limit: 1g
+    # Container memory cap. The VM can have more RAM, but Docker enforces
+    # this cgroup limit; adjust CMDB_MEM_LIMIT in .env as needed.
+    mem_limit: "${CMDB_MEM_LIMIT:-8g}"
     pids_limit: 256
     stop_grace_period: 30s
     restart: unless-stopped
