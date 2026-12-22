@@ -1,6 +1,6 @@
 # Application inventory agent
 
-> **Status: released in v0.7.0; current release v0.7.3.** The agent reports installed
+> **Status: released in v0.7.0; current release v0.8.0.** The agent reports installed
 > application inventory to a `cmdb-server` and stores current software plus a
 > bounded change history in the encrypted database.
 
@@ -192,7 +192,9 @@ copy of a server database can still be opened locally to inspect agent data.
 2. Open **Applications** and choose **Enrollment token**.
 3. Create a token. It is shown once, expires after one hour, and enrolls one
    host.
-4. Run the enrollment command on the host.
+4. Download the matching agent archive from the **Download cmdb-agent** card
+   (or install a GitHub release package), then run the enrollment command on
+   the host.
 
 The agent exchanges the one-time enrollment token for a unique per-host token.
 The server stores only the token hash. Re-enrolling the same machine ID rotates
@@ -205,13 +207,45 @@ cloned from another server or a golden image. Generate a unique
 `/etc/machine-id` before re-enrolling; otherwise separate servers overwrite each
 other under **Applications**.
 
+### Download from the server UI
+
+When the server includes bundled agent archives, the **Applications** tab shows
+a **Download cmdb-agent** card to administrators. Each item displays the file
+name, size, server version, and SHA-256 checksum; verify the checksum after
+downloading. The archives are served only to an authenticated administrator via
+`GET /api/v1/agent/downloads` (metadata) and
+`GET /api/v1/agent/download/linux-amd64` or
+`GET /api/v1/agent/download/windows-amd64` (files).
+
+- **Linux x86_64:** `cmdb-lite-agent-linux-amd64.tar.gz` contains
+  `cmdb-agent`, `cmdb-agent.service`, `agent.json.example`, and `install.sh`.
+  Extract it, run `sudo ./cmdb-lite-agent-linux-amd64/install.sh` to install the
+  binary and systemd unit and create the `cmdb-agent` user/group, then enroll:
+
+  ```bash
+  sudo cmdb-agent enroll --server https://cmdb.example.internal --token <token>
+  ```
+- **Windows x64:** `cmdb-lite-agent-windows-amd64.zip` contains
+  `cmdb-agent.exe`. Extract it and run the enrollment command from an elevated
+  PowerShell:
+
+  ```powershell
+  .\cmdb-agent.exe enroll --server https://cmdb.example.internal --token <token>
+  ```
+
+The installed server package places the archives in
+`/usr/share/cmdb-lite/agent/`; the production container image uses
+`/opt/cmdb/agent/`. Override the directory with `--agent-dir` or
+`CMDB_AGENT_DIR`; if it is empty or missing, the UI hides the card. These
+archives are built from the same version/commit as the server.
+
 ### Linux
 
 Install the packaged service, then enroll as root:
 
 ```bash
-sudo apt install ./cmdb-lite-agent_0.7.3_amd64.deb
-# or: sudo dnf install ./cmdb-lite-agent-0.7.3-*.rpm
+sudo apt install ./cmdb-lite-agent_0.8.0_amd64.deb
+# or: sudo dnf install ./cmdb-lite-agent-0.8.0-*.rpm
 
 sudo cmdb-agent enroll \
   --server https://cmdb.example.internal \
@@ -263,7 +297,7 @@ than `--token` to keep it out of shell history. The helper is kept at
 Install the MSI and enroll from an elevated prompt:
 
 ```powershell
-msiexec /i .\cmdb-lite-agent-0.7.3-windows-x64.msi
+msiexec /i .\cmdb-lite-agent-0.8.0-windows-x64.msi
 & "C:\Program Files\cmdb-lite-agent\cmdb-agent.exe" enroll `
   --server https://cmdb.example.internal `
   --token <one-time-token>
@@ -280,7 +314,7 @@ uninstall registry and loaded per-user `HKEY_USERS` hives.
 For automated deployment, the MSI also accepts public properties:
 
 ```powershell
-msiexec /i .\cmdb-lite-agent-0.7.3-windows-x64.msi /qn `
+msiexec /i .\cmdb-lite-agent-0.8.0-windows-x64.msi /qn `
   SERVER_URL="https://cmdb.example.internal" `
   ENROLLMENT_TOKEN="<one-time-token>"
 ```
@@ -433,6 +467,7 @@ applications that were absent from that report.
 | No applications on Windows | Machine-wide and loaded per-user uninstall entries are collected; Store/Appx packages and unloaded user hives are not enumerated. |
 | Host status is Stale | No report for more than 48 hours. Check service status and network access. |
 | History is missing | Retention defaults to 365 days / 90 reports; adjust the server flags. |
+| Download cmdb-agent card is hidden | Sign in as an administrator, confirm `/usr/share/cmdb-lite/agent/` (or the Docker `/opt/cmdb/agent/`) contains the archives, or set `--agent-dir`/`CMDB_AGENT_DIR`. |
 
 ## Packages and artifacts
 
@@ -443,6 +478,8 @@ applications that were absent from that report.
 | `cmdb-lite-agent-<version>-linux-x86_64.tar.gz` | Binary, unit, docs; no package scripts. |
 | `cmdb-lite-agent-<version>-windows-x64.zip` | `cmdb-agent.exe` and docs; no service registration. |
 | `cmdb-lite-agent-<version>-windows-x64.msi` | Per-machine installer with optional `SERVER_URL`/`ENROLLMENT_TOKEN` enrollment. |
+| `cmdb-lite-agent-linux-amd64.tar.gz` | Server-hosted Linux archive: binary, systemd unit, example config, and `install.sh`. |
+| `cmdb-lite-agent-windows-amd64.zip` | Server-hosted Windows archive with `cmdb-agent.exe`. |
 | `install-agent.sh` | DEB-only unattended install/enroll helper; verifies `SHA256SUMS`. |
 
 Upgrading the agent package replaces the binary and unit. The configuration and

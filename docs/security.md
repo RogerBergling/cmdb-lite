@@ -101,6 +101,12 @@ sidecar without its database is useless.
   unexpected/duplicate entries, caps upload/expanded sizes, extracts into a
   private temporary directory with `0600` files, and validates the database with
   the configured passphrase before replacement.
+- Unauthorized or path-traversal agent downloads: `/api/v1/agent/downloads` and
+  `/api/v1/agent/download/{platform}` require a ready administrator session;
+  only the fixed `linux-amd64` and `windows-amd64` archive names under
+  `--agent-dir` are read, checksums are computed with bounded reads, and no
+  user-supplied path reaches the filesystem. Served archives contain only compiled agent binaries, service
+  files, and examples—no database or inventory data.
 
 ### Not protected against
 
@@ -239,9 +245,12 @@ Server-specific requirements and limitations:
   an admin session with CSRF and enforce 512 MiB upload / 1 GiB expanded limits;
   Restore validates the pair with the configured passphrase, keeps a pre-restore
   safety pair under `--backup-dir`, and revokes sessions. Generic export/save
-  methods remain blocked in server mode; other than the encrypted backup zip and
-  authenticated vulnerability reports, there is no browser download of inventory
-  or `.drawio` files.
+  methods remain blocked in server mode; other than the encrypted backup zip,
+  authenticated vulnerability reports, and the fixed admin-only agent archives
+  under `--agent-dir`, there is no browser download of inventory or `.drawio`
+  files. Agent archives are unsigned binaries built from the server's source
+  tree; verify the displayed SHA-256 and expect possible SmartScreen warnings
+  for the Windows executable.
 - The optional vulnerability feed sync worker makes outbound HTTPS GET requests
   to fixed public feed URLs for supported OS releases, distribution trackers,
   OSV archives, NVD product matching, CVE List V5/CISA-ADP, OSV.dev/GitHub

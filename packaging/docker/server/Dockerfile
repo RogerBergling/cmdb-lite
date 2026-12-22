@@ -65,6 +65,7 @@ RUN apt-get update \
 COPY --from=build /stage/usr/bin/cmdb-server /opt/cmdb/cmdb-server
 COPY --from=build /stage/usr/bin/cmdb-rpc /opt/cmdb/cmdb-rpc
 COPY --from=build /stage/usr/share/cmdb-lite/web /opt/cmdb/web
+COPY --from=build /stage/usr/share/cmdb-lite/agent /opt/cmdb/agent
 COPY packaging/docker/server/entrypoint.sh /opt/cmdb/entrypoint.sh
 
 RUN chmod 0755 \

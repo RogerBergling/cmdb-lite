@@ -122,6 +122,8 @@ const state = {
   agentView: "software",
   agentTokens: [],
   agentTokenValue: "",
+  agentDownloads: [],
+  agentDownloadVersion: "",
   fleetAppResults: [],
   fleetAppTotal: 0,
   fleetAppQuery: "",
@@ -780,6 +782,9 @@ async function lockApplication() {
   state.agentHistory = null;
   state.agentTokens = [];
   state.agentTokenValue = "";
+  state.agentDownloads = [];
+  state.agentDownloadVersion = "";
+  hide($("agent-downloads-card"));
   state.fleetAppResults = [];
   state.fleetAppTotal = 0;
   state.fleetAppQuery = "";
@@ -824,6 +829,7 @@ async function loadAll() {
     await loadRelationships();
     await loadIpamSubnets();
     await loadAgents();
+    await loadAgentDownloads();
     await loadContainers();
   } catch (error) {
     toast(formatError(error), "error");
@@ -3310,6 +3316,88 @@ function canManageAgents() {
   return Boolean(state.serverMode && state.authUser && state.authUser.is_admin);
 }
 
+function formatAgentDownloadSize(bytes) {
+  const value = Number(bytes) || 0;
+  if (value >= 1024 * 1024) {
+    return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  if (value >= 1024) {
+    return `${Math.round(value / 1024)} KB`;
+  }
+  return `${value} B`;
+}
+
+function renderAgentDownloads() {
+  const card = $("agent-downloads-card");
+  const list = $("agent-downloads-list");
+  if (!card || !list) {
+    return;
+  }
+  clear(list);
+  const items = state.agentDownloads || [];
+  if (!canManageAgents() || !items.length) {
+    hide(card);
+    return;
+  }
+  for (const item of items) {
+    const hash = String(item.sha256 || "");
+    const meta = [
+      item.filename || "",
+      formatAgentDownloadSize(item.size),
+      state.agentDownloadVersion ? `v${state.agentDownloadVersion}` : ""
+    ].filter(Boolean).join(" \u00b7 ");
+    list.append(el("div", { class: "agent-download-row" }, [
+      el("div", { class: "agent-download-info" }, [
+        el("strong", { text: item.label || item.platform || "cmdb-agent" }),
+        item.description ? el("div", { class: "muted small-text", text: item.description }) : null,
+        el("div", { class: "mono small-text agent-download-meta", text: meta }),
+        hash ? el("div", { class: "mono small-text muted agent-download-hash", text: `SHA-256 ${hash}`, title: hash }) : null
+      ]),
+      el("a", {
+        class: "secondary small agent-download-button",
+        href: item.url || `/api/v1/agent/download/${item.platform}`,
+        download: item.filename || "",
+        text: "Download"
+      })
+    ]));
+  }
+  show(card);
+}
+
+async function loadAgentDownloads() {
+  const card = $("agent-downloads-card");
+  if (!card) {
+    return;
+  }
+  if (!canManageAgents()) {
+    state.agentDownloads = [];
+    state.agentDownloadVersion = "";
+    hide(card);
+    return;
+  }
+  try {
+    const response = await fetch("/api/v1/agent/downloads", {
+      credentials: "same-origin"
+    });
+    if (response.status === 401) {
+      window.location.href = "/login";
+      return;
+    }
+    if (!response.ok) {
+      throw new Error("Agent downloads are unavailable.");
+    }
+    const payload = await response.json();
+    const result = payload && payload.ok && payload.result ? payload.result : {};
+    state.agentDownloads = Array.isArray(result.items) ? result.items : [];
+    state.agentDownloadVersion = result.version || "";
+    renderAgentDownloads();
+  } catch (error) {
+    state.agentDownloads = [];
+    state.agentDownloadVersion = "";
+    hide(card);
+  }
+}
+
 function updateAgentUi() {
   const manage = canManageAgents();
   $("agent-enrollment").classList.toggle("hidden", !manage);
@@ -3325,6 +3413,9 @@ function updateAgentUi() {
   }
   if (!manage) {
     hide($("agent-enrollment-panel"));
+    hide($("agent-downloads-card"));
+  } else {
+    renderAgentDownloads();
   }
 }
 
@@ -4143,9 +4234,10 @@ async function createEnrollmentToken() {
     $("agent-token-value").value = state.agentTokenValue;
     const origin = window.location.origin;
     $("agent-token-command").textContent =
-      "# Linux (as root)\n" +
+      "# Linux (after extracting the downloaded archive, as root)\n" +
+      "sudo ./cmdb-lite-agent-linux-amd64/install.sh\n" +
       `sudo cmdb-agent enroll --server ${origin} --token ${state.agentTokenValue}\n\n` +
-      "# Windows (elevated PowerShell)\n" +
+      "# Windows (after extracting the downloaded archive, elevated PowerShell)\n" +
       `cmdb-agent.exe enroll --server ${origin} --token ${state.agentTokenValue}`;
     show($("agent-token-result"));
     $("agent-token-label").value = "";
@@ -7074,6 +7166,7 @@ function bindEvents() {
     }
     if (canManageAgents()) {
       loadAgentTokens();
+      loadAgentDownloads();
     }
   });
   $("agent-enrollment").addEventListener("click", openEnrollmentPanel);

@@ -1,6 +1,6 @@
 # Authentication and server mode
 
-> **Status: released in v0.7.0; current release v0.7.3.** The Go `cmdb-server`,
+> **Status: released in v0.7.0; current release v0.8.0.** The Go `cmdb-server`,
 > the `cmdb-rpc` bridge, first-run setup, password login, TOTP, recovery codes,
 > sessions, admin user management, and server-mode audit actors are implemented.
 
@@ -484,7 +484,7 @@ clearing. Before a production rollout, also exercise:
   admin session is effectively full administrative control.
 - No RBAC beyond the admin flag; all non-admin accounts have full inventory
   privileges.
-- Admin online Backup/Restore downloads/replaces encrypted database zips and revokes sessions; generic inventory export/download remains unavailable in server mode.
+- Admin online Backup/Restore downloads/replaces encrypted database zips and revokes sessions; admins can also download bundled agent archives from **Applications**. Generic inventory export/download remains unavailable in server mode.
 - No metrics endpoint, structured request log, request ID, or tracing. The
   `/healthz` and `/readyz` endpoints expose only process readiness. The server-only package installs a systemd unit, but there is no
   separate flags/config file; paths and timeouts live in the unit.

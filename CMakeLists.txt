@@ -5,7 +5,7 @@ if(POLICY CMP0135)
 endif()
 
 project(cmdb-lite
-  VERSION 0.7.3
+  VERSION 0.8.0
   DESCRIPTION "Local-first encrypted Configuration Management Database"
   LANGUAGES C)
 
@@ -454,6 +454,79 @@ if(NOT WIN32)
         DEPENDS "${CMAKE_BINARY_DIR}/cmdb-server")
       install(PROGRAMS "${CMAKE_BINARY_DIR}/cmdb-server"
         DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+      file(GLOB CMDB_AGENT_DOWNLOAD_SOURCES CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/agent/*.go"
+        "${CMAKE_CURRENT_SOURCE_DIR}/agent/go.mod"
+        "${CMAKE_CURRENT_SOURCE_DIR}/agent/go.sum")
+      set(CMDB_AGENT_DOWNLOAD_DIR
+        "${CMAKE_BINARY_DIR}/agent-downloads")
+      set(CMDB_AGENT_DOWNLOAD_STAGE
+        "${CMAKE_BINARY_DIR}/agent-downloads-stage")
+      set(CMDB_AGENT_DOWNLOAD_LINUX_DIR
+        "${CMDB_AGENT_DOWNLOAD_STAGE}/cmdb-lite-agent-linux-amd64")
+      set(CMDB_AGENT_DOWNLOAD_WINDOWS_DIR
+        "${CMDB_AGENT_DOWNLOAD_STAGE}/cmdb-lite-agent-windows-amd64")
+      set(CMDB_AGENT_DOWNLOAD_LINUX_ARCHIVE
+        "${CMDB_AGENT_DOWNLOAD_DIR}/cmdb-lite-agent-linux-amd64.tar.gz")
+      set(CMDB_AGENT_DOWNLOAD_WINDOWS_ARCHIVE
+        "${CMDB_AGENT_DOWNLOAD_DIR}/cmdb-lite-agent-windows-amd64.zip")
+      add_custom_command(
+        OUTPUT "${CMDB_AGENT_DOWNLOAD_LINUX_ARCHIVE}"
+               "${CMDB_AGENT_DOWNLOAD_WINDOWS_ARCHIVE}"
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf
+          "${CMDB_AGENT_DOWNLOAD_LINUX_DIR}"
+          "${CMDB_AGENT_DOWNLOAD_WINDOWS_DIR}"
+          "${CMDB_AGENT_DOWNLOAD_LINUX_ARCHIVE}"
+          "${CMDB_AGENT_DOWNLOAD_WINDOWS_ARCHIVE}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory
+          "${CMDB_AGENT_DOWNLOAD_DIR}"
+          "${CMDB_AGENT_DOWNLOAD_LINUX_DIR}"
+          "${CMDB_AGENT_DOWNLOAD_WINDOWS_DIR}"
+        COMMAND "${CMAKE_COMMAND}" -E chdir
+          "${CMAKE_CURRENT_SOURCE_DIR}/agent"
+          "${CMAKE_COMMAND}" -E env CGO_ENABLED=0
+          GOOS=linux GOARCH=amd64
+          "${GO_EXECUTABLE}" build -trimpath
+          "-ldflags=${CMDB_AGENT_LDFLAGS}"
+          -o "${CMDB_AGENT_DOWNLOAD_LINUX_DIR}/cmdb-agent" .
+        COMMAND "${CMAKE_COMMAND}" -E copy
+          "${CMAKE_CURRENT_SOURCE_DIR}/packaging/agent/cmdb-agent.service"
+          "${CMAKE_CURRENT_SOURCE_DIR}/packaging/agent/agent.json.example"
+          "${CMDB_AGENT_DOWNLOAD_LINUX_DIR}"
+        COMMAND "${CMAKE_COMMAND}" -E copy
+          "${CMAKE_CURRENT_SOURCE_DIR}/packaging/agent/archive-install.sh"
+          "${CMDB_AGENT_DOWNLOAD_LINUX_DIR}/install.sh"
+        COMMAND "${CMAKE_COMMAND}" -E chdir
+          "${CMDB_AGENT_DOWNLOAD_STAGE}"
+          "${CMAKE_COMMAND}" -E tar czf
+          "${CMDB_AGENT_DOWNLOAD_LINUX_ARCHIVE}"
+          "cmdb-lite-agent-linux-amd64"
+        COMMAND "${CMAKE_COMMAND}" -E chdir
+          "${CMAKE_CURRENT_SOURCE_DIR}/agent"
+          "${CMAKE_COMMAND}" -E env CGO_ENABLED=0
+          GOOS=windows GOARCH=amd64
+          "${GO_EXECUTABLE}" build -trimpath
+          "-ldflags=${CMDB_AGENT_LDFLAGS}"
+          -o "${CMDB_AGENT_DOWNLOAD_WINDOWS_DIR}/cmdb-agent.exe" .
+        COMMAND "${CMAKE_COMMAND}" -E chdir
+          "${CMDB_AGENT_DOWNLOAD_STAGE}"
+          "${CMAKE_COMMAND}" -E tar cf
+          "${CMDB_AGENT_DOWNLOAD_WINDOWS_ARCHIVE}"
+          --format=zip "cmdb-lite-agent-windows-amd64"
+        DEPENDS ${CMDB_AGENT_DOWNLOAD_SOURCES}
+          "${CMAKE_CURRENT_SOURCE_DIR}/packaging/agent/cmdb-agent.service"
+          "${CMAKE_CURRENT_SOURCE_DIR}/packaging/agent/agent.json.example"
+          "${CMAKE_CURRENT_SOURCE_DIR}/packaging/agent/archive-install.sh"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/agent"
+        COMMENT "Building downloadable cmdb-agent archives")
+      add_custom_target(cmdb_agent_downloads ALL
+        DEPENDS "${CMDB_AGENT_DOWNLOAD_LINUX_ARCHIVE}"
+                "${CMDB_AGENT_DOWNLOAD_WINDOWS_ARCHIVE}")
+      install(FILES
+          "${CMDB_AGENT_DOWNLOAD_LINUX_ARCHIVE}"
+          "${CMDB_AGENT_DOWNLOAD_WINDOWS_ARCHIVE}"
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/cmdb-lite/agent)
       if(CMDB_BUILD_TESTS)
         add_test(NAME cmdb_server_tests
           COMMAND "${GO_EXECUTABLE}" test ./...

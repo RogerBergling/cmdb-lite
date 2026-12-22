@@ -267,6 +267,12 @@ Linux host.
 The token is shown once, expires after one hour, and enrolls one host. The server
 stores only its hash.
 
+The same **Applications** page also shows **Download cmdb-agent** while the
+server is running a build with bundled archives. Use the Linux `.tar.gz` or
+Windows `.zip` and compare the displayed SHA-256 before installing; this avoids
+needing GitHub access on host networks. The commands below remain the package
+workflow and the enrollment syntax is the same for the server-hosted archives.
+
 ## 10. Install and enroll Linux agents
 
 Use the package for the target distribution.
@@ -462,6 +468,7 @@ database is opened. See [`upgrading.md`](upgrading.md) and
 | Agent has no applications | Check the collector warning in **History**; Fedora needs a readable RPM database, Linux Flatpak/Snap need their CLI tools on `PATH`, optional Docker entries/deep scans need `docker` plus daemon/socket access (running RPM or language probes need the container running with the relevant binary; stopped RPM fallback needs host `rpm` and a SQLite RPM database), and Windows reads machine-wide plus loaded per-user uninstall hives. |
 | Host is Stale | No report for more than 48 hours; check the agent service and network path. |
 | Host is Partial | The collector could not read the complete package database; current applications are retained. Check the report warning. |
+| Download cmdb-agent card is hidden | Sign in as an administrator; confirm the server's agent directory (`/usr/share/cmdb-lite/agent/` or Docker `/opt/cmdb/agent/`) contains archives or configure `--agent-dir`/`CMDB_AGENT_DIR`. |
 
 ## Docker and container notes
 
@@ -476,6 +483,7 @@ procedure.
 
 The server is still single-node and stateful: one container, one local
 persistent volume, one `cmdb-rpc` child, admin encrypted online backup/restore,
+bundled admin-downloadable Linux/Windows agent archives under `/opt/cmdb/agent/`,
 and no TLS listener. Terminate TLS at the external proxy; do not publish the HTTP port
 directly. Do not use Kubernetes Deployments, Swarm scaling, or multiple
 replicas against the same volume, and do not run `cmdb-agent` in a container

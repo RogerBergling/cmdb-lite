@@ -7,8 +7,9 @@ ghcr.io/rogerbergling/cmdb-lite-server
 ```
 
 It is not the demo image. It contains no demo account, fixtures, fake `nmap`,
-or reset loop. It contains the real Go server, `cmdb-rpc`, the web UI, and
-`nmap` for discovery.
+or reset loop. It contains the real Go server, `cmdb-rpc`, the web UI,
+`nmap` for discovery, and bundled Linux/Windows agent archives under
+`/opt/cmdb/agent/` for the admin **Download cmdb-agent** card.
 
 The deployment target is a single-node Linux server behind an external TLS
 proxy. One container owns one SQLCipher database through one `cmdb-rpc` child.
@@ -157,6 +158,16 @@ first-class container/artifact records, and the audit log. Store backups
 separately from the passphrase. Never copy a live SQLite database with `cp`; use
 admin **Backup**, stop the service, or use a WAL-consistent filesystem snapshot.
 
+## In-app agent downloads
+
+The production image includes `cmdb-lite-agent-linux-amd64.tar.gz` and
+`cmdb-lite-agent-windows-amd64.zip` under `/opt/cmdb/agent/`. After signing in
+as an administrator, open **Applications** and use the **Download cmdb-agent**
+card; it displays each file's size and SHA-256 and serves them through
+`/api/v1/agent/download/{linux-amd64,windows-amd64}`. The endpoints require a
+ready admin session. To replace or customize the archives, mount a directory
+readable by UID 10001 and set `CMDB_AGENT_DIR` (or pass `--agent-dir`).
+
 ## Upgrade
 
 1. Download an admin **Backup** zip or copy the volume pair while stopped.
@@ -186,7 +197,7 @@ scanner workflow if OS detection is required.
 
 - `main` / `edge`: builds from the default branch, for testing;
 - `sha-<commit>`: immutable build;
-- `0.7.3`, `0.7`, `latest`: published from release tags;
+- `0.8.0`, `0.7`, `latest`: published from release tags;
 - pin a version or digest in production; do not use `latest` blindly.
 
 The package is public. The image contains no secrets; the database passphrase

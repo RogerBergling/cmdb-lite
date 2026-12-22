@@ -2,12 +2,12 @@
 
 > **Live demos and hosted apps:** <https://blog.bergling.net/apps/>
 
-**Project facts (2026-11-25):** version **0.7.3** · C17/CMake + Go server/agent, SQLCipher and Argon2id · CTest and Go tests · MIT licensed.
+**Project facts (2026-12-22):** version **0.8.0** · C17/CMake + Go server/agent, SQLCipher and Argon2id · CTest and Go tests · MIT licensed.
 
 A local-first, encrypted Configuration Management Database (CMDB) for Linux and
 Windows.
 
-> **Status: v0.7.3.** The repository contains the C17 core,
+> **Status: v0.8.0.** The repository contains the C17 core,
 > SQLCipher storage layer, Argon2id key derivation, CI categories/types/custom
 > fields, impact-aware typed relationships, seeded infrastructure services,
 > CSV/TSV import, dependency graph builder, `.drawio` export, an embedded
@@ -15,20 +15,27 @@ Windows.
 > database backup, the desktop webview shell, and the Go `cmdb-server` with
 > first-run setup, password login, TOTP, recovery codes, sessions, and admin
 > account management. **Application inventory agents** for Windows and Linux
-> report installed software, current state, and a bounded change timeline.
-> **IP planning** adds subnets, DHCP pools, reservations, static addresses, and
-> CI assignments, plus an offline IPv4/IPv6 calculator. Linux, Fedora, Windows,
-> and Flatpak CI builds are defined; the Windows job runs a real WebView2 smoke
-> test and produces the portable ZIP, MSI, and agent packages. A clean-Windows-VM
-> install/uninstall check is still recommended.
+> report installed software (including Docker container/package and language
+> probes), current state, and a bounded change timeline; agents can be
+> downloaded from the server UI or GitHub Releases.
+> **First-class container and artifact records** track container/image metadata
+> and SBOM import history, and server administrators have online encrypted
+> backup/restore plus bundled agent downloads. **IP planning** adds subnets,
+> DHCP pools, reservations, static addresses, and CI assignments, plus an
+> offline IPv4/IPv6 calculator. Linux, Fedora, Windows, and Flatpak CI builds
+> are defined; the Windows job runs a real WebView2 smoke test and produces the
+> portable ZIP, MSI, and agent packages. A clean-Windows-VM install/uninstall
+> check is still recommended.
 
-> **Security note:** the 2026-11-25 audit's MFA-reset fix is in the working
-> tree and is not part of the published v0.7.3 packages. Rebuild the server and
-> desktop packages before relying on the reset-mfa behaviour.
+> **Security note:** the 2026-11-25 audit's MFA-reset fix is included in the
+> v0.8.0 packages.
 >
-> **Release status:** v0.7.3 is the latest published release. It adds TOTP QR
-> enrollment, administrator host deletion, the machine-ID reuse warning, and
-> the unattended DEB installer. v0.7.2 added the production server container
+> **Release status:** v0.8.0 is the latest published release. It adds schema v15
+> first-class container/artifact records, Docker metadata and language probes,
+> deep container package scans, SBOM import, server online backup/restore,
+> in-app `cmdb-agent` downloads, and the EUVD large-record fix. v0.7.3 added
+> TOTP QR enrollment, administrator host deletion, the machine-ID reuse warning,
+> and the unattended DEB installer. v0.7.2 added the production server container
 > image, `/healthz` and `/readyz`, and graceful shutdown. v0.7.1 added the
 > public demo image and the agent-history fix. v0.7.0 introduced authenticated
 > server mode, server-only packages, and the application inventory agent.
@@ -91,7 +98,9 @@ from the same UI with a stubbed bridge and sample data.
   Windows Server 2019+, Ubuntu/Kali/Debian, and Fedora. The agent reports
   installed applications to `cmdb-server`; administrators see current software
   and a change timeline in the **Applications** tab. Agents use per-host bearer
-  tokens obtained through short-lived one-time enrollment tokens.
+  tokens obtained through short-lived one-time enrollment tokens. Administrators
+  can also download the bundled Linux and Windows agent archives directly from
+  the **Applications** tab with displayed SHA-256 checksums.
 - **Vulnerability assessment:** `cmdb-server` pulls public Ubuntu/Debian OVAL,
   Alpine/Red Hat/AlmaLinux/Rocky Linux/SUSE/openSUSE OSV, Kali (Debian Security
   Tracker), Fedora updateinfo, NVD CPE product data, CVE List V5 with
@@ -154,7 +163,7 @@ This repository is being prepared for one specific deployment:
 | RBAC / SSO | Out of scope for this rollout; all accounts share inventory privileges. |
 | HIBP | Out of scope for this rollout; the export code remains available but no HIBP integration will be deployed. |
 | Application inventory | Windows 11/Server 2019+, Ubuntu, Kali, and Fedora agents report to the Linux server over HTTPS. Enrollment tokens are administrator-issued. |
-| Release artifacts | Local verified packages; release tagging, signing, and SBOM generation are skipped by decision. |
+| Release artifacts | GitHub Releases plus locally verified packages; signing and SBOM generation are skipped by decision. |
 
 The detailed runbook is in [`docs/server.md`](docs/server.md). The decisions
 above are the reference profile; if the deployment changes, update this table
@@ -167,7 +176,7 @@ bar after opening a database or connecting to a server. For example, a local
 Debug build shows:
 
 ```text
-v0.7.3 · build 1234 · commit abc123def456 · 2026-11-11T21:05:48Z · Linux/x86_64 · Debug
+v0.8.0 · build 1234 · commit abc123def456 · 2026-11-11T21:05:48Z · Linux/x86_64 · Debug
 ```
 
 The server exposes the same information:
@@ -232,24 +241,24 @@ latest release from:
 
 <https://github.com/RogerBergling/cmdb-lite/releases/latest>
 
-Release assets (the latest published release is v0.7.3; substitute the version
+Release assets (the latest published release is v0.8.0; substitute the version
 you download):
 
 | Platform | Files |
 |---|---|
-| Debian/Ubuntu | `cmdb-lite_0.7.3_amd64.deb` |
-| Fedora (RHEL untested) | `cmdb-lite-0.7.3-*.rpm` |
-| Portable Linux | `cmdb-lite-0.7.3-linux-x86_64.tar.gz` |
+| Debian/Ubuntu | `cmdb-lite_0.8.0_amd64.deb` |
+| Fedora (RHEL untested) | `cmdb-lite-0.8.0-*.rpm` |
+| Portable Linux | `cmdb-lite-0.8.0-linux-x86_64.tar.gz` |
 | Flatpak (Linux) | `cmdb-lite.flatpak` |
 | Windows portable | `cmdb-lite-windows-x64.zip` |
-| Windows installer | `cmdb-lite-0.7.3-windows-x64.msi` |
-| Server-only DEB (v0.7.0+) | `cmdb-lite-server_0.7.3_amd64.deb` |
-| Server-only RPM (v0.7.0+) | `cmdb-lite-server-0.7.3-*.rpm` |
-| Server-only tarball (v0.7.0+) | `cmdb-lite-server-0.7.3-linux-x86_64.tar.gz` |
-| Agent DEB (v0.7.0+) | `cmdb-lite-agent_0.7.3_amd64.deb` |
-| Agent RPM (v0.7.0+) | `cmdb-lite-agent-0.7.3-*.rpm` |
-| Agent Linux tarball (v0.7.0+) | `cmdb-lite-agent-0.7.3-linux-x86_64.tar.gz` |
-| Agent Windows ZIP/MSI (v0.7.0+) | `cmdb-lite-agent-0.7.3-windows-x64.zip`, `cmdb-lite-agent-0.7.3-windows-x64.msi` |
+| Windows installer | `cmdb-lite-0.8.0-windows-x64.msi` |
+| Server-only DEB (v0.7.0+) | `cmdb-lite-server_0.8.0_amd64.deb` |
+| Server-only RPM (v0.7.0+) | `cmdb-lite-server-0.8.0-*.rpm` |
+| Server-only tarball (v0.7.0+) | `cmdb-lite-server-0.8.0-linux-x86_64.tar.gz` |
+| Agent DEB (v0.7.0+) | `cmdb-lite-agent_0.8.0_amd64.deb` |
+| Agent RPM (v0.7.0+) | `cmdb-lite-agent-0.8.0-*.rpm` |
+| Agent Linux tarball (v0.7.0+) | `cmdb-lite-agent-0.8.0-linux-x86_64.tar.gz` |
+| Agent Windows ZIP/MSI (v0.7.0+) | `cmdb-lite-agent-0.8.0-windows-x64.zip`, `cmdb-lite-agent-0.8.0-windows-x64.msi` |
 | Agent DEB installer | `install-agent.sh` |
 | Checksums | `SHA256SUMS` |
 
@@ -291,7 +300,7 @@ Install the dependencies first, then the package:
 ```bash
 sudo apt update
 sudo apt install -y libgtk-3-0t64 libwebkit2gtk-4.1-0 libssl3t64
-sudo apt install ./cmdb-lite_0.7.3_amd64.deb
+sudo apt install ./cmdb-lite_0.8.0_amd64.deb
 cmdb
 ```
 
@@ -306,7 +315,7 @@ Flatpak or build from source. The Flatpak is the fully self-contained option.
 Install with `dnf` so dependencies are resolved automatically:
 
 ```bash
-sudo dnf install ./cmdb-lite-0.7.3-*.rpm
+sudo dnf install ./cmdb-lite-0.8.0-*.rpm
 cmdb
 ```
 
@@ -332,21 +341,21 @@ SmartScreen warning.
 **MSI installer**
 
 ```powershell
-msiexec /i .\cmdb-lite-0.7.3-windows-x64.msi
+msiexec /i .\cmdb-lite-0.8.0-windows-x64.msi
 ```
 
 The MSI is per-machine, requires administrator elevation, and creates a Start
 Menu shortcut. Uninstall with:
 
 ```powershell
-msiexec /x .\cmdb-lite-0.7.3-windows-x64.msi
+msiexec /x .\cmdb-lite-0.8.0-windows-x64.msi
 ```
 
 ### Portable Linux tarball
 
 ```bash
-tar -xzf cmdb-lite-0.7.3-linux-x86_64.tar.gz
-./cmdb-lite-0.7.3-linux-x86_64/bin/cmdb
+tar -xzf cmdb-lite-0.8.0-linux-x86_64.tar.gz
+./cmdb-lite-0.8.0-linux-x86_64/bin/cmdb
 ```
 
 The ELF requires GTK3, WebKitGTK 4.1, expat, and the system OpenSSL 3
@@ -470,7 +479,11 @@ short-lived enrollment tokens in the **Applications** tab; the agent exchanges
 one for a unique per-host token, and only token hashes are stored. Agent data is
 in the same encrypted database and is included in backups. Retention defaults to
 90 reports per host and 365 days; change it with `--agent-reports-per-host` and
-`--agent-retention-days`. See [`docs/agent.md`](docs/agent.md).
+`--agent-retention-days`. The server package and container image also bundle
+standalone Linux and Windows agent archives, served to administrators through
+`/api/v1/agent/downloads` and `/api/v1/agent/download/{platform}` and linked
+from the **Applications** tab. Set `--agent-dir` or `CMDB_AGENT_DIR` to override
+the download directory. See [`docs/agent.md`](docs/agent.md).
 
 ### Data locations
 
@@ -482,6 +495,7 @@ in the same encrypted database and is included in backups. Retention defaults to
 | Recent-database settings (desktop-local) | Linux: `$XDG_CONFIG_HOME/cmdb-lite/config.json` (normally `~/.config/cmdb-lite/config.json`). Windows: `%APPDATA%\cmdb-lite\config.json` | Database paths only; no passphrase or key. |
 | Server database | Operator path, typically `/var/lib/cmdb-lite/inventory.cmdb` | Encrypted inventory, audit log, `auth.state` (accounts, Argon2id hashes, TOTP secrets, recovery-code hashes), container/artifact records, and agent inventory/history. |
 | Server web assets | `/usr/share/cmdb-lite/web/` | `index.html`, `app.js`, `style.css`; must match the server version. |
+| Server agent downloads | `/usr/share/cmdb-lite/agent/` (Docker image: `/opt/cmdb/agent/`) | Standalone `cmdb-lite-agent-linux-amd64.tar.gz` and `cmdb-lite-agent-windows-amd64.zip` archives served to admins after authentication; binary archives only, no secrets. |
 | Server passphrase file | Operator-managed, typically `/etc/cmdb-lite/server.env` | Contains `CMDB_DB_PASSPHRASE`; root-owned, mode `0600`, read by systemd. |
 | Server sessions | Server process memory only | Session and CSRF tokens. Lost on restart. |
 | Agent configuration | Linux: `/etc/cmdb-lite-agent/agent.json` (`root:cmdb-agent`, `0640`). Windows: `%ProgramData%\cmdb-lite\agent.json` (SYSTEM/Administrators ACL). | Server URL, host identity, reporting interval, CA path, and the per-host agent token. Root/Administrator compromise can read it. |
@@ -506,6 +520,7 @@ Windows, use a per-user folder; the POSIX `0600` protection does not apply.
 | `CMDB_NMAP` | scanner | Full path to `nmap`/`nmap.exe` when it is not on `PATH`. |
 | `CMDB_CONFIG_DIR` | desktop-local | Override the per-user config directory used for recent database paths. |
 | `CMDB_WEB_DIR` | Debug desktop; server | Debug desktop: load `src/web` instead of the embedded UI. Server: override the installed web asset directory. |
+| `CMDB_AGENT_DIR` | server | Directory containing downloadable agent archives; defaults to the bundled `share/cmdb-lite/agent` (Docker: `/opt/cmdb/agent`). |
 | `CMDB_UI_URL` | Debug desktop | Load a custom UI URL. Compiled out of release desktop builds with `NDEBUG`. |
 | `CMDB_DEVTOOLS` | Debug desktop | Enable webview developer tools when set to `1`. |
 | `CMDB_SMOKE_TEST`, `CMDB_SMOKE_DB`, `CMDB_SMOKE_RESULT` | CI/dev desktop | Automated WebView2/WebKit smoke test. Not for production. |
@@ -616,10 +631,10 @@ backup is created first and its path is shown after opening.
 
 ```bash
 # Debian/Ubuntu
-sudo apt install ./cmdb-lite_0.7.3_amd64.deb
+sudo apt install ./cmdb-lite_0.8.0_amd64.deb
 
 # Fedora
-sudo dnf upgrade ./cmdb-lite-0.7.3-*.rpm
+sudo dnf upgrade ./cmdb-lite-0.8.0-*.rpm
 ```
 
 On Windows, install the new MSI or replace the portable executable and open the
@@ -1137,8 +1152,11 @@ Operations:
 - Administrators can download an encrypted backup zip from the UI or copy the
   volume pair while stopped; restore uploads the zip and keeps a pre-restore
   safety backup in `--backup-dir` (default `<db dir>/backups`).
+- Administrators can also download the bundled Linux and Windows `cmdb-agent`
+  archives from the **Applications** tab; the image includes them under
+  `/opt/cmdb/agent/`.
 - Pin an immutable image tag or digest in production. `main`/`edge` track the
-  default branch; `0.7.3`, `0.7`, and `latest` are release tags.
+  default branch; `0.8.0`, `0.8`, and `latest` are release tags.
 - The image is public and contains no secrets; the database passphrase is
   supplied at runtime through the secret file.
 
@@ -1161,10 +1179,10 @@ assets, a systemd unit, documentation, and a sample environment file.
 
 ```bash
 # Debian/Ubuntu
-sudo apt install ./cmdb-lite-server_0.7.3_amd64.deb
+sudo apt install ./cmdb-lite-server_0.8.0_amd64.deb
 
 # Fedora
-sudo dnf install ./cmdb-lite-server-0.7.3-*.rpm
+sudo dnf install ./cmdb-lite-server-0.8.0-*.rpm
 
 # Create the root-only passphrase file from the example, then edit it.
 sudo install -d -o root -g root -m 0700 /etc/cmdb-lite
@@ -1185,7 +1203,10 @@ The package's post-install script creates the `cmdb` service user and
 `/var/lib/cmdb-lite` with mode `0700`. It does not start the service, create the
 passphrase file, or create the database automatically. The first start prints
 the one-time setup token to the journal. Read it, then open
-`https://your-host/login` through your TLS proxy.
+`https://your-host/login` through your TLS proxy. The package also installs
+downloadable agent archives under `/usr/share/cmdb-lite/agent/`, so the
+**Applications** tab can offer `Linux x86_64` and `Windows x64` downloads
+without relying on GitHub access.
 
 Install either the desktop+server package or the server-only package on a host,
 not both: they share `cmdb-server`, `cmdb-rpc`, web assets, and the systemd unit.
@@ -1203,13 +1224,27 @@ The agent is a separate package. It reports installed applications to
 - Fedora (RPM package).
 
 On the server, sign in as an administrator, open **Applications**, and choose
-**Enrollment token**. The token is shown once and expires after one hour.
+**Enrollment token**. The token is shown once and expires after one hour. The
+same page shows **Download cmdb-agent** when the server has bundled archives;
+each download displays its SHA-256 checksum.
+
+**From the server UI (Linux or Windows)**
+
+- Linux: download `cmdb-lite-agent-linux-amd64.tar.gz`, extract it, run
+  `sudo ./cmdb-lite-agent-linux-amd64/install.sh`, then enroll with
+  `sudo cmdb-agent enroll --server ... --token ...`.
+- Windows: download `cmdb-lite-agent-windows-amd64.zip`, extract it, then run
+  `cmdb-agent.exe enroll --server ... --token ...` from an elevated PowerShell.
+
+The same archives are included in `/usr/share/cmdb-lite/agent/` on packaged
+servers and `/opt/cmdb/agent/` in the production container image. The Downloads
+panel is administrator-only and is hidden when the directory is empty.
 
 **Linux**
 
 ```bash
-sudo apt install ./cmdb-lite-agent_0.7.3_amd64.deb
-# or: sudo dnf install ./cmdb-lite-agent-0.7.3-*.rpm
+sudo apt install ./cmdb-lite-agent_0.8.0_amd64.deb
+# or: sudo dnf install ./cmdb-lite-agent-0.8.0-*.rpm
 sudo cmdb-agent enroll \
   --server https://cmdb.example.internal \
   --token <one-time-token>
@@ -1231,7 +1266,7 @@ It verifies the release DEB against `SHA256SUMS`, installs it, and runs
 **Windows**
 
 ```powershell
-msiexec /i .\cmdb-lite-agent-0.7.3-windows-x64.msi
+msiexec /i .\cmdb-lite-agent-0.8.0-windows-x64.msi
 & "C:\Program Files\cmdb-lite-agent\cmdb-agent.exe" enroll `
   --server https://cmdb.example.internal `
   --token <one-time-token>
@@ -1245,12 +1280,14 @@ service, and sends the first report immediately. Supported collectors are DEB
 packages, Flatpak and Snap applications on Linux, Docker container/image
 metadata plus deep container scans when the Docker CLI can reach the daemon
 (Debian/Ubuntu dpkg including `/var/lib/dpkg/status.d`, Alpine apk, RPM distros
-when queryable/running or stopped with host `rpm`, and fixed read-only Python/
-Node/Ruby/PHP dependency probes in running containers), and the 64/32-bit
-Windows machine-wide uninstall registry plus loaded per-user HKEY_USERS
-uninstall hives. Windows Store/Appx packages, running processes, services, and
-scratch/distroless containers without a readable package database, running
-language runtime, or imported SBOM are not collected/assessed.
+when queryable/running or stopped with host `rpm`, fixed read-only Python
+including common virtualenvs, Node/Ruby/PHP dependency probes in running
+containers, plus bounded Go/Maven/.NET/Rust manifest, JAR, deps, and lock-file
+probes), and the 64/32-bit Windows machine-wide uninstall registry plus loaded
+per-user HKEY_USERS uninstall hives. Windows Store/Appx packages, running
+processes, services, and scratch/distroless containers without a readable
+package database, running language runtime, manifest files, or imported SBOM
+are not collected/assessed.
 
 The **Applications** tab shows each host's current software with search, a
 fleet-wide application search (for example, find every host with `vim`), an
@@ -1281,7 +1318,7 @@ For automated Windows deployment, the MSI accepts public `SERVER_URL` and
 `ENROLLMENT_TOKEN` properties:
 
 ```powershell
-msiexec /i .\cmdb-lite-agent-0.7.3-windows-x64.msi /qn `
+msiexec /i .\cmdb-lite-agent-0.8.0-windows-x64.msi /qn `
   SERVER_URL="https://cmdb.example.internal" `
   ENROLLMENT_TOKEN="<one-time-token>"
 ```
@@ -2003,7 +2040,7 @@ It installs the static vcpkg dependencies, builds, tests, and creates:
 
 ```text
 dist\cmdb-lite-windows-x64.zip
-dist\cmdb-lite-0.7.3-windows-x64.msi
+dist\cmdb-lite-0.8.0-windows-x64.msi
 dist\cmdb-lite-windows-x64\bin\cmdb.exe
 ```
 
@@ -2183,7 +2220,7 @@ cmdb_tests                       ok
 `agent_test.go`, `cve_test.go`, `cve_report_test.go`,
 `cve_sources_test.go`, `cve_enrich_test.go`, `cve_ubuntu_test.go`,
 `cve_docker_test.go`, `cve_container_test.go`, `cve_lang_test.go`,
-`cve_win_test.go`, and `backup_test.go`). The CVE tests cover Debian/RPM/APK/CPE version ordering,
+`cve_win_test.go`, `backup_test.go`, and `agent_download_test.go`). The CVE tests cover Debian/RPM/APK/CPE version ordering,
 CVSS scoring, OVAL/OSV/Fedora/Kali/NVD/CVE List/EUVD/GitHub parser and matching
 fixtures, OSV Alpine/Alma/Rocky/SUSE/openSUSE matching, OSV language targets
 and archive matching (PyPI, npm, RubyGems, Packagist, Go, crates.io, Maven,
@@ -2203,7 +2240,9 @@ schema v14 fields, PDF pagination, and the CVE API handlers. `test_sbom` covers 
 agent reuse/history, audit, limits, and validation; `test_containers` covers
 first-class container records/metadata/history/owner-CI triggers and artifact
 records/import history; `test_api` covers `sbom.import`, artifact/container
-list/events, `db.backup_to`, and `db.restore_online`. Agent tests also cover
+list/events, `db.backup_to`, and `db.restore_online`. Server agent-download
+tests cover archive discovery, SHA-256 metadata, authenticated download
+responses, content headers, and unknown-platform handling. Agent tests also cover
 Go mod/vendor, Cargo.lock, .NET deps.json, Maven fat-jar, and Python venv probe
 fixtures.
 `cmdb_agent_tests` runs the agent Go tests, including the dpkg/RPM,
@@ -2395,8 +2434,11 @@ Ready-to-use examples are in [`examples/`](examples/):
 - Agent reports are self-asserted and have no host attestation or client
   certificate. A stolen per-host token can only poison that host's own
   application inventory, but the server cannot prove the report is truthful.
-- There is no bulk agent installer or directory/OU integration; MSI properties
-  and the `cmdb-agent enroll` command cover automated deployment.
+- Agent archives are downloadable from each cmdb-server UI (admin-only) and
+  GitHub Releases, but there is no directory/OU-wide push installer; MSI
+  properties, `install-agent.sh`, and the `cmdb-agent enroll` command cover
+  automated deployment. Windows artifacts remain unsigned and may trigger
+  SmartScreen.
 - Agent tokens do not expire automatically; revoke them when decommissioning a
   host. Administrators can then delete the host record from **Applications**;
   this removes its software, reports, and history but not linked CIs or audit
@@ -2482,8 +2524,11 @@ is still needed before a public or enterprise production rollout.
       and `SHA256SUMS`.
 - [x] Release tagging/signing/SBOM is skipped for this rollout. Record the
       commit hash and verify locally built package contents/checksums.
-- [ ] Publish v0.7.3 with the agent installer and warning, host deletion, and
+- [x] Publish v0.7.3 with the agent installer and warning, host deletion, and
       TOTP QR enrollment; verify all assets and `SHA256SUMS`.
+- [x] Publish v0.8.0 with schema v15 container/artifact records, Docker/OSV
+      probes, SBOM import, online backup/restore, and in-app agent downloads;
+      verify all assets and `SHA256SUMS`.
 - [x] Signing and SBOMs are not required by the rollout decision. Windows
       artifacts are unsigned and may trigger SmartScreen.
 - [ ] Pin the vcpkg baseline and GitHub Actions SHAs for reproducible builds.
@@ -2584,7 +2629,7 @@ is still needed before a public or enterprise production rollout.
 
 There is no formal long-term support policy yet. The repository is validated on
 the CI platforms listed above, and only the latest release should be considered
-tested. Server mode is v0.7.3 code and is built/tested on Linux x86_64;
+tested. Server mode is v0.8.0 code and is built/tested on Linux x86_64;
 Windows server support is not implemented. Before production use, define:
 
 - which versions receive security fixes;

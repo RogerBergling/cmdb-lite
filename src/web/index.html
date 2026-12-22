@@ -159,6 +159,17 @@
         </div>
         <p id="applications-local-note" class="hint hidden">Agent enrollment requires a cmdb-server connection. This view can still display agent data in the open database.</p>
 
+        <div id="agent-downloads-card" class="card enrollment-card hidden">
+          <div class="detail-heading">
+            <div>
+              <h3>Download cmdb-agent</h3>
+              <p class="muted">Agent packages served by this cmdb-server. Verify the SHA-256 after downloading, install on the host, then enroll with a one-time token below.</p>
+            </div>
+          </div>
+          <div id="agent-downloads-list" class="agent-download-list"></div>
+          <p id="agent-downloads-empty" class="empty hidden">No agent packages are bundled on this server.</p>
+        </div>
+
         <div id="agent-enrollment-panel" class="card enrollment-card hidden">
           <div class="detail-heading">
             <div>

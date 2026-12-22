@@ -111,10 +111,17 @@ the agent IP address, serial number, CPU, memory, and kernel fields, and adds a
 `kernel_version` attribute to the seeded Linux Server, Windows Server, and
 Virtual Machine types.
 
+v0.8.0 adds schema v15 first-class container/artifact records, online server
+backup/restore, and in-app agent downloads; a v0.7.3 database (schema v14)
+migrates in place with a pre-migration backup. Update host agents to the v0.8.0
+build to collect structured Docker metadata, container OS/language packages,
+and the expanded language probes.
+
 v0.7.3 did not change the schema; a v0.7.0, v0.7.1, or v0.7.2 database opens
-without migration. v0.7.0 migrated the schema from version 4 to version 5. It added the application
-inventory agent tables (`agents`, `agent_enrollment_tokens`, `agent_reports`,
-`agent_apps`, and `agent_app_events`). Existing inventory, relationships,
+without migration. v0.7.0 migrated the schema from version 4 to version 5. It
+added the application inventory agent tables (`agents`,
+`agent_enrollment_tokens`, `agent_reports`, `agent_apps`, and
+`agent_app_events`). Existing inventory, relationships,
 diagrams, scans, authentication state, and audit rows are preserved. The
 database passphrase is unchanged. A pre-migration backup is created and its path
 is shown after opening.
@@ -179,7 +186,7 @@ For future releases:
 
 ```bash
 # Stop any running instance, then install the new package over the old one.
-sudo apt install ./cmdb-lite_0.7.3_amd64.deb
+sudo apt install ./cmdb-lite_0.8.0_amd64.deb
 ```
 
 `apt` replaces `/usr/bin/cmdb`, `/usr/bin/cmdb-server`, `/usr/bin/cmdb-rpc`, and
@@ -205,7 +212,7 @@ dpkg -s cmdb-lite | grep '^Version:'
 ## Fedora / RHEL (`.rpm`)
 
 ```bash
-sudo dnf upgrade ./cmdb-lite-0.7.3-1.x86_64.rpm
+sudo dnf upgrade ./cmdb-lite-0.8.0-1.x86_64.rpm
 ```
 
 or, if the RPM is in a repository:
@@ -231,8 +238,8 @@ The portable archive contains `cmdb`, `cmdb-server`, `cmdb-rpc`, and the server
 web assets. Keep the old binaries until the new ones start successfully:
 
 ```bash
-tar -xzf cmdb-lite-0.7.3-linux-x86_64.tar.gz
-./cmdb-lite-0.7.3-linux-x86_64/bin/cmdb
+tar -xzf cmdb-lite-0.8.0-linux-x86_64.tar.gz
+./cmdb-lite-0.8.0-linux-x86_64/bin/cmdb
 ```
 
 The database is opened from the path you choose in the application or from the
@@ -289,7 +296,7 @@ executable does not store the database next to itself.
 ## Windows MSI
 
 ```powershell
-msiexec /i .\cmdb-lite-0.7.3-windows-x64.msi
+msiexec /i .\cmdb-lite-0.8.0-windows-x64.msi
 ```
 
 The per-machine MSI upgrades the installed executable and Start Menu shortcut.
@@ -299,7 +306,7 @@ required.
 To uninstall:
 
 ```powershell
-msiexec /x .\cmdb-lite-0.7.3-windows-x64.msi
+msiexec /x .\cmdb-lite-0.8.0-windows-x64.msi
 ```
 
 Uninstalling removes the application only. Back up your database first if you

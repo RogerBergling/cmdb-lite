@@ -11,7 +11,7 @@
 #     --token '<one-time-token>' \
 #     --ca-file /etc/pki/ca-trust/source/anchors/cmdb-ca.pem
 #
-#   sudo ./install-agent.sh --deb ./cmdb-lite-agent_0.7.2_amd64.deb ...
+#   sudo ./install-agent.sh --deb ./cmdb-lite-agent_0.8.0_amd64.deb ...
 #
 # Environment:
 #   CMDB_AGENT_REPO     GitHub repository (default: RogerBergling/cmdb-lite)
@@ -171,7 +171,7 @@ if [ -z "$DEB" ]; then
     need sed
     if ! RELEASE_JSON="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest")"; then
       echo "error: could not resolve the latest release for ${REPO}" >&2
-      echo "Use --version v0.7.2 or --deb PATH instead." >&2
+      echo "Use --version v0.8.0 or --deb PATH instead." >&2
       exit 1
     fi
     TAG="$(printf '%s\n' "$RELEASE_JSON" \

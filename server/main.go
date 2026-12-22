@@ -101,6 +101,8 @@ type server struct {
 	cveSync             *cveSync
 	passphrase          string
 	backupDir           string
+	agentDir            string
+	agentDownloads      []agentDownload
 }
 
 type attemptLimiter struct {
@@ -164,6 +166,8 @@ func main() {
 			"application reports to keep per host")
 		backupDir = flag.String("backup-dir", "",
 			"directory for server-side safety backups (default: <database dir>/backups)")
+		agentDir = flag.String("agent-dir", "",
+			"directory containing downloadable cmdb-agent archives (default: bundled share/cmdb-lite/agent)")
 		cveSyncInterval = flag.Duration("cve-sync-interval", 6*time.Hour,
 			"CVE feed sync interval (0 disables; 1h-168h)")
 		webauthnRPID = flag.String("webauthn-rp-id", "",
@@ -289,7 +293,9 @@ func main() {
 		passkeys:            passkeySvc,
 		passphrase:          passphrase,
 		backupDir:           *backupDir,
+		agentDir:            resolveAgentDir(*agentDir),
 	}
+	s.agentDownloads = discoverAgentDownloads(s.agentDir)
 	if s.backupDir == "" {
 		s.backupDir = filepath.Join(filepath.Dir(*dbPath), "backups")
 	}
@@ -503,6 +509,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/recovery/generate", s.requireMFAReady(s.handleRecoveryGenerate))
 	mux.HandleFunc("POST /api/v1/agent/enroll", s.handleAgentEnroll)
 	mux.HandleFunc("POST /api/v1/agent/report", s.handleAgentReport)
+	mux.HandleFunc("GET /api/v1/agent/downloads", s.requireAdmin(s.handleAgentDownloads))
+	mux.HandleFunc("GET /api/v1/agent/download/{platform}", s.requireAdmin(s.handleAgentDownload))
 	mux.HandleFunc("GET /api/v1/users", s.requireAdmin(s.handleListUsers))
 	mux.HandleFunc("POST /api/v1/users", s.requireAdmin(s.handleCreateUser))
 	mux.HandleFunc("POST /api/v1/users/{id}/disable", s.requireAdmin(s.handleDisableUser))

@@ -9,9 +9,10 @@ For a single linear install walkthrough, start with
 [`installation.md`](installation.md). This document is the detailed reference for
 the server-specific parts.
 
-> **Status:** v0.7.3 ships server-only DEB/RPM/TGZ packages and a server-only
-> container image, with hardened startup, `/healthz` and `/readyz`, and
-> graceful shutdown, and admin-only encrypted online backup/restore endpoints.
+> **Status:** v0.8.0 ships server-only DEB/RPM/TGZ packages and a server-only
+> container image, with hardened startup, `/healthz` and `/readyz`, graceful
+> shutdown, admin-only encrypted online backup/restore endpoints, and bundled
+> downloadable Linux/Windows agent archives.
 > It does not yet ship a separate flags/config file or scheduled backups. The
 > samples below cover the packaged unit, container, and remaining operational
 > gaps. Validate them on your target distribution before go-live.
@@ -25,11 +26,13 @@ A normal Linux package built with the defaults installs:
 /usr/bin/cmdb-server          Go HTTP/auth server
 /usr/bin/cmdb-rpc             C stdio bridge used by the server
 /usr/share/cmdb-lite/web/     index.html, app.js, style.css
+/usr/share/cmdb-lite/agent/   downloadable Linux/Windows agent archives
 ```
 
-All four must come from the same release. The server auto-detects `cmdb-rpc`
-next to its executable and the web assets under `../share/cmdb-lite/web`.
-Override them with `--rpc` and `--web-dir` only when necessary.
+All must come from the same release. The server auto-detects `cmdb-rpc` next to
+its executable, the web assets under `../share/cmdb-lite/web`, and the agent
+archives under `../share/cmdb-lite/agent`. Override them with `--rpc`,
+`--web-dir`, and `--agent-dir` only when necessary.
 
 Flatpak and Windows packages contain only the desktop client. A Windows desktop
 client can connect to a Linux server with `CMDB_SERVER_URL`; Windows server
@@ -54,10 +57,10 @@ GTK/WebKit dependencies:
 
 ```bash
 # Debian/Ubuntu
-sudo apt install ./cmdb-lite-server_0.7.3_amd64.deb
+sudo apt install ./cmdb-lite-server_0.8.0_amd64.deb
 
 # Fedora
-sudo dnf install ./cmdb-lite-server-0.7.3-*.rpm
+sudo dnf install ./cmdb-lite-server-0.8.0-*.rpm
 ```
 
 Check the installed server build with:
@@ -232,6 +235,7 @@ Retention is controlled at server start:
 | `--agent-reports-per-host` | `90` | Keep at most this many reports per host. |
 | `--cve-sync-interval` | `6h` | Public CVE feed sync interval (`0` disables; 1h–168h). |
 | `--backup-dir` | `<db dir>/backups` | Directory for pre-restore safety backup pairs created by admin Restore (mode `0700`, newest five retained). |
+| `--agent-dir` | `<prefix>/share/cmdb-lite/agent` | Directory containing downloadable agent archives (Docker: `/opt/cmdb/agent`); also accepts `CMDB_AGENT_DIR`. |
 
 The server applies both retention bounds on every report. Current application
 rows and the `agents` record remain after a token is revoked. Administrators
@@ -243,6 +247,28 @@ Create enrollment tokens in the **Applications** tab as an administrator. The
 plaintext token is shown once. The server stores only its hash, along with the
 per-host token hash. Revoke a host token from the same view; the agent receives
 HTTP 401 on its next report.
+
+### In-app agent downloads
+
+The server package and container image bundle
+`cmdb-lite-agent-linux-amd64.tar.gz` (binary, systemd unit, example config, and
+`install.sh`) and `cmdb-lite-agent-windows-amd64.zip` (binary). Administrators
+see a **Download cmdb-agent** card in **Applications** with each file's size and
+SHA-256 checksum:
+
+```text
+GET /api/v1/agent/downloads
+GET /api/v1/agent/download/linux-amd64
+GET /api/v1/agent/download/windows-amd64
+```
+
+Both endpoints require a ready administrator session; metadata lists only the
+bundled files and download responses set `Content-Disposition: attachment`. The
+server scans `${agent-dir}` at startup and hides the card when no archives are
+present. Archive files are static and built from the same version/commit as the
+server; replacing them requires restarting the server. Use `--agent-dir` or
+`CMDB_AGENT_DIR` for a custom directory, and ensure it is readable by the
+unprivileged `cmdb`/container user but not writable by untrusted users.
 
 Configure HAProxy or any intervening proxy not to log the `Authorization`
 request header or request bodies. Agent reports carry the per-host bearer token
@@ -516,8 +542,9 @@ schema v13 added `vendor_wont_fix`, rebuilt match status constraints preserving
 history, and added CVE-level bulk triage dispositions, schema v14 added
 `accepted_risk` plus owner/justification/mitigation/expiry and vendor-status
 metadata, rebuilt match/disposition tables preserving rows and history, and
-added `cve_posture_history` and `cve_vex_statements`, and schema v15 adds
-first-class container/artifact records and event history. Upgrade agents for
+added `cve_posture_history` and `cve_vex_statements`, and v0.8.0 adds schema v15
+first-class container/artifact records, online backup/restore, and in-app agent
+downloads. Upgrade agents for
 Flatpak/Snap, per-user Windows, optional Docker container/image/package-scan and
 running-container language coverage (including virtualenvs/Go/Maven/.NET/Rust
 manifest probes), and CI-linked SBOM imports. Restarting the server invalidates

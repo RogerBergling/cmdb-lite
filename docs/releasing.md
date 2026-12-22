@@ -22,31 +22,35 @@ manual trigger required.
    git diff --check
    ```
 
-3. Test migrations against the previous release. v0.7.3 does not change the
-   schema; verify that a v0.7.0, v0.7.1, or v0.7.2 database opens unchanged.
-   For the v0.7.0 schema 4 to 5 migration, verify that a v0.6.0 database opens,
-   that the pre-migration backup is created, and that inventory, diagrams,
-   scans, authentication state, and the audit chain remain intact.
+3. Test migrations against the previous release. v0.8.0 adds schema v15; verify
+   that a v0.7.3 schema v14 database opens with the pre-migration backup
+   created and preserves inventory, diagrams, scans, authentication state, and
+   the audit chain while adding first-class container/artifact tables. Also
+   retain the v0.7.0 schema 4 to 5 migration check on a v0.6.0 database.
 4. Verify all Linux packages:
    - the desktop+server package contains `cmdb`, `cmdb-server`, `cmdb-rpc`, and
      `share/cmdb-lite/web`;
-   - the server-only package contains `cmdb-server`, `cmdb-rpc`, web assets, the
-     systemd unit, and the passphrase example, and does **not** contain the
-     desktop `cmdb` binary or GTK/WebKit dependencies;
+   - the server-only package contains `cmdb-server`, `cmdb-rpc`, web assets,
+     bundled `share/cmdb-lite/agent/` archives, the systemd unit, and the
+     passphrase example, and does **not** contain the desktop `cmdb` binary or
+     GTK/WebKit dependencies;
    - the agent package contains `cmdb-agent`, `cmdb-agent.service`, and the agent
      documentation, and does **not** contain server or desktop binaries.
    Verify server setup, mandatory TOTP enrollment, recovery-code generation, and
    forced password change from a fresh database. Check the package contents explicitly:
 
    ```bash
-   dpkg-deb -c dist/*.deb | grep -E 'bin/(cmdb|cmdb-server|cmdb-rpc)|cmdb-lite/web'
-   rpm -qlp dist/*.rpm | grep -E 'bin/(cmdb|cmdb-server|cmdb-rpc)|cmdb-lite/web'
-   tar -tzf dist/*.tar.gz | grep -E 'bin/(cmdb|cmdb-server|cmdb-rpc)|cmdb-lite/web'
+   dpkg-deb -c dist/*.deb | grep -E 'bin/(cmdb|cmdb-server|cmdb-rpc)|cmdb-lite/web|cmdb-lite/agent'
+   rpm -qlp dist/*.rpm | grep -E 'bin/(cmdb|cmdb-server|cmdb-rpc)|cmdb-lite/web|cmdb-lite/agent'
+   tar -tzf dist/*.tar.gz | grep -E 'bin/(cmdb|cmdb-server|cmdb-rpc)|cmdb-lite/web|cmdb-lite/agent'
    dpkg-deb -c dist-agent/*.deb | grep -E 'bin/cmdb-agent|systemd/system/cmdb-agent.service'
    rpm -qlp dist-agent/*.rpm | grep -E 'bin/cmdb-agent|systemd/system/cmdb-agent.service'
    ```
 5. Run an end-to-end agent enrollment and report against a fresh server, and
-   verify the Applications tab shows the host, current software, and history.
+   verify the Applications tab shows the host, current software, history, and
+   the admin **Download cmdb-agent** card. Verify the listed SHA-256 values
+   match the downloaded archives and that the download endpoints reject
+   unauthenticated requests.
 6. Run the clean-Windows-VM checklist and a Linux GUI/Flatpak smoke test on the
    target distributions. Also install the agent MSI, enroll with a one-time
    token, and verify the `cmdb-agent` service and Programs and Features entry.
@@ -58,8 +62,8 @@ manual trigger required.
 ## Tag and publish
 
 ```bash
-git tag -a v0.7.3 -m "cmdb-lite v0.7.3"
-git push origin v0.7.3
+git tag -a v0.8.0 -m "cmdb-lite v0.8.0"
+git push origin v0.8.0
 ```
 
 The tag triggers `.github/workflows/ci.yml` for Linux, Fedora, Flatpak, and
@@ -81,8 +85,8 @@ No manual artifact assembly or `gh release create` step is required.
 ## Verify the release
 
 ```bash
-gh release view v0.7.3
-gh release download v0.7.3 --dir /tmp/cmdb-release
+gh release view v0.8.0
+gh release download v0.8.0 --dir /tmp/cmdb-release
 cd /tmp/cmdb-release
 sha256sum -c SHA256SUMS
 ```
@@ -101,11 +105,11 @@ The release job does not run unless all platform jobs pass. Fix the commit,
 delete the tag locally and remotely, then re-tag:
 
 ```bash
-git tag -d v0.7.3
-git push origin :refs/tags/v0.7.3
+git tag -d v0.8.0
+git push origin :refs/tags/v0.8.0
 # fix, commit, push main, wait for CI
-git tag -a v0.7.3 -m "cmdb-lite v0.7.3"
-git push origin v0.7.3
+git tag -a v0.8.0 -m "cmdb-lite v0.8.0"
+git push origin v0.8.0
 ```
 
 Do not move a published release tag. Publish a new patch version instead.
