@@ -1006,14 +1006,20 @@ void test_api(void) {
     {
       char online_backup[4096];
       char safety_backup[4096];
+      char online_backup_json[4096];
+      char safety_backup_json[4096];
       char third_ci[37];
       test_path(online_backup, sizeof(online_backup), dir,
                 "online-backup.cmdb");
       test_path(safety_backup, sizeof(safety_backup), dir,
                 "pre-restore-safety.cmdb");
+      json_escape(online_backup, online_backup_json,
+                  sizeof(online_backup_json));
+      json_escape(safety_backup, safety_backup_json,
+                  sizeof(safety_backup_json));
       (void)snprintf(request, sizeof(request),
                      "{\"id\":140,\"method\":\"db.backup_to\",\"params\":{"
-                     "\"path\":\"%s\"}}", online_backup);
+                     "\"path\":\"%s\"}}", online_backup_json);
       response = api_call(app, request);
       TEST_ASSERT(response != NULL);
       if (response != NULL) {
@@ -1042,7 +1048,8 @@ void test_api(void) {
                      "{\"id\":142,\"method\":\"db.restore_online\","
                      "\"params\":{\"source\":\"%s\","
                      "\"passphrase\":\"%s\",\"backup_path\":\"%s\"}}",
-                     online_backup, TEST_PASSPHRASE, safety_backup);
+                     online_backup_json, TEST_PASSPHRASE,
+                     safety_backup_json);
       response = api_call(app, request);
       TEST_ASSERT(response != NULL);
       if (response != NULL) {
