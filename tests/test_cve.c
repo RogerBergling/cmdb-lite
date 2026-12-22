@@ -279,6 +279,70 @@ static int cve_write_product_feed(const char *path, const char *ci_id,
   return rc;
 }
 
+static int cve_write_chunk_feed(const char *path, int incremental,
+                                const char *const *scope, size_t scope_count,
+                                const char *const *advisories,
+                                size_t advisory_count, const char *agent_id,
+                                const char *const *matches,
+                                size_t match_count) {
+  FILE *file = fopen(path, "wb");
+  size_t i;
+  int rc = 0;
+
+  if (file == NULL) {
+    return -1;
+  }
+  if (fprintf(file,
+              "{\"type\":\"meta\",\"source_id\":\"ubuntu:24.04\","
+              "\"name\":\"Ubuntu 24.04 LTS\",\"kind\":\"ubuntu-oval\","
+              "\"url\":\"https://example.test/chunked-feed\","
+              "\"status\":\"ok\",\"error\":\"\","
+              "\"synced_at\":\"2026-12-21T10:00:00Z\","
+              "\"last_modified\":\"Mon, 21 Dec 2026 10:00:00 GMT\","
+              "\"checksum\":\"chunked-test\",\"advisory_count\":%zu,"
+              "\"match_count\":%zu,\"duration_ms\":10,\"incremental\":%s}\n",
+              advisory_count, match_count,
+              incremental ? "true" : "false") < 0) {
+    rc = -1;
+  }
+  for (i = 0; rc == 0 && i < advisory_count; i++) {
+    if (fprintf(file,
+                "{\"type\":\"advisory\",\"cve_id\":\"%s\","
+                "\"title\":\"Chunked %s\","
+                "\"description\":\"Chunked vulnerability.\","
+                "\"severity\":\"high\",\"cvss_score\":7.5,"
+                "\"cvss_vector\":\"\",\"published\":\"2026-01-02T00:00:00Z\","
+                "\"modified\":\"\",\"kev\":false,\"epss\":0.1,"
+                "\"references\":[],\"source_id\":\"ubuntu:24.04\"}\n",
+                advisories[i], advisories[i]) < 0) {
+      rc = -1;
+    }
+  }
+  for (i = 0; rc == 0 && i < match_count; i++) {
+    if (fprintf(file,
+                "{\"type\":\"match\",\"cve_id\":\"%s\",\"agent_id\":\"%s\","
+                "\"app_key\":\"deb:openssl:amd64\",\"package_name\":"
+                "\"openssl\",\"package_version\":\"3.0.2-0ubuntu1.14\","
+                "\"package_source\":\"deb\",\"source_package\":\"openssl\","
+                "\"fixed_version\":\"3.0.2-0ubuntu1.15\","
+                "\"confidence\":\"high\",\"evidence\":\"Chunked test\","
+                "\"source_id\":\"ubuntu:24.04\"}\n",
+                matches[i], agent_id) < 0) {
+      rc = -1;
+    }
+  }
+  for (i = 0; rc == 0 && i < scope_count; i++) {
+    if (fprintf(file, "{\"type\":\"scope\",\"cve_id\":\"%s\"}\n",
+                scope[i]) < 0) {
+      rc = -1;
+    }
+  }
+  if (fclose(file) != 0) {
+    rc = -1;
+  }
+  return rc;
+}
+
 static int cve_create_ci_attrs(cmdb_db_t *db, const char *type_name,
                                const char *name, const char *vendor,
                                const char *model, const char *firmware,
@@ -2022,6 +2086,431 @@ static void test_cve_v13_migration(const char *dir) {
   test_cleanup_db(dir, "cve-v13.cmdb");
 }
 
+static void test_cve_chunked_import(const char *dir) {
+  const char *initial_advisories[] = {
+    "CVE-2024-0001", "CVE-2024-0002", "CVE-2024-0003", "CVE-2024-0004"
+  };
+  const char *initial_matches[] = {
+    "CVE-2024-0001", "CVE-2024-0002", "CVE-2024-0003", "CVE-2024-0004"
+  };
+  const char *chunk_one[] = {"CVE-2024-0001"};
+  const char *chunk_two[] = {"CVE-2024-0002"};
+  static const char *old_stamp = "2026-12-20T10:00:00Z";
+  static const char *new_stamp = "2026-12-21T10:00:00Z";
+  char db_path[4096];
+  char initial_path[4096];
+  char chunk_one_path[4096];
+  char chunk_two_path[4096];
+  char ci_id[37];
+  char agent_id[37];
+  char m1_id[37] = "";
+  char m2_id[37] = "";
+  char m3_id[37] = "";
+  char m4_id[37] = "";
+  cmdb_db_t *db;
+  cmdb_error_t err;
+  cmdb_agent_t agent;
+  cmdb_agent_app_t app;
+  cmdb_cve_match_t *matches = NULL;
+  size_t match_count = 0;
+  const cmdb_cve_match_t *match;
+  cmdb_cve_event_t *events = NULL;
+  size_t event_count = 0;
+
+  db = test_create_db(dir, "cve-chunked.cmdb", db_path, sizeof(db_path));
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT(cve_create_ci(db, "Linux Server", "Chunked Server",
+                            ci_id) == 0);
+  cve_make_app(&app, "deb:openssl:amd64", "openssl", "3.0.2-0ubuntu1.14",
+               "deb");
+  TEST_ASSERT(cve_create_agent(db, "chunked-host", "machine-chunked",
+                               "Ubuntu 24.04.1 LTS", "24.04", &app, 1,
+                               &agent) == 0);
+  (void)cmdb_str_copy(agent_id, sizeof(agent_id), agent.id);
+  TEST_ASSERT(cmdb_agent_link_ci(db, agent_id, ci_id, &err) == 0);
+
+  test_path(initial_path, sizeof(initial_path), dir, "chunked-initial.ndjson");
+  test_path(chunk_one_path, sizeof(chunk_one_path), dir,
+            "chunked-one.ndjson");
+  test_path(chunk_two_path, sizeof(chunk_two_path), dir,
+            "chunked-two.ndjson");
+  TEST_ASSERT(cve_write_chunk_feed(
+                initial_path, 0, NULL, 0, initial_advisories, 4, agent_id,
+                initial_matches, 4) == 0);
+  cmdb_error_clear(&err);
+  TEST_ASSERT_MSG(cmdb_cve_import_file_ex(db, initial_path, 1, old_stamp,
+                                          NULL, &err) == 0,
+                  err.message);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 4);
+  match = cve_find_match(matches, match_count, "CVE-2024-0001",
+                         "Chunked Server");
+  if (match != NULL) {
+    TEST_ASSERT(strcmp(match->last_seen_at, old_stamp) == 0);
+    (void)cmdb_str_copy(m1_id, sizeof(m1_id), match->id);
+  }
+  match = cve_find_match(matches, match_count, "CVE-2024-0002",
+                         "Chunked Server");
+  if (match != NULL) {
+    (void)cmdb_str_copy(m2_id, sizeof(m2_id), match->id);
+  }
+  match = cve_find_match(matches, match_count, "CVE-2024-0003",
+                         "Chunked Server");
+  if (match != NULL) {
+    (void)cmdb_str_copy(m3_id, sizeof(m3_id), match->id);
+  }
+  match = cve_find_match(matches, match_count, "CVE-2024-0004",
+                         "Chunked Server");
+  if (match != NULL) {
+    (void)cmdb_str_copy(m4_id, sizeof(m4_id), match->id);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(m1_id[0] != '\0' && m2_id[0] != '\0' && m3_id[0] != '\0' &&
+              m4_id[0] != '\0');
+  TEST_ASSERT(cmdb_cve_match_set_status(db, m1_id, "acknowledged",
+                                        "Chunk triage", &err) == 0);
+
+  /* Intermediate chunks update observations without resolving stale rows. */
+  TEST_ASSERT(cve_write_chunk_feed(
+                chunk_one_path, 0, NULL, 0, chunk_one, 1, agent_id,
+                chunk_one, 1) == 0);
+  cmdb_error_clear(&err);
+  TEST_ASSERT_MSG(cmdb_cve_import_file_ex(db, chunk_one_path, 0, new_stamp,
+                                          NULL, &err) == 0,
+                  err.message);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 4);
+  match = cve_find_match(matches, match_count, "CVE-2024-0001",
+                         "Chunked Server");
+  if (match != NULL) {
+    TEST_ASSERT(strcmp(match->id, m1_id) == 0);
+    TEST_ASSERT(strcmp(match->last_seen_at, new_stamp) == 0);
+    TEST_ASSERT(strcmp(match->status, "acknowledged") == 0);
+    TEST_ASSERT(strcmp(match->note, "Chunk triage") == 0);
+  }
+  match = cve_find_match(matches, match_count, "CVE-2024-0002",
+                         "Chunked Server");
+  if (match != NULL) {
+    TEST_ASSERT(strcmp(match->last_seen_at, old_stamp) == 0);
+  }
+  match = cve_find_match(matches, match_count, "CVE-2024-0003",
+                         "Chunked Server");
+  if (match != NULL) {
+    TEST_ASSERT(strcmp(match->last_seen_at, old_stamp) == 0);
+  }
+  match = cve_find_match(matches, match_count, "CVE-2024-0004",
+                         "Chunked Server");
+  if (match != NULL) {
+    TEST_ASSERT(strcmp(match->last_seen_at, old_stamp) == 0);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  /* Final chunk resolves only matches not observed since the shared stamp. */
+  TEST_ASSERT(cve_write_chunk_feed(
+                chunk_two_path, 0, NULL, 0, chunk_two, 1, agent_id,
+                chunk_two, 1) == 0);
+  cmdb_error_clear(&err);
+  TEST_ASSERT_MSG(cmdb_cve_import_file_ex(db, chunk_two_path, 1, new_stamp,
+                                          new_stamp, &err) == 0,
+                  err.message);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 2);
+  match = cve_find_match(matches, match_count, "CVE-2024-0001",
+                         "Chunked Server");
+  TEST_ASSERT(match != NULL);
+  if (match != NULL) {
+    TEST_ASSERT(strcmp(match->id, m1_id) == 0);
+    TEST_ASSERT(strcmp(match->last_seen_at, new_stamp) == 0);
+    TEST_ASSERT(strcmp(match->status, "acknowledged") == 0);
+  }
+  match = cve_find_match(matches, match_count, "CVE-2024-0002",
+                         "Chunked Server");
+  TEST_ASSERT(match != NULL);
+  if (match != NULL) {
+    TEST_ASSERT(strcmp(match->id, m2_id) == 0);
+    TEST_ASSERT(strcmp(match->last_seen_at, new_stamp) == 0);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  TEST_ASSERT(cmdb_cve_matches_list(db, 1, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 4);
+  match = cve_find_match(matches, match_count, "CVE-2024-0003",
+                         "Chunked Server");
+  TEST_ASSERT(match != NULL);
+  if (match != NULL) {
+    TEST_ASSERT(match->active == 0);
+    TEST_ASSERT(strcmp(match->status, "resolved") == 0);
+    TEST_ASSERT(strcmp(match->last_seen_at, old_stamp) == 0);
+  }
+  match = cve_find_match(matches, match_count, "CVE-2024-0004",
+                         "Chunked Server");
+  TEST_ASSERT(match != NULL);
+  if (match != NULL) {
+    TEST_ASSERT(match->active == 0);
+    TEST_ASSERT(strcmp(match->status, "resolved") == 0);
+    TEST_ASSERT(strcmp(match->last_seen_at, old_stamp) == 0);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(cmdb_cve_match_events(db, m3_id, &events, &event_count,
+                                    &err) == 0);
+  TEST_ASSERT(event_count == 2);
+  if (event_count == 2) {
+    TEST_ASSERT(strcmp(events[1].event_type, "resolved") == 0);
+    TEST_ASSERT(strcmp(events[1].old_status, "open") == 0);
+    TEST_ASSERT(strcmp(events[1].new_status, "resolved") == 0);
+  }
+  cmdb_cve_events_free(events);
+  events = NULL;
+
+  (void)remove(initial_path);
+  (void)remove(chunk_one_path);
+  (void)remove(chunk_two_path);
+  cmdb_db_close(db);
+  test_cleanup_db(dir, "cve-chunked.cmdb");
+}
+
+static void test_cve_chunked_incremental_scope(const char *dir) {
+  const char *initial_advisories[] = {
+    "CVE-2024-1001", "CVE-2024-1002", "CVE-2024-1003", "CVE-2024-1004"
+  };
+  const char *initial_matches[] = {
+    "CVE-2024-1001", "CVE-2024-1002", "CVE-2024-1003", "CVE-2024-1004"
+  };
+  const char *chunk_match[] = {"CVE-2024-1002"};
+  const char *scope[] = {"CVE-2024-1001", "CVE-2024-1002"};
+  static const char *old_stamp = "2026-12-20T10:00:00Z";
+  static const char *new_stamp = "2026-12-21T10:00:00Z";
+  char db_path[4096];
+  char initial_path[4096];
+  char chunk_path[4096];
+  char final_path[4096];
+  char ci_id[37];
+  char agent_id[37];
+  char m1_id[37] = "";
+  char m2_id[37] = "";
+  char m3_id[37] = "";
+  char m4_id[37] = "";
+  cmdb_db_t *db;
+  cmdb_error_t err;
+  cmdb_agent_t agent;
+  cmdb_agent_app_t app;
+  cmdb_cve_match_t *matches = NULL;
+  size_t match_count = 0;
+  const cmdb_cve_match_t *match;
+  cmdb_cve_event_t *events = NULL;
+  size_t event_count = 0;
+
+  db = test_create_db(dir, "cve-chunked-scope.cmdb", db_path,
+                      sizeof(db_path));
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT(cve_create_ci(db, "Linux Server", "Scope Server",
+                            ci_id) == 0);
+  cve_make_app(&app, "deb:openssl:amd64", "openssl", "3.0.2-0ubuntu1.14",
+               "deb");
+  TEST_ASSERT(cve_create_agent(db, "scope-host", "machine-scope",
+                               "Ubuntu 24.04.1 LTS", "24.04", &app, 1,
+                               &agent) == 0);
+  (void)cmdb_str_copy(agent_id, sizeof(agent_id), agent.id);
+  TEST_ASSERT(cmdb_agent_link_ci(db, agent_id, ci_id, &err) == 0);
+
+  test_path(initial_path, sizeof(initial_path), dir,
+            "chunk-scope-initial.ndjson");
+  test_path(chunk_path, sizeof(chunk_path), dir, "chunk-scope-part.ndjson");
+  test_path(final_path, sizeof(final_path), dir, "chunk-scope-final.ndjson");
+  TEST_ASSERT(cve_write_chunk_feed(
+                initial_path, 0, NULL, 0, initial_advisories, 4, agent_id,
+                initial_matches, 4) == 0);
+  cmdb_error_clear(&err);
+  TEST_ASSERT_MSG(cmdb_cve_import_file_ex(db, initial_path, 1, old_stamp,
+                                          NULL, &err) == 0,
+                  err.message);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 4);
+  match = cve_find_match(matches, match_count, "CVE-2024-1001",
+                         "Scope Server");
+  if (match != NULL) {
+    (void)cmdb_str_copy(m1_id, sizeof(m1_id), match->id);
+  }
+  match = cve_find_match(matches, match_count, "CVE-2024-1002",
+                         "Scope Server");
+  if (match != NULL) {
+    (void)cmdb_str_copy(m2_id, sizeof(m2_id), match->id);
+  }
+  match = cve_find_match(matches, match_count, "CVE-2024-1003",
+                         "Scope Server");
+  if (match != NULL) {
+    (void)cmdb_str_copy(m3_id, sizeof(m3_id), match->id);
+  }
+  match = cve_find_match(matches, match_count, "CVE-2024-1004",
+                         "Scope Server");
+  if (match != NULL) {
+    (void)cmdb_str_copy(m4_id, sizeof(m4_id), match->id);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  TEST_ASSERT(cve_write_chunk_feed(
+                chunk_path, 1, NULL, 0, chunk_match, 1, agent_id,
+                chunk_match, 1) == 0);
+  TEST_ASSERT(cmdb_cve_import_file_ex(db, chunk_path, 0, new_stamp, NULL,
+                                      &err) == 0);
+  TEST_ASSERT(cve_write_chunk_feed(final_path, 1, scope, 2, NULL, 0, agent_id,
+                                   NULL, 0) == 0);
+  cmdb_error_clear(&err);
+  TEST_ASSERT_MSG(cmdb_cve_import_file_ex(db, final_path, 1, new_stamp,
+                                          new_stamp, &err) == 0,
+                  err.message);
+
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 3);
+  TEST_ASSERT(cve_find_match(matches, match_count, "CVE-2024-1001",
+                             "Scope Server") == NULL);
+  match = cve_find_match(matches, match_count, "CVE-2024-1002",
+                         "Scope Server");
+  TEST_ASSERT(match != NULL);
+  if (match != NULL) {
+    TEST_ASSERT(strcmp(match->id, m2_id) == 0);
+    TEST_ASSERT(strcmp(match->last_seen_at, new_stamp) == 0);
+  }
+  match = cve_find_match(matches, match_count, "CVE-2024-1003",
+                         "Scope Server");
+  TEST_ASSERT(match != NULL);
+  if (match != NULL) {
+    TEST_ASSERT(strcmp(match->id, m3_id) == 0);
+    TEST_ASSERT(strcmp(match->last_seen_at, old_stamp) == 0);
+  }
+  match = cve_find_match(matches, match_count, "CVE-2024-1004",
+                         "Scope Server");
+  TEST_ASSERT(match != NULL);
+  if (match != NULL) {
+    TEST_ASSERT(strcmp(match->id, m4_id) == 0);
+    TEST_ASSERT(strcmp(match->last_seen_at, old_stamp) == 0);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  TEST_ASSERT(cmdb_cve_matches_list(db, 1, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 4);
+  match = cve_find_match(matches, match_count, "CVE-2024-1001",
+                         "Scope Server");
+  TEST_ASSERT(match != NULL);
+  if (match != NULL) {
+    TEST_ASSERT(strcmp(match->id, m1_id) == 0);
+    TEST_ASSERT(match->active == 0);
+    TEST_ASSERT(strcmp(match->status, "resolved") == 0);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(cmdb_cve_match_events(db, m1_id, &events, &event_count,
+                                    &err) == 0);
+  TEST_ASSERT(event_count == 2);
+  if (event_count == 2) {
+    TEST_ASSERT(strcmp(events[1].event_type, "resolved") == 0);
+  }
+  cmdb_cve_events_free(events);
+  events = NULL;
+
+  (void)remove(initial_path);
+  (void)remove(chunk_path);
+  (void)remove(final_path);
+  cmdb_db_close(db);
+  test_cleanup_db(dir, "cve-chunked-scope.cmdb");
+}
+
+static void test_cve_chunked_product_stale(const char *dir) {
+  static const char *old_stamp = "2026-12-20T10:00:00Z";
+  static const char *new_stamp = "2026-12-21T10:00:00Z";
+  char db_path[4096];
+  char feed_path[4096];
+  char ci_id[37];
+  cmdb_db_t *db;
+  cmdb_error_t err;
+  cmdb_cve_match_t *matches = NULL;
+  size_t match_count = 0;
+  char match_id[37] = "";
+  cmdb_cve_event_t *events = NULL;
+  size_t event_count = 0;
+
+  db = test_create_db(dir, "cve-chunked-product.cmdb", db_path,
+                      sizeof(db_path));
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT(cve_create_ci(db, "Firewall", "Chunked Product",
+                            ci_id) == 0);
+  test_path(feed_path, sizeof(feed_path), dir,
+            "chunked-product-feed.ndjson");
+  TEST_ASSERT(cve_write_product_feed(feed_path, ci_id, 1, 0, "ok",
+                                     NULL) == 0);
+  cmdb_error_clear(&err);
+  TEST_ASSERT_MSG(cmdb_cve_import_file_ex(db, feed_path, 1, old_stamp, NULL,
+                                          &err) == 0,
+                  err.message);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 1);
+  if (match_count == 1) {
+    TEST_ASSERT(strcmp(matches[0].cve_id, "CVE-2024-8888") == 0);
+    TEST_ASSERT(strcmp(matches[0].last_seen_at, old_stamp) == 0);
+    (void)cmdb_str_copy(match_id, sizeof(match_id), matches[0].id);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  TEST_ASSERT(cve_write_product_feed(feed_path, ci_id, 0, 0, "ok",
+                                     NULL) == 0);
+  cmdb_error_clear(&err);
+  TEST_ASSERT_MSG(cmdb_cve_import_file_ex(db, feed_path, 1, new_stamp,
+                                          new_stamp, &err) == 0,
+                  err.message);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 0);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(cmdb_cve_matches_list(db, 1, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 1);
+  if (match_count == 1) {
+    TEST_ASSERT(strcmp(matches[0].id, match_id) == 0);
+    TEST_ASSERT(matches[0].active == 0);
+    TEST_ASSERT(strcmp(matches[0].status, "resolved") == 0);
+    TEST_ASSERT(strcmp(matches[0].last_seen_at, old_stamp) == 0);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(cmdb_cve_match_events(db, match_id, &events, &event_count,
+                                    &err) == 0);
+  TEST_ASSERT(event_count == 2);
+  if (event_count == 2) {
+    TEST_ASSERT(strcmp(events[1].event_type, "resolved") == 0);
+  }
+  cmdb_cve_events_free(events);
+  events = NULL;
+
+  (void)remove(feed_path);
+  cmdb_db_close(db);
+  test_cleanup_db(dir, "cve-chunked-product.cmdb");
+}
+
 void test_cve(void) {
   char *dir = test_temp_dir();
   char db_path[4096];
@@ -2503,5 +2992,8 @@ void test_cve(void) {
   test_cve_v12_migration(dir);
   test_cve_accepted_risk_history_vex(dir);
   test_cve_v13_migration(dir);
+  test_cve_chunked_import(dir);
+  test_cve_chunked_incremental_scope(dir);
+  test_cve_chunked_product_stale(dir);
   free(dir);
 }

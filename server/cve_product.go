@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -11,7 +10,6 @@ import (
 	"io"
 	"log"
 	"net/url"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -807,39 +805,10 @@ func (c *cveSync) writeProductAndImport(meta cveFeedMeta,
 	matches map[string]*cveProductMatch, order []string,
 	agentMatches map[string]*cveMatch, agentOrder []string,
 	scope []string) error {
-	file, err := os.CreateTemp("", "cmdb-cve-*.ndjson")
-	if err != nil {
-		return err
-	}
-	path := file.Name()
-	defer os.Remove(path)
-	_ = file.Chmod(0600)
-	writer := bufio.NewWriterSize(file, 64<<10)
-	encode := func(value any) error {
-		line, err := json.Marshal(value)
-		if err != nil {
-			return err
-		}
-		if len(line) > 900<<10 {
-			return fmt.Errorf("normalized CVE feed line is too long")
-		}
-		if _, err := writer.Write(append(line, '\n')); err != nil {
-			return err
-		}
-		return nil
-	}
-	if err := encode(meta); err != nil {
-		file.Close()
-		return err
-	}
+	batch := newCVEImportWriter(c, meta)
 	if meta.Status == "ok" {
 		if meta.Incremental {
-			for _, cveID := range scope {
-				if err := encode(cveFeedScope{Type: "scope", CVEID: cveID}); err != nil {
-					file.Close()
-					return err
-				}
-			}
+			batch.setScope(scope)
 		}
 		keys := make([]string, 0, len(advisories))
 		for id := range advisories {
@@ -852,7 +821,7 @@ func (c *cveSync) writeProductAndImport(meta cveFeedMeta,
 			if refs == nil {
 				refs = []cveReference{}
 			}
-			if err := encode(cveFeedAdvisory{
+			if err := batch.add(cveFeedAdvisory{
 				Type:        "advisory",
 				CVEID:       adv.CVEID,
 				Title:       cveLimit(adv.Title, 500),
@@ -867,7 +836,6 @@ func (c *cveSync) writeProductAndImport(meta cveFeedMeta,
 				References:  refs,
 				SourceID:    meta.SourceID,
 			}); err != nil {
-				file.Close()
 				return err
 			}
 		}
@@ -876,7 +844,7 @@ func (c *cveSync) writeProductAndImport(meta cveFeedMeta,
 			if !ok {
 				continue
 			}
-			if err := encode(cveFeedProductMatch{
+			if err := batch.add(cveFeedProductMatch{
 				Type:           "product_match",
 				CVEID:          match.CVEID,
 				CIID:           match.CIID,
@@ -890,7 +858,6 @@ func (c *cveSync) writeProductAndImport(meta cveFeedMeta,
 				Evidence:       cveLimit(match.Evidence, 1023),
 				SourceID:       meta.SourceID,
 			}); err != nil {
-				file.Close()
 				return err
 			}
 		}
@@ -899,7 +866,7 @@ func (c *cveSync) writeProductAndImport(meta cveFeedMeta,
 			if !ok {
 				continue
 			}
-			if err := encode(cveFeedMatch{
+			if err := batch.add(cveFeedMatch{
 				Type:           "match",
 				CVEID:          match.CVEID,
 				AgentID:        match.AgentID,
@@ -913,24 +880,11 @@ func (c *cveSync) writeProductAndImport(meta cveFeedMeta,
 				Evidence:       cveLimit(match.Evidence, 1023),
 				SourceID:       meta.SourceID,
 			}); err != nil {
-				file.Close()
 				return err
 			}
 		}
 	}
-	if err := writer.Flush(); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	var result map[string]any
-	if err := c.rpc.callResult("cve.import_file", map[string]any{"path": path},
-		"cve-sync", &result); err != nil {
-		return err
-	}
-	return nil
+	return batch.finish()
 }
 
 func (c *cveSync) syncNVDProducts(ctx context.Context, agents []cveAgent,

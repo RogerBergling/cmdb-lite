@@ -202,6 +202,12 @@ typedef struct {
  * The path is server/local-controlled and is never exposed to the browser RPC
  * allowlist. */
 int cmdb_cve_import_file(cmdb_db_t *db, const char *path, cmdb_error_t *err);
+/* Chunked import support: resolve_stale=0 skips stale-match resolution for an
+ * intermediate batch; stamp fixes the observation timestamp across a chunked
+ * import; stale_before resolves active matches not observed since that stamp. */
+int cmdb_cve_import_file_ex(cmdb_db_t *db, const char *path, int resolve_stale,
+                            const char *stamp, const char *stale_before,
+                            cmdb_error_t *err);
 
 int cmdb_cve_sources_list(cmdb_db_t *db, cmdb_cve_source_t **out,
                           size_t *count, cmdb_error_t *err);

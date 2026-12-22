@@ -612,8 +612,14 @@ posture history capture; desktop-local users can capture snapshots manually.
 sync and the manual action. The packaged systemd service and the server/demo
 container entrypoints expose this as `CMDB_CVE_SYNC_INTERVAL` in their
 environment files. The server fetches feeds sequentially with HTTPS and bounded
-request sizes, writes a temporary mode-0600 NDJSON file, imports it into the
-encrypted database in one savepoint, and deletes the temporary file. The NVD
+request sizes, writes temporary mode-0600 NDJSON chunks (at most 500 records or
+about 512 KiB each), imports each chunk into the encrypted database in its own
+savepoint, and deletes each temporary file. Chunks share an observation
+timestamp; intermediate chunks do not resolve stale matches, and only the final
+chunk resolves active matches not observed since that timestamp (scoped to the
+changed CVEs for incremental NVD product syncs). Between chunks the background
+sync yields the RPC bridge to interactive requests so login, pages, and API
+calls stay responsive during large imports. The NVD
 product/Windows sync runs at the end of each sync pass, after supported
 distribution feeds, and also runs when there are no supported distribution
 agent targets but Windows agents or complete CI product mappings exist. The
@@ -764,6 +770,8 @@ See [`data-model.md`](data-model.md) for the full schema.
 pending/staleness, status/audit/history transitions, coverage assessment,
 product mapping attributes and CPE aliases (including UniFi UDM/Dream Machine
 and OPNsense), product match import and incremental/full stale resolution,
+chunked imports with shared stamps and stale cutoffs across agent and product
+matches,
 risk scoring and sort order, accepted-risk validation/expiry auto-reopen,
 fixed-version reopen and disposition clearing, posture history capture/trends,
 OpenVEX/CSAF ingestion, CSV/JSON/PDF exports with schema v14 fields, PDF

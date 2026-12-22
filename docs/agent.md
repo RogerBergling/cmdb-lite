@@ -1,6 +1,6 @@
 # Application inventory agent
 
-> **Status: released in v0.7.0; current release v0.8.1.** The agent reports installed
+> **Status: released in v0.7.0; current release v0.8.2.** The agent reports installed
 > application inventory to a `cmdb-server` and stores current software plus a
 > bounded change history in the encrypted database.
 
@@ -244,8 +244,8 @@ archives are built from the same version/commit as the server.
 Install the packaged service, then enroll as root:
 
 ```bash
-sudo apt install ./cmdb-lite-agent_0.8.1_amd64.deb
-# or: sudo dnf install ./cmdb-lite-agent-0.8.1-*.rpm
+sudo apt install ./cmdb-lite-agent_0.8.2_amd64.deb
+# or: sudo dnf install ./cmdb-lite-agent-0.8.2-*.rpm
 
 sudo cmdb-agent enroll \
   --server https://cmdb.example.internal \
@@ -297,7 +297,7 @@ than `--token` to keep it out of shell history. The helper is kept at
 Install the MSI and enroll from an elevated prompt:
 
 ```powershell
-msiexec /i .\cmdb-lite-agent-0.8.1-windows-x64.msi
+msiexec /i .\cmdb-lite-agent-0.8.2-windows-x64.msi
 & "C:\Program Files\cmdb-lite-agent\cmdb-agent.exe" enroll `
   --server https://cmdb.example.internal `
   --token <one-time-token>
@@ -314,7 +314,7 @@ uninstall registry and loaded per-user `HKEY_USERS` hives.
 For automated deployment, the MSI also accepts public properties:
 
 ```powershell
-msiexec /i .\cmdb-lite-agent-0.8.1-windows-x64.msi /qn `
+msiexec /i .\cmdb-lite-agent-0.8.2-windows-x64.msi /qn `
   SERVER_URL="https://cmdb.example.internal" `
   ENROLLMENT_TOKEN="<one-time-token>"
 ```

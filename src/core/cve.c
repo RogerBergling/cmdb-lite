@@ -1896,11 +1896,13 @@ static int cve_resolve_stale_matches(cmdb_db_t *db, int product,
                                      char (*scope)[CMDB_CVE_ID_LEN],
                                      size_t scope_count, int use_scope,
                                      char (*seen)[37], size_t seen_count,
+                                     const char *stale_before,
                                      cmdb_error_t *err) {
   sqlite3_stmt *select = NULL;
   sqlite3_stmt *update = NULL;
   const char *matches_table = product ? "cve_product_matches" : "cve_matches";
-  char select_sql[256];
+  int use_cutoff = stale_before != NULL && stale_before[0] != '\0';
+  char select_sql[384];
   char update_sql[384];
   char (*stale_ids)[37] = NULL;
   char (*stale_status)[32] = NULL;
@@ -1909,16 +1911,23 @@ static int cve_resolve_stale_matches(cmdb_db_t *db, int product,
   size_t i;
   int rc;
 
-  if (seen_count > 1) {
+  if (!use_cutoff && seen_count > 1) {
     qsort(seen, seen_count, sizeof(*seen), cve_id_compare);
   }
   if (use_scope && scope_count > 1) {
     qsort(scope, scope_count, sizeof(*scope), cve_id_compare);
   }
-  (void)snprintf(select_sql, sizeof(select_sql),
-                 "SELECT id, cve_id, status FROM %s "
-                 "WHERE source_id = ? AND active = 1;",
-                 matches_table);
+  if (use_cutoff) {
+    (void)snprintf(select_sql, sizeof(select_sql),
+                   "SELECT id, cve_id, status FROM %s "
+                   "WHERE source_id = ? AND active = 1 AND last_seen_at < ?;",
+                   matches_table);
+  } else {
+    (void)snprintf(select_sql, sizeof(select_sql),
+                   "SELECT id, cve_id, status FROM %s "
+                   "WHERE source_id = ? AND active = 1;",
+                   matches_table);
+  }
   if (sqlite3_prepare_v2(cmdb_db_sqlite(db), select_sql, -1, &select,
                          NULL) != SQLITE_OK) {
     cmdb_error_set(err, CMDB_ERR_DATABASE,
@@ -1926,6 +1935,9 @@ static int cve_resolve_stale_matches(cmdb_db_t *db, int product,
     return -1;
   }
   sqlite3_bind_text(select, 1, source_id, -1, SQLITE_TRANSIENT);
+  if (use_cutoff) {
+    sqlite3_bind_text(select, 2, stale_before, -1, SQLITE_TRANSIENT);
+  }
   while ((rc = sqlite3_step(select)) == SQLITE_ROW) {
     char id[37];
     char cve_id[CMDB_CVE_ID_LEN];
@@ -1940,7 +1952,7 @@ static int cve_resolve_stale_matches(cmdb_db_t *db, int product,
                  cve_id_compare) == NULL)) {
       continue;
     }
-    if (seen_count > 0 &&
+    if (!use_cutoff && seen_count > 0 &&
         bsearch(id, seen, seen_count, sizeof(*seen), cve_id_compare) != NULL) {
       continue;
     }
@@ -2092,7 +2104,9 @@ static int cve_cache_record_upsert(cmdb_db_t *db, cJSON *root,
   return cve_enrichment_cache_upsert(db, cve_id, source_id, status, now, err);
 }
 
-int cmdb_cve_import_file(cmdb_db_t *db, const char *path, cmdb_error_t *err) {
+int cmdb_cve_import_file_ex(cmdb_db_t *db, const char *path,
+                            int resolve_stale, const char *stamp,
+                            const char *stale_before, cmdb_error_t *err) {
   FILE *file;
   char *line;
   char *source_id = NULL;
@@ -2106,11 +2120,22 @@ int cmdb_cve_import_file(cmdb_db_t *db, const char *path, cmdb_error_t *err) {
   int incremental = 0;
   int meta_seen = 0;
   int rc = -1;
-  char now[21];
+  char now[32];
 
   if (db == NULL || path == NULL || path[0] == '\0') {
     cmdb_error_set(err, CMDB_ERR_INVALID_ARGUMENT,
                    "Invalid CVE import arguments");
+    return -1;
+  }
+  if (stamp != NULL && stamp[0] != '\0' && !cve_valid_text(stamp, 31)) {
+    cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                   "Invalid CVE import timestamp");
+    return -1;
+  }
+  if (stale_before != NULL && stale_before[0] != '\0' &&
+      !cve_valid_text(stale_before, 31)) {
+    cmdb_error_set(err, CMDB_ERR_VALIDATION,
+                   "Invalid CVE import stale cutoff");
     return -1;
   }
   file = fopen(path, "rb");
@@ -2124,7 +2149,11 @@ int cmdb_cve_import_file(cmdb_db_t *db, const char *path, cmdb_error_t *err) {
     cmdb_error_set(err, CMDB_ERR_INTERNAL, "Cannot allocate CVE feed buffer");
     return -1;
   }
-  cmdb_iso8601_now(now);
+  if (stamp != NULL && stamp[0] != '\0') {
+    cmdb_str_copy(now, sizeof(now), stamp);
+  } else {
+    cmdb_iso8601_now(now);
+  }
   if (cmdb_db_savepoint_begin(db, CVE_SAVEPOINT, err) != 0) {
     free(line);
     fclose(file);
@@ -2285,14 +2314,14 @@ int cmdb_cve_import_file(cmdb_db_t *db, const char *path, cmdb_error_t *err) {
                    "CVE feed is missing a meta record");
     goto fail;
   }
-  if (accept_records) {
+  if (accept_records && resolve_stale) {
     int use_scope = incremental ? 1 : 0;
     if (cve_resolve_stale_matches(db, 0, source_id, now, scope_ids,
                                   scope_count, use_scope, seen_ids,
-                                  seen_count, err) != 0 ||
+                                  seen_count, stale_before, err) != 0 ||
         cve_resolve_stale_matches(db, 1, source_id, now, scope_ids,
                                   scope_count, use_scope, seen_ids,
-                                  seen_count, err) != 0) {
+                                  seen_count, stale_before, err) != 0) {
       goto fail;
     }
   }
@@ -2311,6 +2340,10 @@ out:
   free(line);
   fclose(file);
   return rc;
+}
+
+int cmdb_cve_import_file(cmdb_db_t *db, const char *path, cmdb_error_t *err) {
+  return cmdb_cve_import_file_ex(db, path, 1, NULL, NULL, err);
 }
 
 int cmdb_cve_sources_list(cmdb_db_t *db, cmdb_cve_source_t **out,

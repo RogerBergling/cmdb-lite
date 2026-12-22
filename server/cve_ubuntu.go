@@ -1,13 +1,11 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/url"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -177,36 +175,11 @@ func (c *cveSync) fetchUbuntuCVEStatus(ctx context.Context, cveID string) ([]byt
 func (c *cveSync) writeVendorStatusAndImport(meta cveFeedMeta,
 	cacheRecords []cveVendorCacheRecord,
 	statusRecords []cveVendorStatusRecord) error {
-	file, err := os.CreateTemp("", "cmdb-cve-vendor-status-*.ndjson")
-	if err != nil {
-		return err
-	}
-	path := file.Name()
-	defer os.Remove(path)
-	_ = file.Chmod(0600)
-	writer := bufio.NewWriterSize(file, 64<<10)
-	encode := func(value any) error {
-		line, err := json.Marshal(value)
-		if err != nil {
-			return err
-		}
-		if len(line) > 900<<10 {
-			return fmt.Errorf("normalized CVE vendor status line is too long")
-		}
-		if _, err := writer.Write(append(line, '\n')); err != nil {
-			return err
-		}
-		return nil
-	}
-	if err := encode(meta); err != nil {
-		file.Close()
-		return err
-	}
+	batch := newCVEImportWriter(c, meta)
 	if meta.Status == "ok" {
 		for _, record := range cacheRecords {
 			record.Type = "cache"
-			if err := encode(record); err != nil {
-				file.Close()
+			if err := batch.add(record); err != nil {
 				return err
 			}
 		}
@@ -219,22 +192,12 @@ func (c *cveSync) writeVendorStatusAndImport(meta cveFeedMeta,
 		})
 		for _, record := range sorted {
 			record.Type = "vendor_status"
-			if err := encode(record); err != nil {
-				file.Close()
+			if err := batch.add(record); err != nil {
 				return err
 			}
 		}
 	}
-	if err := writer.Flush(); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	var result map[string]any
-	return c.rpc.callResult("cve.import_file", map[string]any{"path": path},
-		"cve-sync", &result)
+	return batch.finish()
 }
 
 type ubuntuFetchResult struct {

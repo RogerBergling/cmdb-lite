@@ -21,6 +21,14 @@ type rpcClient struct {
 	mu     sync.Mutex
 	next   int
 
+	// gateMu/gateCond give interactive callers priority over background feed
+	// sync calls. fgPending counts foreground calls (waiting or in flight) so a
+	// background call only starts when no interactive request needs the child.
+	gateMu    sync.Mutex
+	gateCond  *sync.Cond
+	fgPending int
+	bgWaiting int
+
 	path           string
 	args           []string
 	dbPath         string
@@ -190,9 +198,49 @@ func idempotentAfterDelivery(method string) bool {
 	return method == "auth.state.set" || method == "auth.state.get"
 }
 
-func (r *rpcClient) call(method string, params map[string]any, actor string) (json.RawMessage, error) {
+// rpcCallIsBackground reports whether an RPC request belongs to the periodic
+// vulnerability feed sync. Background calls yield the RPC channel between
+// import chunks so interactive requests (login, pages, API) stay responsive.
+func rpcCallIsBackground(actor string) bool {
+	return actor == "cve-sync"
+}
+
+func (r *rpcClient) acquireCall(background bool) {
+	r.gateMu.Lock()
+	if background {
+		if r.gateCond == nil {
+			r.gateCond = sync.NewCond(&r.gateMu)
+		}
+		for r.fgPending > 0 {
+			r.bgWaiting++
+			r.gateCond.Wait()
+			r.bgWaiting--
+		}
+		r.gateMu.Unlock()
+	} else {
+		r.fgPending++
+		r.gateMu.Unlock()
+	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
+}
+
+func (r *rpcClient) releaseCall(background bool) {
+	r.mu.Unlock()
+	if background {
+		return
+	}
+	r.gateMu.Lock()
+	r.fgPending--
+	if r.fgPending == 0 && r.gateCond != nil {
+		r.gateCond.Broadcast()
+	}
+	r.gateMu.Unlock()
+}
+
+func (r *rpcClient) call(method string, params map[string]any, actor string) (json.RawMessage, error) {
+	background := rpcCallIsBackground(actor)
+	r.acquireCall(background)
+	defer r.releaseCall(background)
 	if r.stdin == nil || r.stdout == nil {
 		if !r.reconnectReady {
 			return nil, errors.New("RPC channel is closed")

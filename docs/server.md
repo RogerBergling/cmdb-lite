@@ -9,7 +9,7 @@ For a single linear install walkthrough, start with
 [`installation.md`](installation.md). This document is the detailed reference for
 the server-specific parts.
 
-> **Status:** v0.8.1 ships server-only DEB/RPM/TGZ packages and a server-only
+> **Status:** v0.8.2 ships server-only DEB/RPM/TGZ packages and a server-only
 > container image, with hardened startup, `/healthz` and `/readyz`, graceful
 > shutdown, admin-only encrypted online backup/restore endpoints, and bundled
 > downloadable Linux/Windows agent archives.
@@ -57,10 +57,10 @@ GTK/WebKit dependencies:
 
 ```bash
 # Debian/Ubuntu
-sudo apt install ./cmdb-lite-server_0.8.1_amd64.deb
+sudo apt install ./cmdb-lite-server_0.8.2_amd64.deb
 
 # Fedora
-sudo dnf install ./cmdb-lite-server-0.8.1-*.rpm
+sudo dnf install ./cmdb-lite-server-0.8.2-*.rpm
 ```
 
 Check the installed server build with:
@@ -342,6 +342,17 @@ auto-reopening expired `accepted_risk` matches and capturing a
 server; no inventory or CMDB data is sent. GitHub's unauthenticated API rate
 limit can defer pending lookups to a later sync.
 
+Large feed imports are normalized into bounded NDJSON chunks (at most 500
+records or about 512 KiB each) that share one observation timestamp. Each
+chunk is imported in its own savepoint; intermediate chunks update advisories,
+enrichments, and matches without resolving stale rows. Only the final chunk
+resolves active matches whose `last_seen_at` is older than the shared timestamp
+(restricted to the changed CVEs for incremental NVD product syncs). Between
+chunks, background `cve-sync` RPC calls yield the database bridge to waiting
+interactive requests, so login, pages, and API calls remain responsive while a
+large feed is importing. If a sync fails before the final chunk, stale-match
+resolution does not run and previously imported matches remain active.
+
 Authenticated users with the normal ready session can call the vulnerability
 RPC methods (`cve.assessments_list`, `cve.sources_list`, `cve.matches_list`,
 `cve.advisory_get`, `cve.match_set_status`, `cve.set_cve_status`,
@@ -558,8 +569,9 @@ history, and added CVE-level bulk triage dispositions, schema v14 added
 metadata, rebuilt match/disposition tables preserving rows and history, and
 added `cve_posture_history` and `cve_vex_statements`; v0.8.0 added schema v15
 first-class container/artifact records, online backup/restore, and in-app agent
-downloads, and v0.8.1 adds `cmdb-rpc` child restart/reopen recovery with no
-schema change. Upgrade agents for
+downloads, v0.8.1 added `cmdb-rpc` child restart/reopen recovery, and v0.8.2
+chunks CVE feed imports and prioritizes interactive RPC calls between chunks
+with no schema change. Upgrade agents for
 Flatpak/Snap, per-user Windows, optional Docker container/image/package-scan and
 running-container language coverage (including virtualenvs/Go/Maven/.NET/Rust
 manifest probes), and CI-linked SBOM imports. Restarting the server invalidates

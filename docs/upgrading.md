@@ -113,9 +113,11 @@ Virtual Machine types.
 
 v0.8.0 added schema v15 first-class container/artifact records, online server
 backup/restore, and in-app agent downloads; a v0.7.3 database (schema v14)
-migrates in place with a pre-migration backup. v0.8.1 adds automatic
+migrates in place with a pre-migration backup. v0.8.1 added automatic
 `cmdb-rpc` child restart/reopen recovery and agent package upgrade service
-restarts with no schema change. Update host agents to the v0.8.1 build to collect
+restarts, and v0.8.2 chunks large CVE feed imports and gives interactive RPC
+requests priority between chunks so login and API traffic stays responsive,
+both with no schema change. Update host agents to the v0.8.2 build to collect
 structured Docker metadata, container OS/language packages, and the expanded
 language probes.
 
@@ -188,7 +190,7 @@ For future releases:
 
 ```bash
 # Stop any running instance, then install the new package over the old one.
-sudo apt install ./cmdb-lite_0.8.1_amd64.deb
+sudo apt install ./cmdb-lite_0.8.2_amd64.deb
 ```
 
 `apt` replaces `/usr/bin/cmdb`, `/usr/bin/cmdb-server`, `/usr/bin/cmdb-rpc`, and
@@ -214,7 +216,7 @@ dpkg -s cmdb-lite | grep '^Version:'
 ## Fedora / RHEL (`.rpm`)
 
 ```bash
-sudo dnf upgrade ./cmdb-lite-0.8.1-1.x86_64.rpm
+sudo dnf upgrade ./cmdb-lite-0.8.2-1.x86_64.rpm
 ```
 
 or, if the RPM is in a repository:
@@ -240,8 +242,8 @@ The portable archive contains `cmdb`, `cmdb-server`, `cmdb-rpc`, and the server
 web assets. Keep the old binaries until the new ones start successfully:
 
 ```bash
-tar -xzf cmdb-lite-0.8.1-linux-x86_64.tar.gz
-./cmdb-lite-0.8.1-linux-x86_64/bin/cmdb
+tar -xzf cmdb-lite-0.8.2-linux-x86_64.tar.gz
+./cmdb-lite-0.8.2-linux-x86_64/bin/cmdb
 ```
 
 The database is opened from the path you choose in the application or from the
@@ -298,7 +300,7 @@ executable does not store the database next to itself.
 ## Windows MSI
 
 ```powershell
-msiexec /i .\cmdb-lite-0.8.1-windows-x64.msi
+msiexec /i .\cmdb-lite-0.8.2-windows-x64.msi
 ```
 
 The per-machine MSI upgrades the installed executable and Start Menu shortcut.
@@ -308,7 +310,7 @@ required.
 To uninstall:
 
 ```powershell
-msiexec /x .\cmdb-lite-0.8.1-windows-x64.msi
+msiexec /x .\cmdb-lite-0.8.2-windows-x64.msi
 ```
 
 Uninstalling removes the application only. Back up your database first if you

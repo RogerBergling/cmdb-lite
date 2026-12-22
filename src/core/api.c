@@ -4720,13 +4720,20 @@ static cJSON *cve_match_to_json(const cmdb_cve_match_t *match) {
 static cJSON *handle_cve_import_file(cmdb_app_t *app, cJSON *params,
                                      cmdb_error_t *err) {
   const char *path = NULL;
+  const char *stamp = NULL;
+  const char *stale_before = NULL;
+  int resolve_stale = 1;
   cJSON *result;
 
   if (require_params(params, err) != 0 ||
-      get_string(params, "path", &path, 1, err) != 0) {
+      get_string(params, "path", &path, 1, err) != 0 ||
+      get_bool(params, "resolve_stale", 1, &resolve_stale, err) != 0 ||
+      get_string(params, "stamp", &stamp, 0, err) != 0 ||
+      get_string(params, "stale_before", &stale_before, 0, err) != 0) {
     return NULL;
   }
-  if (cmdb_cve_import_file(app->db, path, err) != 0) {
+  if (cmdb_cve_import_file_ex(app->db, path, resolve_stale, stamp,
+                              stale_before, err) != 0) {
     return NULL;
   }
   result = cJSON_CreateObject();

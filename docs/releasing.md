@@ -22,8 +22,8 @@ manual trigger required.
    git diff --check
    ```
 
-3. Test migrations against the previous release. v0.8.1 does not change the
-   schema; verify a v0.8.0 database opens unchanged. Also verify that a v0.7.3
+3. Test migrations against the previous release. v0.8.2 does not change the
+   schema; verify a v0.8.1 database opens unchanged. Also verify that a v0.7.3
    schema v14 database opens with the v15 pre-migration backup created and
    preserves inventory, diagrams, scans, authentication state, and the audit
    chain while adding first-class container/artifact tables. Retain the v0.7.0
@@ -64,8 +64,8 @@ manual trigger required.
 ## Tag and publish
 
 ```bash
-git tag -a v0.8.1 -m "cmdb-lite v0.8.1"
-git push origin v0.8.1
+git tag -a v0.8.2 -m "cmdb-lite v0.8.2"
+git push origin v0.8.2
 ```
 
 The tag triggers `.github/workflows/ci.yml` for Linux, Fedora, Flatpak, and
@@ -87,8 +87,8 @@ No manual artifact assembly or `gh release create` step is required.
 ## Verify the release
 
 ```bash
-gh release view v0.8.1
-gh release download v0.8.1 --dir /tmp/cmdb-release
+gh release view v0.8.2
+gh release download v0.8.2 --dir /tmp/cmdb-release
 cd /tmp/cmdb-release
 sha256sum -c SHA256SUMS
 ```
@@ -107,11 +107,11 @@ The release job does not run unless all platform jobs pass. Fix the commit,
 delete the tag locally and remotely, then re-tag:
 
 ```bash
-git tag -d v0.8.1
-git push origin :refs/tags/v0.8.1
+git tag -d v0.8.2
+git push origin :refs/tags/v0.8.2
 # fix, commit, push main, wait for CI
-git tag -a v0.8.1 -m "cmdb-lite v0.8.1"
-git push origin v0.8.1
+git tag -a v0.8.2 -m "cmdb-lite v0.8.2"
+git push origin v0.8.2
 ```
 
 Do not move a published release tag. Publish a new patch version instead.

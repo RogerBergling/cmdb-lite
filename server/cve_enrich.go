@@ -1,16 +1,13 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -137,31 +134,7 @@ func (c *cveSync) fetchOptionalBytes(ctx context.Context, rawURL string,
 
 func (c *cveSync) writeEnrichmentAndImport(meta cveFeedMeta,
 	records []cveEnrichmentRecord) error {
-	file, err := os.CreateTemp("", "cmdb-cve-enrich-*.ndjson")
-	if err != nil {
-		return err
-	}
-	path := file.Name()
-	defer os.Remove(path)
-	_ = file.Chmod(0600)
-	writer := bufio.NewWriterSize(file, 64<<10)
-	encode := func(value any) error {
-		line, err := json.Marshal(value)
-		if err != nil {
-			return err
-		}
-		if len(line) > 900<<10 {
-			return fmt.Errorf("normalized CVE enrichment line is too long")
-		}
-		if _, err := writer.Write(append(line, '\n')); err != nil {
-			return err
-		}
-		return nil
-	}
-	if err := encode(meta); err != nil {
-		file.Close()
-		return err
-	}
+	batch := newCVEImportWriter(c, meta)
 	if meta.Status == "ok" {
 		sorted := append([]cveEnrichmentRecord(nil), records...)
 		sort.Slice(sorted, func(i, j int) bool {
@@ -176,25 +149,12 @@ func (c *cveSync) writeEnrichmentAndImport(meta cveFeedMeta,
 			if record.Status == "" {
 				record.Status = "ok"
 			}
-			if err := encode(record); err != nil {
-				file.Close()
+			if err := batch.add(record); err != nil {
 				return err
 			}
 		}
 	}
-	if err := writer.Flush(); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	var result map[string]any
-	if err := c.rpc.callResult("cve.import_file", map[string]any{"path": path},
-		"cve-sync", &result); err != nil {
-		return err
-	}
-	return nil
+	return batch.finish()
 }
 
 func (c *cveSync) importEnrichmentSource(sourceID, name, kind, sourceURL,

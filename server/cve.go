@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"compress/bzip2"
 	"compress/gzip"
@@ -15,7 +14,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -678,31 +676,7 @@ func (c *cveSync) fetchEPSS(ctx context.Context) (map[string]float64, string, er
 
 func (c *cveSync) writeAndImport(meta cveFeedMeta, advisories map[string]*cveAdvisory,
 	matches map[string]*cveMatch, order []string) error {
-	file, err := os.CreateTemp("", "cmdb-cve-*.ndjson")
-	if err != nil {
-		return err
-	}
-	path := file.Name()
-	defer os.Remove(path)
-	_ = file.Chmod(0600)
-	writer := bufio.NewWriterSize(file, 64<<10)
-	encode := func(value any) error {
-		line, err := json.Marshal(value)
-		if err != nil {
-			return err
-		}
-		if len(line) > 900<<10 {
-			return errors.New("normalized CVE feed line is too long")
-		}
-		if _, err := writer.Write(append(line, '\n')); err != nil {
-			return err
-		}
-		return nil
-	}
-	if err := encode(meta); err != nil {
-		file.Close()
-		return err
-	}
+	batch := newCVEImportWriter(c, meta)
 	if meta.Status == "ok" {
 		keys := make([]string, 0, len(advisories))
 		for id := range advisories {
@@ -715,7 +689,7 @@ func (c *cveSync) writeAndImport(meta cveFeedMeta, advisories map[string]*cveAdv
 			if refs == nil {
 				refs = []cveReference{}
 			}
-			if err := encode(cveFeedAdvisory{
+			if err := batch.add(cveFeedAdvisory{
 				Type:        "advisory",
 				CVEID:       adv.CVEID,
 				Title:       cveLimit(adv.Title, 500),
@@ -730,7 +704,6 @@ func (c *cveSync) writeAndImport(meta cveFeedMeta, advisories map[string]*cveAdv
 				References:  refs,
 				SourceID:    meta.SourceID,
 			}); err != nil {
-				file.Close()
 				return err
 			}
 		}
@@ -739,7 +712,7 @@ func (c *cveSync) writeAndImport(meta cveFeedMeta, advisories map[string]*cveAdv
 			if !ok {
 				continue
 			}
-			if err := encode(cveFeedMatch{
+			if err := batch.add(cveFeedMatch{
 				Type:               "match",
 				CVEID:              match.CVEID,
 				AgentID:            match.AgentID,
@@ -756,23 +729,11 @@ func (c *cveSync) writeAndImport(meta cveFeedMeta, advisories map[string]*cveAdv
 				VendorStatusSource: cveLimit(match.VendorStatusSource, 63),
 				VendorStatusNote:   cveLimit(match.VendorStatusNote, 1023),
 			}); err != nil {
-				file.Close()
 				return err
 			}
 		}
 	}
-	if err := writer.Flush(); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	var result map[string]any
-	if err := c.rpc.callResult("cve.import_file", map[string]any{"path": path}, "cve-sync", &result); err != nil {
-		return err
-	}
-	return nil
+	return batch.finish()
 }
 
 func (c *cveSync) importMetaOnly(sourceID, name, kind, url, status, errText, lastModified string,
