@@ -1,6 +1,6 @@
 # Application inventory agent
 
-> **Status: released in v0.7.0; current release v0.8.3.** The agent reports installed
+> **Status: released in v0.7.0; current release v0.8.4.** The agent reports installed
 > application inventory to a `cmdb-server` and stores current software plus a
 > bounded change history in the encrypted database.
 
@@ -244,8 +244,8 @@ archives are built from the same version/commit as the server.
 Install the packaged service, then enroll as root:
 
 ```bash
-sudo apt install ./cmdb-lite-agent_0.8.3_amd64.deb
-# or: sudo dnf install ./cmdb-lite-agent-0.8.3-*.rpm
+sudo apt install ./cmdb-lite-agent_0.8.4_amd64.deb
+# or: sudo dnf install ./cmdb-lite-agent-0.8.4-*.rpm
 
 sudo cmdb-agent enroll \
   --server https://cmdb.example.internal \
@@ -297,7 +297,7 @@ than `--token` to keep it out of shell history. The helper is kept at
 Install the MSI and enroll from an elevated prompt:
 
 ```powershell
-msiexec /i .\cmdb-lite-agent-0.8.3-windows-x64.msi
+msiexec /i .\cmdb-lite-agent-0.8.4-windows-x64.msi
 & "C:\Program Files\cmdb-lite-agent\cmdb-agent.exe" enroll `
   --server https://cmdb.example.internal `
   --token <one-time-token>
@@ -314,7 +314,7 @@ uninstall registry and loaded per-user `HKEY_USERS` hives.
 For automated deployment, the MSI also accepts public properties:
 
 ```powershell
-msiexec /i .\cmdb-lite-agent-0.8.3-windows-x64.msi /qn `
+msiexec /i .\cmdb-lite-agent-0.8.4-windows-x64.msi /qn `
   SERVER_URL="https://cmdb.example.internal" `
   ENROLLMENT_TOKEN="<one-time-token>"
 ```
@@ -401,7 +401,8 @@ The **Applications** tab shows the host list, current software with search,
 linked/suggested CI, the change timeline, and the report list. The **Containers**
 tab shows first-class container records reported by Docker hosts (container ID,
 image repo/tag/digest, state, OS, compose/Kubernetes metadata, app count,
-optional owner CI, and expandable history). Imported SBOM records appear under
+active/actionable vulnerability count linking to the filtered Vulnerabilities
+view, optional owner CI, and expandable history). Imported SBOM records appear under
 **Imported artifacts** in the Vulnerabilities tab. **Fill CI from
 agent** copies the latest host facts into the linked CI's matching attributes
 (hostname, IP address, serial number, OS version, CPU cores, memory, kernel

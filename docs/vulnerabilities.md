@@ -726,15 +726,17 @@ structured `docker-meta:` metadata for each container; the C core syncs current
 container records and event history inside agent report transactions, merging
 `docker-pkg:` OS/package metadata and marking missing containers removed only on
 complete reports. The **Containers** tab lists records with search, state and
-removed filters, image/digest/OS/compose/Kubernetes columns, app counts, inline
-history (`containers.events`), and an optional owner CI assignment separate
-from the host agent's CI (`containers.link_ci`). Deleting a CI clears container
-owner links; deleting an agent cascades its containers/events. Imported SBOM
-artifacts are first-class records shown in **Imported artifacts** and exposed
-through `artifacts.list`/`artifacts.events`. These records are inventory and
-history metadata: CVE findings still attach to agents and roll up through the
-host agent's linked CI; generic CSV/JSON exports do not yet include container or
-artifact rows.
+removed filters, image/digest/OS/compose/Kubernetes columns, app counts, an
+active-vulnerability count with actionable count (click it to open
+**Vulnerabilities** filtered to `docker:<container name>`), inline history
+(`containers.events`), and an optional owner CI assignment separate from the
+host agent's CI (`containers.link_ci`). Deleting a CI clears container owner
+links; deleting an agent cascades its containers/events. Imported SBOM artifacts
+are first-class records shown in **Imported artifacts** and exposed through
+`artifacts.list`/`artifacts.events`. CVE findings still attach to agents and
+roll up through the host agent's linked CI; the Containers count is a rollup of
+those active matches, while generic CSV/JSON exports do not yet include
+container or artifact rows.
 
 ## Relevant database tables
 

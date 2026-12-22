@@ -52,6 +52,8 @@ typedef struct {
   char last_seen_at[21];
   char removed_at[21];
   size_t app_count;
+  size_t match_count;
+  size_t actionable_match_count;
 } cmdb_container_t;
 
 typedef struct {

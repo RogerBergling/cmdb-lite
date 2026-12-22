@@ -3503,6 +3503,21 @@ function containerOwnerLabel(item) {
   return item.ci_name ? `Same as host CI (${item.ci_name})` : "Unassigned";
 }
 
+function showContainerVulnerabilities(item) {
+  const name = String(item && item.container_name ? item.container_name : "").trim();
+  if (!name) {
+    return;
+  }
+  const search = $("cve-search");
+  if (search) {
+    search.value = `docker:${name}`;
+  }
+  state.cveView = "ci";
+  state.cveCiExpanded.add(item.ci_id || "__unlinked__");
+  renderCveViewTabs();
+  activateTab("vulnerabilities");
+}
+
 function renderContainers() {
   const tbody = $("container-table");
   clear(tbody);
@@ -3594,6 +3609,29 @@ function renderContainers() {
       text: state.containerExpandedId === item.id ? "Hide history" : "History",
       onclick: () => toggleContainerHistory(item)
     });
+    const activeMatches = Number(item.match_count || 0);
+    const actionableMatches = Number(item.actionable_match_count || 0);
+    const vulnCell = el("td", {});
+    if (activeMatches > 0) {
+      const vulnLink = el("button", {
+        type: "button",
+        class: "link-button",
+        text: `${activeMatches} active`,
+        title: "Show matching vulnerabilities for this container"
+      });
+      vulnLink.addEventListener("click", () => showContainerVulnerabilities(item));
+      vulnCell.append(
+        vulnLink,
+        el("div", {
+          class: "muted small-text",
+          text: actionableMatches > 0
+            ? `${actionableMatches} actionable`
+            : "All handled"
+        })
+      );
+    } else {
+      vulnCell.append(el("span", { class: "muted small-text", text: "None" }));
+    }
     tbody.append(el("tr", {}, [
       containerCell,
       imageCell,
@@ -3603,6 +3641,7 @@ function renderContainers() {
       hostCell,
       ownerCell,
       el("td", { text: String(item.app_count || 0) }),
+      vulnCell,
       el("td", { text: formatAgentTime(item.last_seen_at) }),
       el("td", {}, el("div", { class: "table-actions" }, [historyButton]))
     ]));
@@ -3635,7 +3674,7 @@ function renderContainers() {
         historyBody.append(table);
       }
       tbody.append(el("tr", { class: "container-history-row" },
-        el("td", { colspan: "10" }, historyBody)));
+        el("td", { colspan: "11" }, historyBody)));
     }
   }
   $("container-empty").classList.toggle("hidden", items.length !== 0);

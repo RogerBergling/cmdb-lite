@@ -116,12 +116,15 @@ backup/restore, and in-app agent downloads; a v0.7.3 database (schema v14)
 migrates in place with a pre-migration backup. v0.8.1 added automatic
 `cmdb-rpc` child restart/reopen recovery and agent package upgrade service
 restarts, v0.8.2 chunks large CVE feed imports and gives interactive RPC
-requests priority between chunks so login and API traffic stays responsive, and
-v0.8.3 paginates/summarizes vulnerability views and switches vendor-status and
+requests priority between chunks so login and API traffic stays responsive,
+v0.8.3 paginates/summarizes vulnerability views, switches vendor-status and
 history queries to lightweight data so large match sets no longer exhaust
-`cmdb-rpc` memory, all with no schema change. Update host agents to the v0.8.3
-build to collect structured Docker metadata, container OS/language packages,
-and the expanded language probes.
+`cmdb-rpc` memory, and adds a configurable Compose memory cap via
+`CMDB_MEM_LIMIT`, and v0.8.4 adds active/actionable vulnerability counts to the
+Containers page (click to open the filtered Vulnerabilities view), all with no
+schema change. Update host agents to the v0.8.4 build to collect structured
+Docker metadata, container OS/language packages, and the expanded language
+probes.
 
 v0.7.3 did not change the schema; a v0.7.0, v0.7.1, or v0.7.2 database opens
 without migration. v0.7.0 migrated the schema from version 4 to version 5. It
@@ -192,7 +195,7 @@ For future releases:
 
 ```bash
 # Stop any running instance, then install the new package over the old one.
-sudo apt install ./cmdb-lite_0.8.3_amd64.deb
+sudo apt install ./cmdb-lite_0.8.4_amd64.deb
 ```
 
 `apt` replaces `/usr/bin/cmdb`, `/usr/bin/cmdb-server`, `/usr/bin/cmdb-rpc`, and
@@ -218,7 +221,7 @@ dpkg -s cmdb-lite | grep '^Version:'
 ## Fedora / RHEL (`.rpm`)
 
 ```bash
-sudo dnf upgrade ./cmdb-lite-0.8.3-1.x86_64.rpm
+sudo dnf upgrade ./cmdb-lite-0.8.4-1.x86_64.rpm
 ```
 
 or, if the RPM is in a repository:
@@ -244,8 +247,8 @@ The portable archive contains `cmdb`, `cmdb-server`, `cmdb-rpc`, and the server
 web assets. Keep the old binaries until the new ones start successfully:
 
 ```bash
-tar -xzf cmdb-lite-0.8.3-linux-x86_64.tar.gz
-./cmdb-lite-0.8.3-linux-x86_64/bin/cmdb
+tar -xzf cmdb-lite-0.8.4-linux-x86_64.tar.gz
+./cmdb-lite-0.8.4-linux-x86_64/bin/cmdb
 ```
 
 The database is opened from the path you choose in the application or from the
@@ -302,7 +305,7 @@ executable does not store the database next to itself.
 ## Windows MSI
 
 ```powershell
-msiexec /i .\cmdb-lite-0.8.3-windows-x64.msi
+msiexec /i .\cmdb-lite-0.8.4-windows-x64.msi
 ```
 
 The per-machine MSI upgrades the installed executable and Start Menu shortcut.
@@ -312,7 +315,7 @@ required.
 To uninstall:
 
 ```powershell
-msiexec /x .\cmdb-lite-0.8.3-windows-x64.msi
+msiexec /x .\cmdb-lite-0.8.4-windows-x64.msi
 ```
 
 Uninstalling removes the application only. Back up your database first if you

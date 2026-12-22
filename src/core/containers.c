@@ -839,6 +839,81 @@ static void container_fill_row(sqlite3_stmt *stmt, cmdb_container_t *item) {
   item->app_count = (size_t)sqlite3_column_int64(stmt, 35);
 }
 
+static int container_load_match_counts(cmdb_db_t *db,
+                                      cmdb_container_t *items, size_t count,
+                                      cmdb_error_t *err) {
+  cmdb_strbuf_t sql;
+  sqlite3_stmt *stmt = NULL;
+  size_t i;
+  int rc;
+
+  if (count == 0) {
+    return 0;
+  }
+  cmdb_strbuf_init(&sql);
+  cmdb_strbuf_append(
+    &sql,
+    "SELECT m.agent_id, m.app_key, m.status FROM cve_matches m "
+    "WHERE m.active = 1 AND m.app_key LIKE 'docker:%' AND m.agent_id IN (");
+  for (i = 0; i < count; i++) {
+    cmdb_strbuf_append(&sql, i == 0 ? "?" : ",?");
+  }
+  cmdb_strbuf_append(&sql, ");");
+  if (sql.data == NULL) {
+    cmdb_error_set(err, CMDB_ERR_INTERNAL,
+                   "Cannot allocate container match count query");
+    cmdb_strbuf_free(&sql);
+    return -1;
+  }
+  if (sqlite3_prepare_v2(cmdb_db_sqlite(db), sql.data, -1, &stmt, NULL) !=
+      SQLITE_OK) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot prepare container match counts");
+    cmdb_strbuf_free(&sql);
+    return -1;
+  }
+  for (i = 0; i < count; i++) {
+    sqlite3_bind_text(stmt, (int)i + 1, items[i].agent_id, -1,
+                      SQLITE_TRANSIENT);
+  }
+  while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+    const char *agent_id = (const char *)sqlite3_column_text(stmt, 0);
+    const char *app_key = (const char *)sqlite3_column_text(stmt, 1);
+    const char *status = (const char *)sqlite3_column_text(stmt, 2);
+    const char *name;
+    const char *end;
+    size_t name_len;
+
+    if (agent_id == NULL || app_key == NULL || status == NULL ||
+        strncmp(app_key, "docker:", 7) != 0) {
+      continue;
+    }
+    name = app_key + 7;
+    end = strchr(name, ':');
+    name_len = end != NULL ? (size_t)(end - name) : strlen(name);
+    for (i = 0; i < count; i++) {
+      if (strcmp(items[i].agent_id, agent_id) == 0 &&
+          strlen(items[i].container_name) == name_len &&
+          strncmp(items[i].container_name, name, name_len) == 0) {
+        items[i].match_count++;
+        if (strcmp(status, "open") == 0 ||
+            strcmp(status, "acknowledged") == 0) {
+          items[i].actionable_match_count++;
+        }
+        break;
+      }
+    }
+  }
+  sqlite3_finalize(stmt);
+  cmdb_strbuf_free(&sql);
+  if (rc != SQLITE_DONE) {
+    cmdb_error_set(err, CMDB_ERR_DATABASE,
+                   "Cannot read container match counts");
+    return -1;
+  }
+  return 0;
+}
+
 int cmdb_container_list(cmdb_db_t *db, const cmdb_container_filter_t *filter,
                         cmdb_container_t **out, size_t *count, size_t *total,
                         cmdb_error_t *err) {
@@ -937,6 +1012,10 @@ int cmdb_container_list(cmdb_db_t *db, const cmdb_container_filter_t *filter,
   if (rc != SQLITE_DONE) {
     free(items);
     cmdb_error_set(err, CMDB_ERR_DATABASE, "Cannot read containers");
+    return -1;
+  }
+  if (container_load_match_counts(db, items, used, err) != 0) {
+    free(items);
     return -1;
   }
   {

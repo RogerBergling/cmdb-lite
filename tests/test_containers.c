@@ -4,6 +4,7 @@
 #include "cmdb/agents.h"
 #include "cmdb/ci.h"
 #include "cmdb/containers.h"
+#include "cmdb/cve.h"
 #include "cmdb/sbom.h"
 #include "cmdb/schema.h"
 #include "cmdb/types.h"
@@ -91,6 +92,7 @@ static const cmdb_artifact_t *artifacts_find(const cmdb_artifact_t *items,
 void test_containers(void) {
   char *dir = test_temp_dir();
   char path[4096];
+  char feed_path[4096];
   char schema[32];
   cmdb_db_t *db;
   cmdb_error_t err;
@@ -171,6 +173,56 @@ void test_containers(void) {
                                     CMDB_AGENT_RETENTION_REPORTS, &report,
                                     &err) == 0, err.message);
 
+  test_path(feed_path, sizeof(feed_path), dir, "containers-cve.ndjson");
+  {
+    FILE *feed = fopen(feed_path, "wb");
+    TEST_ASSERT(feed != NULL);
+    if (feed != NULL) {
+      TEST_ASSERT(fprintf(
+        feed,
+        "{\"type\":\"meta\",\"source_id\":\"nvd-cpe\","
+        "\"name\":\"Container test\",\"kind\":\"nvd-cpe\","
+        "\"url\":\"https://example.test/feed\",\"status\":\"ok\","
+        "\"error\":\"\",\"synced_at\":\"2026-12-22T10:00:00Z\","
+        "\"advisory_count\":1,\"match_count\":3,\"duration_ms\":1}\n"
+        "{\"type\":\"advisory\",\"cve_id\":\"CVE-2026-9101\","
+        "\"title\":\"Container vulnerability\","
+        "\"description\":\"Test container package match.\","
+        "\"severity\":\"high\",\"cvss_score\":7.5,"
+        "\"cvss_vector\":\"\",\"published\":\"2026-01-01T00:00:00Z\","
+        "\"modified\":\"\",\"kev\":false,\"epss\":0.1,"
+        "\"references\":[],\"source_id\":\"nvd-cpe\"}\n"
+        "{\"type\":\"match\",\"cve_id\":\"CVE-2026-9101\","
+        "\"agent_id\":\"%s\",\"app_key\":\"docker:web\","
+        "\"package_name\":\"ubuntu (web)\","
+        "\"package_version\":\"24.04\",\"package_source\":\"docker\","
+        "\"fixed_version\":\"\",\"confidence\":\"high\","
+        "\"source_id\":\"nvd-cpe\"}\n"
+        "{\"type\":\"match\",\"cve_id\":\"CVE-2026-9101\","
+        "\"agent_id\":\"%s\","
+        "\"app_key\":\"docker:web:deb:openssl:amd64\","
+        "\"package_name\":\"openssl\",\"package_version\":\"3.0.2\","
+        "\"package_source\":\"deb\",\"fixed_version\":\"3.0.3\","
+        "\"confidence\":\"high\",\"source_id\":\"nvd-cpe\"}\n"
+        "{\"type\":\"match\",\"cve_id\":\"CVE-2026-9101\","
+        "\"agent_id\":\"%s\","
+        "\"app_key\":\"docker:web2:deb:openssl:amd64\","
+        "\"package_name\":\"openssl\",\"package_version\":\"3.0.2\","
+        "\"package_source\":\"deb\",\"fixed_version\":\"3.0.3\","
+        "\"confidence\":\"high\",\"source_id\":\"nvd-cpe\"}\n",
+        agent_id, agent_id, agent_id) > 0);
+      TEST_ASSERT(fclose(feed) == 0);
+    }
+  }
+  cmdb_error_clear(&err);
+  TEST_ASSERT_MSG(cmdb_cve_import_file(db, feed_path, &err) == 0, err.message);
+  TEST_ASSERT_MSG(cmdb_db_exec(
+                    db,
+                    "UPDATE cve_matches SET status = 'vendor_wont_fix' "
+                    "WHERE app_key = 'docker:web';",
+                    &err) == 0,
+                  err.message);
+
   memset(&filter, 0, sizeof(filter));
   TEST_ASSERT_MSG(cmdb_container_list(db, &filter, &containers, &count,
                                       &total, &err) == 0, err.message);
@@ -194,11 +246,14 @@ void test_containers(void) {
     TEST_ASSERT(strstr(container->labels_json, "com.docker.compose.project") !=
                 NULL);
     TEST_ASSERT(container->app_count == 2);
+    TEST_ASSERT(container->match_count == 2);
+    TEST_ASSERT(container->actionable_match_count == 1);
     (void)cmdb_str_copy(container_pk, sizeof(container_pk), container->id);
     TEST_ASSERT(container->removed_at[0] == '\0');
   }
   cmdb_containers_free(containers);
   containers = NULL;
+  (void)remove(feed_path);
 
   TEST_ASSERT_MSG(cmdb_container_events(db, container_pk, &events,
                                         &event_count, &err) == 0,

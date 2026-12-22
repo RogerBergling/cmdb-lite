@@ -9,7 +9,7 @@ For a single linear install walkthrough, start with
 [`installation.md`](installation.md). This document is the detailed reference for
 the server-specific parts.
 
-> **Status:** v0.8.3 ships server-only DEB/RPM/TGZ packages and a server-only
+> **Status:** v0.8.4 ships server-only DEB/RPM/TGZ packages and a server-only
 > container image, with hardened startup, `/healthz` and `/readyz`, graceful
 > shutdown, admin-only encrypted online backup/restore endpoints, and bundled
 > downloadable Linux/Windows agent archives.
@@ -57,10 +57,10 @@ GTK/WebKit dependencies:
 
 ```bash
 # Debian/Ubuntu
-sudo apt install ./cmdb-lite-server_0.8.3_amd64.deb
+sudo apt install ./cmdb-lite-server_0.8.4_amd64.deb
 
 # Fedora
-sudo dnf install ./cmdb-lite-server-0.8.3-*.rpm
+sudo dnf install ./cmdb-lite-server-0.8.4-*.rpm
 ```
 
 Check the installed server build with:
@@ -579,9 +579,11 @@ added `cve_posture_history` and `cve_vex_statements`; v0.8.0 added schema v15
 first-class container/artifact records, online backup/restore, and in-app agent
 downloads, v0.8.1 added `cmdb-rpc` child restart/reopen recovery, v0.8.2
 chunked CVE feed imports and prioritized interactive RPC calls between chunks,
-and v0.8.3 paginates/summarizes vulnerability lists and uses lightweight
-vendor-status and history queries so large match sets stay within `cmdb-rpc`
-memory, with no schema change. Upgrade agents for
+v0.8.3 paginates/summarizes vulnerability lists, uses lightweight vendor-status
+and history queries so large match sets stay within `cmdb-rpc` memory, and adds
+a configurable Compose memory cap (`CMDB_MEM_LIMIT`), and v0.8.4 adds
+active/actionable vulnerability counts to the Containers page, with no schema
+change. Upgrade agents for
 Flatpak/Snap, per-user Windows, optional Docker container/image/package-scan and
 running-container language coverage (including virtualenvs/Go/Maven/.NET/Rust
 manifest probes), and CI-linked SBOM imports. Restarting the server invalidates

@@ -5329,6 +5329,9 @@ static cJSON *container_to_json(const cmdb_container_t *item) {
     cJSON_AddItemToObject(obj, "labels", labels);
   }
   cJSON_AddNumberToObject(obj, "app_count", (double)item->app_count);
+  cJSON_AddNumberToObject(obj, "match_count", (double)item->match_count);
+  cJSON_AddNumberToObject(obj, "actionable_match_count",
+                          (double)item->actionable_match_count);
   cJSON_AddStringToObject(obj, "first_seen_at", item->first_seen_at);
   cJSON_AddStringToObject(obj, "last_seen_at", item->last_seen_at);
   cJSON_AddStringToObject(obj, "removed_at", item->removed_at);

@@ -5,7 +5,7 @@ if(POLICY CMP0135)
 endif()
 
 project(cmdb-lite
-  VERSION 0.8.3
+  VERSION 0.8.4
   DESCRIPTION "Local-first encrypted Configuration Management Database"
   LANGUAGES C)
 

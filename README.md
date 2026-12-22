@@ -2,12 +2,12 @@
 
 > **Live demos and hosted apps:** <https://blog.bergling.net/apps/>
 
-**Project facts (2026-12-22):** version **0.8.3** · C17/CMake + Go server/agent, SQLCipher and Argon2id · CTest and Go tests · MIT licensed.
+**Project facts (2026-12-22):** version **0.8.4** · C17/CMake + Go server/agent, SQLCipher and Argon2id · CTest and Go tests · MIT licensed.
 
 A local-first, encrypted Configuration Management Database (CMDB) for Linux and
 Windows.
 
-> **Status: v0.8.3.** The repository contains the C17 core,
+> **Status: v0.8.4.** The repository contains the C17 core,
 > SQLCipher storage layer, Argon2id key derivation, CI categories/types/custom
 > fields, impact-aware typed relationships, seeded infrastructure services,
 > CSV/TSV import, dependency graph builder, `.drawio` export, an embedded
@@ -28,13 +28,16 @@ Windows.
 > check is still recommended.
 
 > **Security note:** the 2026-11-25 audit's MFA-reset fix is included in the
-> v0.8.3 packages.
+> v0.8.4 packages.
 >
-> **Release status:** v0.8.3 is the latest published release. It fixes
+> **Release status:** v0.8.4 is the latest published release. It adds active
+> and actionable vulnerability counts to the **Containers** page, with
+> one-click navigation to the matching Vulnerabilities view. v0.8.3 fixed
 > out-of-memory crashes in `cmdb-rpc` when large vulnerability feeds produce
-> tens of thousands of matches: vulnerability APIs are now paginated and
+> tens of thousands of matches: vulnerability APIs are paginated and
 > summarized, Ubuntu vendor-status sync and posture history use lightweight
-> queries, and report exports are bounded. v0.8.2 split large CVE feed imports
+> queries, report exports are bounded, and the Compose memory cap is
+> configurable via `CMDB_MEM_LIMIT` (default `8g`). v0.8.2 split large CVE feed imports
 > into bounded NDJSON chunks and let interactive login, page, and API requests
 > take priority over background sync RPC calls between chunks, so the server
 > stays reachable while vulnerability feeds load. v0.8.1 added
@@ -186,7 +189,7 @@ bar after opening a database or connecting to a server. For example, a local
 Debug build shows:
 
 ```text
-v0.8.3 · build 1234 · commit abc123def456 · 2026-11-11T21:05:48Z · Linux/x86_64 · Debug
+v0.8.4 · build 1234 · commit abc123def456 · 2026-11-11T21:05:48Z · Linux/x86_64 · Debug
 ```
 
 The server exposes the same information:
@@ -251,24 +254,24 @@ latest release from:
 
 <https://github.com/RogerBergling/cmdb-lite/releases/latest>
 
-Release assets (the latest published release is v0.8.3; substitute the version
+Release assets (the latest published release is v0.8.4; substitute the version
 you download):
 
 | Platform | Files |
 |---|---|
-| Debian/Ubuntu | `cmdb-lite_0.8.3_amd64.deb` |
-| Fedora (RHEL untested) | `cmdb-lite-0.8.3-*.rpm` |
-| Portable Linux | `cmdb-lite-0.8.3-linux-x86_64.tar.gz` |
+| Debian/Ubuntu | `cmdb-lite_0.8.4_amd64.deb` |
+| Fedora (RHEL untested) | `cmdb-lite-0.8.4-*.rpm` |
+| Portable Linux | `cmdb-lite-0.8.4-linux-x86_64.tar.gz` |
 | Flatpak (Linux) | `cmdb-lite.flatpak` |
 | Windows portable | `cmdb-lite-windows-x64.zip` |
-| Windows installer | `cmdb-lite-0.8.3-windows-x64.msi` |
-| Server-only DEB (v0.7.0+) | `cmdb-lite-server_0.8.3_amd64.deb` |
-| Server-only RPM (v0.7.0+) | `cmdb-lite-server-0.8.3-*.rpm` |
-| Server-only tarball (v0.7.0+) | `cmdb-lite-server-0.8.3-linux-x86_64.tar.gz` |
-| Agent DEB (v0.7.0+) | `cmdb-lite-agent_0.8.3_amd64.deb` |
-| Agent RPM (v0.7.0+) | `cmdb-lite-agent-0.8.3-*.rpm` |
-| Agent Linux tarball (v0.7.0+) | `cmdb-lite-agent-0.8.3-linux-x86_64.tar.gz` |
-| Agent Windows ZIP/MSI (v0.7.0+) | `cmdb-lite-agent-0.8.3-windows-x64.zip`, `cmdb-lite-agent-0.8.3-windows-x64.msi` |
+| Windows installer | `cmdb-lite-0.8.4-windows-x64.msi` |
+| Server-only DEB (v0.7.0+) | `cmdb-lite-server_0.8.4_amd64.deb` |
+| Server-only RPM (v0.7.0+) | `cmdb-lite-server-0.8.4-*.rpm` |
+| Server-only tarball (v0.7.0+) | `cmdb-lite-server-0.8.4-linux-x86_64.tar.gz` |
+| Agent DEB (v0.7.0+) | `cmdb-lite-agent_0.8.4_amd64.deb` |
+| Agent RPM (v0.7.0+) | `cmdb-lite-agent-0.8.4-*.rpm` |
+| Agent Linux tarball (v0.7.0+) | `cmdb-lite-agent-0.8.4-linux-x86_64.tar.gz` |
+| Agent Windows ZIP/MSI (v0.7.0+) | `cmdb-lite-agent-0.8.4-windows-x64.zip`, `cmdb-lite-agent-0.8.4-windows-x64.msi` |
 | Agent DEB installer | `install-agent.sh` |
 | Checksums | `SHA256SUMS` |
 
@@ -310,7 +313,7 @@ Install the dependencies first, then the package:
 ```bash
 sudo apt update
 sudo apt install -y libgtk-3-0t64 libwebkit2gtk-4.1-0 libssl3t64
-sudo apt install ./cmdb-lite_0.8.3_amd64.deb
+sudo apt install ./cmdb-lite_0.8.4_amd64.deb
 cmdb
 ```
 
@@ -325,7 +328,7 @@ Flatpak or build from source. The Flatpak is the fully self-contained option.
 Install with `dnf` so dependencies are resolved automatically:
 
 ```bash
-sudo dnf install ./cmdb-lite-0.8.3-*.rpm
+sudo dnf install ./cmdb-lite-0.8.4-*.rpm
 cmdb
 ```
 
@@ -351,21 +354,21 @@ SmartScreen warning.
 **MSI installer**
 
 ```powershell
-msiexec /i .\cmdb-lite-0.8.3-windows-x64.msi
+msiexec /i .\cmdb-lite-0.8.4-windows-x64.msi
 ```
 
 The MSI is per-machine, requires administrator elevation, and creates a Start
 Menu shortcut. Uninstall with:
 
 ```powershell
-msiexec /x .\cmdb-lite-0.8.3-windows-x64.msi
+msiexec /x .\cmdb-lite-0.8.4-windows-x64.msi
 ```
 
 ### Portable Linux tarball
 
 ```bash
-tar -xzf cmdb-lite-0.8.3-linux-x86_64.tar.gz
-./cmdb-lite-0.8.3-linux-x86_64/bin/cmdb
+tar -xzf cmdb-lite-0.8.4-linux-x86_64.tar.gz
+./cmdb-lite-0.8.4-linux-x86_64/bin/cmdb
 ```
 
 The ELF requires GTK3, WebKitGTK 4.1, expat, and the system OpenSSL 3
@@ -649,10 +652,10 @@ backup is created first and its path is shown after opening.
 
 ```bash
 # Debian/Ubuntu
-sudo apt install ./cmdb-lite_0.8.3_amd64.deb
+sudo apt install ./cmdb-lite_0.8.4_amd64.deb
 
 # Fedora
-sudo dnf upgrade ./cmdb-lite-0.8.3-*.rpm
+sudo dnf upgrade ./cmdb-lite-0.8.4-*.rpm
 ```
 
 On Windows, install the new MSI or replace the portable executable and open the
@@ -742,9 +745,10 @@ password vault instead.
   added/updated/removed event history. Imported CycloneDX/SPDX SBOMs are
   tracked as first-class `artifacts` records with format/spec version,
   content checksum, component/skipped counts, CI link, import count, and import
-  history. The **Containers** tab supports search/state/removed filters, owner
-  CI assignment, and inline history; **Imported artifacts** appears in the
-  Vulnerabilities tab.
+  history. The **Containers** tab supports search/state/removed filters, active
+  and actionable vulnerability counts (clicking opens the filtered
+  Vulnerabilities view), owner CI assignment, and inline history; **Imported
+  artifacts** appears in the Vulnerabilities tab.
 - **Online server backup and restore**: administrator-only **Backup** downloads
   a consistent encrypted `.zip` (`.cmdb` + `.meta`) using SQLite's online
   backup API; **Restore** validates and atomically replaces the live database
@@ -1174,7 +1178,7 @@ Operations:
   archives from the **Applications** tab; the image includes them under
   `/opt/cmdb/agent/`.
 - Pin an immutable image tag or digest in production. `main`/`edge` track the
-  default branch; `0.8.3`, `0.8`, and `latest` are release tags.
+  default branch; `0.8.4`, `0.8`, and `latest` are release tags.
 - The image is public and contains no secrets; the database passphrase is
   supplied at runtime through the secret file.
 - The packaged Compose file caps the container at `CMDB_MEM_LIMIT` (default
@@ -1200,10 +1204,10 @@ assets, a systemd unit, documentation, and a sample environment file.
 
 ```bash
 # Debian/Ubuntu
-sudo apt install ./cmdb-lite-server_0.8.3_amd64.deb
+sudo apt install ./cmdb-lite-server_0.8.4_amd64.deb
 
 # Fedora
-sudo dnf install ./cmdb-lite-server-0.8.3-*.rpm
+sudo dnf install ./cmdb-lite-server-0.8.4-*.rpm
 
 # Create the root-only passphrase file from the example, then edit it.
 sudo install -d -o root -g root -m 0700 /etc/cmdb-lite
@@ -1264,8 +1268,8 @@ panel is administrator-only and is hidden when the directory is empty.
 **Linux**
 
 ```bash
-sudo apt install ./cmdb-lite-agent_0.8.3_amd64.deb
-# or: sudo dnf install ./cmdb-lite-agent-0.8.3-*.rpm
+sudo apt install ./cmdb-lite-agent_0.8.4_amd64.deb
+# or: sudo dnf install ./cmdb-lite-agent-0.8.4-*.rpm
 sudo cmdb-agent enroll \
   --server https://cmdb.example.internal \
   --token <one-time-token>
@@ -1287,7 +1291,7 @@ It verifies the release DEB against `SHA256SUMS`, installs it, and runs
 **Windows**
 
 ```powershell
-msiexec /i .\cmdb-lite-agent-0.8.3-windows-x64.msi
+msiexec /i .\cmdb-lite-agent-0.8.4-windows-x64.msi
 & "C:\Program Files\cmdb-lite-agent\cmdb-agent.exe" enroll `
   --server https://cmdb.example.internal `
   --token <one-time-token>
@@ -1339,7 +1343,7 @@ For automated Windows deployment, the MSI accepts public `SERVER_URL` and
 `ENROLLMENT_TOKEN` properties:
 
 ```powershell
-msiexec /i .\cmdb-lite-agent-0.8.3-windows-x64.msi /qn `
+msiexec /i .\cmdb-lite-agent-0.8.4-windows-x64.msi /qn `
   SERVER_URL="https://cmdb.example.internal" `
   ENROLLMENT_TOKEN="<one-time-token>"
 ```
@@ -2064,7 +2068,7 @@ It installs the static vcpkg dependencies, builds, tests, and creates:
 
 ```text
 dist\cmdb-lite-windows-x64.zip
-dist\cmdb-lite-0.8.3-windows-x64.msi
+dist\cmdb-lite-0.8.4-windows-x64.msi
 dist\cmdb-lite-windows-x64\bin\cmdb.exe
 ```
 
@@ -2564,8 +2568,12 @@ is still needed before a public or enterprise production rollout.
       scheduling so logins and API calls stay responsive during syncs; verify
       all assets and `SHA256SUMS`.
 - [x] Publish v0.8.3 with paginated/summarized vulnerability APIs, lightweight
-      vendor-status and history queries, and bounded report exports to prevent
-      `cmdb-rpc` OOM on large match sets; verify all assets and `SHA256SUMS`.
+      vendor-status and history queries, bounded report exports to prevent
+      `cmdb-rpc` OOM on large match sets, and configurable Compose memory limit
+      (`CMDB_MEM_LIMIT`, default `8g`); verify all assets and `SHA256SUMS`.
+- [x] Publish v0.8.4 with Containers vulnerability count/actionable column and
+      one-click filtered vulnerability navigation; verify all assets and
+      `SHA256SUMS`.
 - [x] Signing and SBOMs are not required by the rollout decision. Windows
       artifacts are unsigned and may trigger SmartScreen.
 - [ ] Pin the vcpkg baseline and GitHub Actions SHAs for reproducible builds.
@@ -2666,7 +2674,7 @@ is still needed before a public or enterprise production rollout.
 
 There is no formal long-term support policy yet. The repository is validated on
 the CI platforms listed above, and only the latest release should be considered
-tested. Server mode is v0.8.3 code and is built/tested on Linux x86_64;
+tested. Server mode is v0.8.4 code and is built/tested on Linux x86_64;
 Windows server support is not implemented. Before production use, define:
 
 - which versions receive security fixes;
