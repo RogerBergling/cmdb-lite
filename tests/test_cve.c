@@ -2511,6 +2511,390 @@ static void test_cve_chunked_product_stale(const char *dir) {
   test_cleanup_db(dir, "cve-chunked-product.cmdb");
 }
 
+static const cmdb_cve_match_group_t *cve_find_group(
+  const cmdb_cve_match_group_t *items, size_t count, const char *cve_id) {
+  size_t i;
+
+  for (i = 0; i < count; i++) {
+    if (strcmp(items[i].cve_id, cve_id) == 0) {
+      return &items[i];
+    }
+  }
+  return NULL;
+}
+
+static int cve_group_has_host(const cmdb_cve_match_group_t *group,
+                              const char *host) {
+  size_t i;
+
+  for (i = 0; i < group->host_stored; i++) {
+    if (strcmp(group->hosts[i], host) == 0) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void test_cve_match_query_summary_groups(const char *dir) {
+  const char *cves[] = {
+    "CVE-2024-3001", "CVE-2024-3002", "CVE-2024-3003"
+  };
+  static const char *stamp = "2026-12-21T10:00:00Z";
+  char db_path[4096];
+  char linked_feed[4096];
+  char unlinked_feed[4096];
+  char linked_ci[37];
+  char linked_agent_id[37];
+  char unlinked_agent_id[37];
+  char match_id[37] = "";
+  cmdb_db_t *db;
+  cmdb_error_t err;
+  cmdb_agent_t linked_agent;
+  cmdb_agent_t unlinked_agent;
+  cmdb_agent_app_t app;
+  cmdb_cve_match_t *matches = NULL;
+  size_t match_count = 0;
+  cmdb_cve_match_filter_t filter;
+  size_t total = 0;
+  cmdb_cve_match_summary_t summary;
+  cmdb_cve_match_group_t *groups = NULL;
+  size_t group_count = 0;
+  size_t group_total = 0;
+  const cmdb_cve_match_group_t *group;
+  const cmdb_cve_match_t *match;
+  size_t i;
+
+  db = test_create_db(dir, "cve-query.cmdb", db_path, sizeof(db_path));
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT(cve_create_ci(db, "Linux Server", "Query Server",
+                            linked_ci) == 0);
+  cve_make_app(&app, "deb:openssl:amd64", "openssl", "3.0.2-0ubuntu1.14",
+               "deb");
+  TEST_ASSERT(cve_create_agent(db, "query-host", "machine-query",
+                               "Ubuntu 24.04.1 LTS", "24.04", &app, 1,
+                               &linked_agent) == 0);
+  (void)cmdb_str_copy(linked_agent_id, sizeof(linked_agent_id),
+                      linked_agent.id);
+  TEST_ASSERT(cmdb_agent_link_ci(db, linked_agent_id, linked_ci, &err) == 0);
+  TEST_ASSERT(cve_create_agent(db, "unlinked-host", "machine-unlinked",
+                               "Ubuntu 24.04.1 LTS", "24.04", &app, 1,
+                               &unlinked_agent) == 0);
+  (void)cmdb_str_copy(unlinked_agent_id, sizeof(unlinked_agent_id),
+                      unlinked_agent.id);
+
+  test_path(linked_feed, sizeof(linked_feed), dir, "query-linked.ndjson");
+  test_path(unlinked_feed, sizeof(unlinked_feed), dir,
+            "query-unlinked.ndjson");
+  TEST_ASSERT(cve_write_chunk_feed(linked_feed, 0, NULL, 0, cves, 3,
+                                   linked_agent_id, cves, 3) == 0);
+  TEST_ASSERT(cve_write_chunk_feed(unlinked_feed, 0, NULL, 0, cves, 3,
+                                   unlinked_agent_id, cves, 3) == 0);
+  cmdb_error_clear(&err);
+  TEST_ASSERT_MSG(cmdb_cve_import_file_ex(db, linked_feed, 0, stamp, NULL,
+                                          &err) == 0,
+                  err.message);
+  cmdb_error_clear(&err);
+  TEST_ASSERT_MSG(cmdb_cve_import_file_ex(db, unlinked_feed, 0, stamp, NULL,
+                                          &err) == 0,
+                  err.message);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 6);
+  match = cve_find_match(matches, match_count, "CVE-2024-3003",
+                         "Query Server");
+  TEST_ASSERT(match != NULL);
+  if (match != NULL) {
+    (void)cmdb_str_copy(match_id, sizeof(match_id), match->id);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+  TEST_ASSERT(match_id[0] != '\0');
+  TEST_ASSERT(cmdb_cve_match_set_status(db, match_id, "acknowledged",
+                                        "Triaged", &err) == 0);
+
+  memset(&filter, 0, sizeof(filter));
+  filter.limit = 2;
+  filter.offset = 0;
+  TEST_ASSERT(cmdb_cve_matches_query(db, &filter, &matches, &match_count,
+                                     &total, &err) == 0);
+  TEST_ASSERT(match_count == 2 && total == 6);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  memset(&filter, 0, sizeof(filter));
+  filter.limit = 2;
+  filter.offset = 4;
+  TEST_ASSERT(cmdb_cve_matches_query(db, &filter, &matches, &match_count,
+                                     &total, &err) == 0);
+  TEST_ASSERT(match_count == 2 && total == 6);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  memset(&filter, 0, sizeof(filter));
+  filter.cve_id = "CVE-2024-3002";
+  filter.limit = 10;
+  TEST_ASSERT(cmdb_cve_matches_query(db, &filter, &matches, &match_count,
+                                     &total, &err) == 0);
+  TEST_ASSERT(match_count == 2 && total == 2);
+  for (i = 0; i < match_count; i++) {
+    TEST_ASSERT(strcmp(matches[i].cve_id, "CVE-2024-3002") == 0);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  memset(&filter, 0, sizeof(filter));
+  filter.ci_id = linked_ci;
+  filter.limit = 10;
+  TEST_ASSERT_MSG(cmdb_cve_matches_query(db, &filter, &matches, &match_count,
+                                     &total, &err) == 0, err.message);
+  TEST_ASSERT(match_count == 3 && total == 3);
+  for (i = 0; i < match_count; i++) {
+    TEST_ASSERT(strcmp(matches[i].ci_name, "Query Server") == 0);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  memset(&filter, 0, sizeof(filter));
+  filter.unlinked = 1;
+  filter.limit = 10;
+  TEST_ASSERT(cmdb_cve_matches_query(db, &filter, &matches, &match_count,
+                                     &total, &err) == 0);
+  TEST_ASSERT(match_count == 3 && total == 3);
+  for (i = 0; i < match_count; i++) {
+    TEST_ASSERT(matches[i].ci_id[0] == '\0');
+    TEST_ASSERT(strcmp(matches[i].agent_display_name, "unlinked-host") == 0);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  memset(&filter, 0, sizeof(filter));
+  filter.severity = "HIGH";
+  filter.limit = 10;
+  TEST_ASSERT(cmdb_cve_matches_query(db, &filter, &matches, &match_count,
+                                     &total, &err) == 0);
+  TEST_ASSERT(match_count == 6 && total == 6);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  memset(&filter, 0, sizeof(filter));
+  filter.severity = "medium";
+  filter.limit = 10;
+  TEST_ASSERT(cmdb_cve_matches_query(db, &filter, &matches, &match_count,
+                                     &total, &err) == 0);
+  TEST_ASSERT(match_count == 0 && total == 0);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  memset(&filter, 0, sizeof(filter));
+  filter.status = "acknowledged";
+  filter.limit = 10;
+  TEST_ASSERT(cmdb_cve_matches_query(db, &filter, &matches, &match_count,
+                                     &total, &err) == 0);
+  TEST_ASSERT(match_count == 1 && total == 1);
+  if (match_count == 1) {
+    TEST_ASSERT(strcmp(matches[0].cve_id, "CVE-2024-3003") == 0);
+    TEST_ASSERT(strcmp(matches[0].id, match_id) == 0);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  memset(&filter, 0, sizeof(filter));
+  filter.query = "unlinked-host";
+  filter.limit = 10;
+  TEST_ASSERT_MSG(cmdb_cve_matches_query(db, &filter, &matches, &match_count,
+                                         &total, &err) == 0, err.message);
+  TEST_ASSERT(match_count == 3 && total == 3);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  memset(&filter, 0, sizeof(filter));
+  filter.query = "3002";
+  filter.limit = 10;
+  TEST_ASSERT(cmdb_cve_matches_query(db, &filter, &matches, &match_count,
+                                     &total, &err) == 0);
+  TEST_ASSERT(match_count == 2 && total == 2);
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  memset(&filter, 0, sizeof(filter));
+  TEST_ASSERT(cmdb_cve_matches_summary(db, &filter, &summary, &err) == 0);
+  TEST_ASSERT(summary.active_matches == 6);
+  TEST_ASSERT(summary.kev_matches == 0);
+  TEST_ASSERT(summary.unlinked_matches == 3);
+  TEST_ASSERT(summary.filtered_total == 6);
+  TEST_ASSERT(summary.by_ci_count == 2);
+  for (i = 0; i < summary.by_ci_count; i++) {
+    TEST_ASSERT(summary.by_ci[i].match_count == 3);
+  }
+  cmdb_cve_matches_summary_free(&summary);
+
+  memset(&filter, 0, sizeof(filter));
+  filter.query = "3002";
+  TEST_ASSERT(cmdb_cve_matches_summary(db, &filter, &summary, &err) == 0);
+  TEST_ASSERT(summary.active_matches == 6);
+  TEST_ASSERT(summary.unlinked_matches == 3);
+  TEST_ASSERT(summary.filtered_total == 2);
+  TEST_ASSERT(summary.by_ci_count == 2);
+  for (i = 0; i < summary.by_ci_count; i++) {
+    TEST_ASSERT(summary.by_ci[i].match_count == 1);
+  }
+  cmdb_cve_matches_summary_free(&summary);
+
+  memset(&filter, 0, sizeof(filter));
+  filter.limit = 2;
+  filter.offset = 0;
+  TEST_ASSERT(cmdb_cve_match_groups(db, &filter, &groups, &group_count,
+                                    &group_total, &err) == 0);
+  TEST_ASSERT(group_total == 3 && group_count == 2);
+  group = cve_find_group(groups, group_count, "CVE-2024-3001");
+  TEST_ASSERT(group != NULL);
+  if (group != NULL) {
+    TEST_ASSERT(group->match_count == 2);
+    TEST_ASSERT(group->status_counts[0] == 2);
+    TEST_ASSERT(group->host_count == 2);
+    TEST_ASSERT(cve_group_has_host(group, "Query Server"));
+    TEST_ASSERT(cve_group_has_host(group, "unlinked-host"));
+    TEST_ASSERT(strcmp(group->top_status, "open") == 0);
+    TEST_ASSERT(strcmp(group->risk_band, "medium") == 0);
+  }
+  cmdb_cve_match_groups_free(groups);
+  groups = NULL;
+
+  memset(&filter, 0, sizeof(filter));
+  filter.limit = 2;
+  filter.offset = 2;
+  TEST_ASSERT(cmdb_cve_match_groups(db, &filter, &groups, &group_count,
+                                    &group_total, &err) == 0);
+  TEST_ASSERT(group_total == 3 && group_count == 1);
+  if (group_count == 1) {
+    TEST_ASSERT(strcmp(groups[0].cve_id, "CVE-2024-3003") == 0);
+  }
+  cmdb_cve_match_groups_free(groups);
+  groups = NULL;
+
+  memset(&filter, 0, sizeof(filter));
+  filter.status = "acknowledged";
+  filter.limit = 10;
+  TEST_ASSERT(cmdb_cve_match_groups(db, &filter, &groups, &group_count,
+                                    &group_total, &err) == 0);
+  TEST_ASSERT(group_total == 1 && group_count == 1);
+  if (group_count == 1) {
+    TEST_ASSERT(strcmp(groups[0].cve_id, "CVE-2024-3003") == 0);
+    TEST_ASSERT(groups[0].match_count == 1);
+    TEST_ASSERT(groups[0].status_counts[1] == 1);
+    TEST_ASSERT(groups[0].status_counts[0] == 0);
+    TEST_ASSERT(groups[0].host_count == 1);
+    TEST_ASSERT(cve_group_has_host(&groups[0], "Query Server"));
+  }
+  cmdb_cve_match_groups_free(groups);
+  groups = NULL;
+
+  (void)remove(linked_feed);
+  (void)remove(unlinked_feed);
+  cmdb_db_close(db);
+  test_cleanup_db(dir, "cve-query.cmdb");
+}
+
+static void test_cve_match_summary_product(const char *dir) {
+  static const char *stamp = "2026-12-21T10:00:00Z";
+  char db_path[4096];
+  char feed_path[4096];
+  char ci_id[37];
+  char match_id[37] = "";
+  cmdb_db_t *db;
+  cmdb_error_t err;
+  cmdb_cve_match_filter_t filter;
+  cmdb_cve_match_summary_t summary;
+  cmdb_cve_match_group_t *groups = NULL;
+  size_t group_count = 0;
+  size_t group_total = 0;
+  cmdb_cve_vendor_match_t *vendor_matches = NULL;
+  size_t vendor_count = 0;
+  cmdb_cve_match_t *matches = NULL;
+  size_t match_count = 0;
+
+  db = test_create_db(dir, "cve-query-product.cmdb", db_path,
+                      sizeof(db_path));
+  TEST_ASSERT(db != NULL);
+  if (db == NULL) {
+    return;
+  }
+  TEST_ASSERT(cve_create_ci(db, "Firewall", "Product Query", ci_id) == 0);
+  test_path(feed_path, sizeof(feed_path), dir, "query-product.ndjson");
+  TEST_ASSERT(cve_write_product_feed(feed_path, ci_id, 1, 0, "ok",
+                                     NULL) == 0);
+  cmdb_error_clear(&err);
+  TEST_ASSERT_MSG(cmdb_cve_import_file_ex(db, feed_path, 1, stamp, NULL,
+                                          &err) == 0,
+                  err.message);
+  TEST_ASSERT(cmdb_cve_matches_list(db, 0, &matches, &match_count, &err) ==
+              0);
+  TEST_ASSERT(match_count == 1);
+  if (match_count == 1) {
+    (void)cmdb_str_copy(match_id, sizeof(match_id), matches[0].id);
+  }
+  cmdb_cve_matches_free(matches);
+  matches = NULL;
+
+  memset(&filter, 0, sizeof(filter));
+  TEST_ASSERT(cmdb_cve_matches_summary(db, &filter, &summary, &err) == 0);
+  TEST_ASSERT(summary.active_matches == 1);
+  TEST_ASSERT(summary.kev_matches == 1);
+  TEST_ASSERT(summary.high_risk_matches == 1);
+  TEST_ASSERT(summary.unlinked_matches == 0);
+  TEST_ASSERT(summary.by_ci_count == 1);
+  if (summary.by_ci_count == 1) {
+    TEST_ASSERT(strcmp(summary.by_ci[0].ci_id, ci_id) == 0);
+    TEST_ASSERT(summary.by_ci[0].match_count == 1);
+  }
+  cmdb_cve_matches_summary_free(&summary);
+
+  memset(&filter, 0, sizeof(filter));
+  filter.limit = 10;
+  TEST_ASSERT(cmdb_cve_match_groups(db, &filter, &groups, &group_count,
+                                    &group_total, &err) == 0);
+  TEST_ASSERT(group_total == 1 && group_count == 1);
+  if (group_count == 1) {
+    TEST_ASSERT(strcmp(groups[0].cve_id, "CVE-2024-8888") == 0);
+    TEST_ASSERT(groups[0].match_count == 1);
+    TEST_ASSERT(groups[0].status_counts[0] == 1);
+    TEST_ASSERT(groups[0].host_count == 1);
+    TEST_ASSERT(cve_group_has_host(&groups[0], "Product Query"));
+    TEST_ASSERT(groups[0].top_risk_score >= 65);
+    TEST_ASSERT(strcmp(groups[0].top_risk_band, "high") == 0);
+  }
+  cmdb_cve_match_groups_free(groups);
+  groups = NULL;
+
+  TEST_ASSERT(cmdb_cve_vendor_matches_list(db, "nvd-cpe", &vendor_matches,
+                                           &vendor_count, &err) == 0);
+  TEST_ASSERT(vendor_count == 1);
+  if (vendor_count == 1) {
+    TEST_ASSERT(strcmp(vendor_matches[0].id, match_id) == 0);
+    TEST_ASSERT(strcmp(vendor_matches[0].cve_id, "CVE-2024-8888") == 0);
+    TEST_ASSERT(strcmp(vendor_matches[0].source_id, "nvd-cpe") == 0);
+    TEST_ASSERT(strcmp(vendor_matches[0].package_name, "edge_1000") == 0);
+  }
+  cmdb_cve_vendor_matches_free(vendor_matches);
+  vendor_matches = NULL;
+  TEST_ASSERT(cmdb_cve_vendor_matches_list(db, "ubuntu:", &vendor_matches,
+                                           &vendor_count, &err) == 0);
+  TEST_ASSERT(vendor_count == 0);
+  cmdb_cve_vendor_matches_free(vendor_matches);
+  vendor_matches = NULL;
+  cmdb_error_clear(&err);
+  TEST_ASSERT(cmdb_cve_vendor_matches_list(db, "", &vendor_matches,
+                                           &vendor_count, &err) != 0);
+  TEST_ASSERT(err.code == CMDB_ERR_INVALID_ARGUMENT);
+
+  (void)remove(feed_path);
+  cmdb_db_close(db);
+  test_cleanup_db(dir, "cve-query-product.cmdb");
+}
+
 void test_cve(void) {
   char *dir = test_temp_dir();
   char db_path[4096];
@@ -2995,5 +3379,7 @@ void test_cve(void) {
   test_cve_chunked_import(dir);
   test_cve_chunked_incremental_scope(dir);
   test_cve_chunked_product_stale(dir);
+  test_cve_match_query_summary_groups(dir);
+  test_cve_match_summary_product(dir);
   free(dir);
 }

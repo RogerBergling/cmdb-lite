@@ -213,9 +213,87 @@ int cmdb_cve_sources_list(cmdb_db_t *db, cmdb_cve_source_t **out,
                           size_t *count, cmdb_error_t *err);
 void cmdb_cve_sources_free(cmdb_cve_source_t *sources);
 
+typedef struct {
+  int include_inactive;
+  int unlinked;
+  const char *ci_id;
+  const char *cve_id;
+  const char *severity;
+  const char *status;
+  const char *query;
+  size_t limit;
+  size_t offset;
+} cmdb_cve_match_filter_t;
+
+typedef struct {
+  char ci_id[37];
+  size_t match_count;
+} cmdb_cve_ci_match_count_t;
+
+typedef struct {
+  size_t active_matches;
+  size_t kev_matches;
+  size_t unlinked_matches;
+  size_t high_risk_matches;
+  size_t filtered_total;
+  cmdb_cve_ci_match_count_t *by_ci;
+  size_t by_ci_count;
+} cmdb_cve_match_summary_t;
+
+typedef struct {
+  char cve_id[CMDB_CVE_ID_LEN];
+  char title[CMDB_CVE_TITLE_LEN];
+  char severity[CMDB_CVE_SEVERITY_LEN];
+  double cvss_score;
+  int kev;
+  double epss;
+  int risk_score;
+  char risk_band[16];
+  char top_status[CMDB_CVE_STATUS_LEN];
+  int top_risk_score;
+  char top_risk_band[16];
+  char top_criticality[32];
+  char top_environment[64];
+  char top_business_service[CMDB_CVE_PACKAGE_LEN];
+  char top_exposure[64];
+  size_t match_count;
+  size_t status_counts[8];
+  size_t host_count;
+  size_t host_stored;
+  char hosts[8][256];
+} cmdb_cve_match_group_t;
+
+typedef struct {
+  char id[37];
+  char cve_id[CMDB_CVE_ID_LEN];
+  char source_id[CMDB_CVE_SOURCE_ID_LEN];
+  char package_name[CMDB_CVE_PACKAGE_LEN];
+  char source_package[CMDB_CVE_PACKAGE_LEN];
+  char vendor_status[CMDB_CVE_VENDOR_STATUS_LEN];
+  char vendor_status_source[CMDB_CVE_VENDOR_SOURCE_LEN];
+} cmdb_cve_vendor_match_t;
+
 int cmdb_cve_matches_list(cmdb_db_t *db, int include_inactive,
                           cmdb_cve_match_t **out, size_t *count,
                           cmdb_error_t *err);
+int cmdb_cve_matches_query(cmdb_db_t *db,
+                           const cmdb_cve_match_filter_t *filter,
+                           cmdb_cve_match_t **out, size_t *count,
+                           size_t *total, cmdb_error_t *err);
+int cmdb_cve_matches_summary(cmdb_db_t *db,
+                             const cmdb_cve_match_filter_t *filter,
+                             cmdb_cve_match_summary_t *out,
+                             cmdb_error_t *err);
+void cmdb_cve_matches_summary_free(cmdb_cve_match_summary_t *summary);
+int cmdb_cve_match_groups(cmdb_db_t *db,
+                          const cmdb_cve_match_filter_t *filter,
+                          cmdb_cve_match_group_t **out, size_t *count,
+                          size_t *total, cmdb_error_t *err);
+void cmdb_cve_match_groups_free(cmdb_cve_match_group_t *groups);
+int cmdb_cve_vendor_matches_list(cmdb_db_t *db, const char *source_prefix,
+                                 cmdb_cve_vendor_match_t **out, size_t *count,
+                                 cmdb_error_t *err);
+void cmdb_cve_vendor_matches_free(cmdb_cve_vendor_match_t *matches);
 void cmdb_cve_matches_free(cmdb_cve_match_t *matches);
 
 int cmdb_cve_advisory_get(cmdb_db_t *db, const char *cve_id,

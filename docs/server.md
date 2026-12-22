@@ -9,7 +9,7 @@ For a single linear install walkthrough, start with
 [`installation.md`](installation.md). This document is the detailed reference for
 the server-specific parts.
 
-> **Status:** v0.8.2 ships server-only DEB/RPM/TGZ packages and a server-only
+> **Status:** v0.8.3 ships server-only DEB/RPM/TGZ packages and a server-only
 > container image, with hardened startup, `/healthz` and `/readyz`, graceful
 > shutdown, admin-only encrypted online backup/restore endpoints, and bundled
 > downloadable Linux/Windows agent archives.
@@ -57,10 +57,10 @@ GTK/WebKit dependencies:
 
 ```bash
 # Debian/Ubuntu
-sudo apt install ./cmdb-lite-server_0.8.2_amd64.deb
+sudo apt install ./cmdb-lite-server_0.8.3_amd64.deb
 
 # Fedora
-sudo dnf install ./cmdb-lite-server-0.8.2-*.rpm
+sudo dnf install ./cmdb-lite-server-0.8.3-*.rpm
 ```
 
 Check the installed server build with:
@@ -355,13 +355,21 @@ resolution does not run and previously imported matches remain active.
 
 Authenticated users with the normal ready session can call the vulnerability
 RPC methods (`cve.assessments_list`, `cve.sources_list`, `cve.matches_list`,
-`cve.advisory_get`, `cve.match_set_status`, `cve.set_cve_status`,
-`cve.match_events`, `cve.history_list`, `cve.history_capture`,
-`cve.import_vex`, and `sbom.import`) through the server RPC allowlist. Administrators can trigger a
+`cve.matches_summary`, `cve.match_groups`, `cve.advisory_get`,
+`cve.match_set_status`, `cve.set_cve_status`, `cve.match_events`,
+`cve.history_list`, `cve.history_capture`, `cve.import_vex`, and
+`sbom.import`) through the server RPC allowlist. The vulnerability UI requests
+`cve.matches_summary` for global/filtered counts and `cve.match_groups` or
+paged/filtered `cve.matches_list` results (at most 500-1,000 matches per page)
+instead of loading every match at once. Ubuntu vendor-status sync uses the
+internal `cve.vendor_matches_list` RPC with lightweight match rows, and posture
+history computes aggregates directly in SQLite. CVE reports are capped at 5,000
+active matches and return a validation error beyond that limit. Administrators can trigger a
 manual sync from the **Vulnerabilities** tab; the `cve.sync_now` and
 `cve.sync_state` calls are handled by the server without exposing the internal
 feed import/export methods (`cve.import_file`, `cve.export_file`,
-`cve.expire_risks`) to browsers. Internal sync calls run `cve.expire_risks`
+`cve.expire_risks`, `cve.vendor_matches_list`) to browsers. Internal sync calls
+run `cve.expire_risks`
 and `cve.history_capture` directly through the RPC bridge.
 
 Reports are downloaded from `GET /api/v1/cve/report?format=pdf|csv|json`. The
@@ -569,9 +577,11 @@ history, and added CVE-level bulk triage dispositions, schema v14 added
 metadata, rebuilt match/disposition tables preserving rows and history, and
 added `cve_posture_history` and `cve_vex_statements`; v0.8.0 added schema v15
 first-class container/artifact records, online backup/restore, and in-app agent
-downloads, v0.8.1 added `cmdb-rpc` child restart/reopen recovery, and v0.8.2
-chunks CVE feed imports and prioritizes interactive RPC calls between chunks
-with no schema change. Upgrade agents for
+downloads, v0.8.1 added `cmdb-rpc` child restart/reopen recovery, v0.8.2
+chunked CVE feed imports and prioritized interactive RPC calls between chunks,
+and v0.8.3 paginates/summarizes vulnerability lists and uses lightweight
+vendor-status and history queries so large match sets stay within `cmdb-rpc`
+memory, with no schema change. Upgrade agents for
 Flatpak/Snap, per-user Windows, optional Docker container/image/package-scan and
 running-container language coverage (including virtualenvs/Go/Maven/.NET/Rust
 manifest probes), and CI-linked SBOM imports. Restarting the server invalidates

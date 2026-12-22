@@ -212,7 +212,8 @@ func (c *cveSync) syncUbuntuVendorStatuses(ctx context.Context) {
 	var response struct {
 		Items []cveUbuntuAPIMatch `json:"items"`
 	}
-	if err := c.rpc.callResult("cve.matches_list", map[string]any{},
+	if err := c.rpc.callResult("cve.vendor_matches_list",
+		map[string]any{"source_prefix": "ubuntu:"},
 		"cve-sync", &response); err != nil {
 		log.Printf("cve-sync: cannot list active matches for Ubuntu vendor status: %v", err)
 		return

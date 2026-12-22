@@ -619,7 +619,13 @@ timestamp; intermediate chunks do not resolve stale matches, and only the final
 chunk resolves active matches not observed since that timestamp (scoped to the
 changed CVEs for incremental NVD product syncs). Between chunks the background
 sync yields the RPC bridge to interactive requests so login, pages, and API
-calls stay responsive during large imports. The NVD
+calls stay responsive during large imports. The vulnerability UI requests
+summary counts and grouped or paged match results (200 matches per page) from
+SQLite instead of materializing every match, Ubuntu vendor-status sync reads
+only the lightweight match fields it needs, and posture history uses aggregate
+queries, so tens of thousands of matches no longer exhaust the `cmdb-rpc`
+process. CVE reports are limited to 5,000 active matches and return a
+validation error for larger datasets. The NVD
 product/Windows sync runs at the end of each sync pass, after supported
 distribution feeds, and also runs when there are no supported distribution
 agent targets but Windows agents or complete CI product mappings exist. The
@@ -702,8 +708,10 @@ The Vulnerabilities tab exports the current assessment as PDF, CSV, or JSON:
   `fixed_version` when NVD provides a `versionEndExcluding`/
   `versionEndIncluding` boundary.
 
-In desktop-local mode the report is saved through the normal file dialog. In
-server mode authenticated users download it from
+Reports include up to 5,000 active matches; larger datasets return a
+validation error instead of exhausting `cmdb-rpc` memory. In desktop-local mode
+the report is saved through the normal file dialog. In server mode
+authenticated users download it from
 `GET /api/v1/cve/report?format=pdf|csv|json`. Reports are plaintext; store and
 delete them according to data-handling policy. Exports are audited with the
 format used.
@@ -771,7 +779,8 @@ pending/staleness, status/audit/history transitions, coverage assessment,
 product mapping attributes and CPE aliases (including UniFi UDM/Dream Machine
 and OPNsense), product match import and incremental/full stale resolution,
 chunked imports with shared stamps and stale cutoffs across agent and product
-matches,
+matches, paginated/filtered match queries, match summary and CVE group
+aggregates, and lightweight vendor match lists,
 risk scoring and sort order, accepted-risk validation/expiry auto-reopen,
 fixed-version reopen and disposition clearing, posture history capture/trends,
 OpenVEX/CSAF ingestion, CSV/JSON/PDF exports with schema v14 fields, PDF
@@ -829,8 +838,8 @@ default offline test suite.
 - Only authenticated server sessions can call the CVE read/status and
   `sbom.import` RPC methods; SBOM imports are bounded and written through
   prepared statements into the encrypted database.
-- `cve.import_file` and `cve.export_file` are internal server-only RPC methods
-  and are not in the browser allowlist.
+- `cve.import_file`, `cve.export_file`, and `cve.vendor_matches_list` are
+  internal server-only RPC methods and are not in the browser allowlist.
 - The report download route requires a ready authenticated session and writes
   temporary reports inside a private server temporary directory.
 - Feed URLs are fixed HTTPS URLs in `cmdb-server`; no user-supplied URL is

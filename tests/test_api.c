@@ -1120,6 +1120,62 @@ void test_api(void) {
       TEST_ASSERT(cJSON_IsTrue(ok));
       items = cJSON_GetObjectItemCaseSensitive(result, "items");
       TEST_ASSERT(cJSON_IsArray(items) && cJSON_GetArraySize(items) == 0);
+      {
+        cJSON *total = cJSON_GetObjectItemCaseSensitive(result, "total");
+        TEST_ASSERT(total != NULL && total->valuedouble == 0);
+      }
+      cJSON_Delete(response);
+    }
+
+    response = api_call(app,
+      "{\"id\":720,\"method\":\"cve.matches_list\",\"params\":{"
+      "\"limit\":0}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      TEST_ASSERT(cJSON_IsFalse(
+        cJSON_GetObjectItemCaseSensitive(response, "ok")));
+      cJSON_Delete(response);
+    }
+
+    response = api_call(app,
+      "{\"id\":724,\"method\":\"cve.matches_summary\",\"params\":{}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      cJSON *value;
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      result = cJSON_GetObjectItemCaseSensitive(response, "result");
+      TEST_ASSERT(cJSON_IsTrue(ok));
+      value = cJSON_GetObjectItemCaseSensitive(result, "active_matches");
+      TEST_ASSERT(value != NULL && value->valuedouble == 0);
+      value = cJSON_GetObjectItemCaseSensitive(result, "by_ci");
+      TEST_ASSERT(cJSON_IsArray(value) && cJSON_GetArraySize(value) == 0);
+      cJSON_Delete(response);
+    }
+
+    response = api_call(app,
+      "{\"id\":725,\"method\":\"cve.match_groups\",\"params\":{}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      result = cJSON_GetObjectItemCaseSensitive(response, "result");
+      TEST_ASSERT(cJSON_IsTrue(ok));
+      items = cJSON_GetObjectItemCaseSensitive(result, "items");
+      TEST_ASSERT(cJSON_IsArray(items) && cJSON_GetArraySize(items) == 0);
+      TEST_ASSERT(cJSON_GetObjectItemCaseSensitive(result, "total")
+                    ->valuedouble == 0);
+      cJSON_Delete(response);
+    }
+
+    response = api_call(app,
+      "{\"id\":726,\"method\":\"cve.vendor_matches_list\",\"params\":{"
+      "\"source_prefix\":\"ubuntu:\"}}");
+    TEST_ASSERT(response != NULL);
+    if (response != NULL) {
+      ok = cJSON_GetObjectItemCaseSensitive(response, "ok");
+      result = cJSON_GetObjectItemCaseSensitive(response, "result");
+      TEST_ASSERT(cJSON_IsTrue(ok));
+      items = cJSON_GetObjectItemCaseSensitive(result, "items");
+      TEST_ASSERT(cJSON_IsArray(items) && cJSON_GetArraySize(items) == 0);
       cJSON_Delete(response);
     }
 

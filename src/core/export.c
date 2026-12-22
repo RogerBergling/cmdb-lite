@@ -950,11 +950,28 @@ static void cve_report_data_free(cve_report_data_t *data) {
   memset(data, 0, sizeof(*data));
 }
 
+#define CVE_REPORT_MATCH_LIMIT 5000
+
 static int cve_report_load(cmdb_db_t *db, cve_report_data_t *data,
                            cmdb_error_t *err) {
+  cmdb_cve_match_summary_t summary;
   size_t i;
 
   memset(data, 0, sizeof(*data));
+  if (cmdb_cve_matches_summary(db, NULL, &summary, err) != 0) {
+    return -1;
+  }
+  if (summary.active_matches > CVE_REPORT_MATCH_LIMIT) {
+    size_t active_matches = summary.active_matches;
+    cmdb_cve_matches_summary_free(&summary);
+    cmdb_error_set(
+      err, CMDB_ERR_VALIDATION,
+      "CVE report supports up to %d active matches; %zu active matches "
+      "require the paginated vulnerability view",
+      CVE_REPORT_MATCH_LIMIT, active_matches);
+    return -1;
+  }
+  cmdb_cve_matches_summary_free(&summary);
   if (cmdb_cve_assessments_list(db, &data->assessments,
                                 &data->assessment_count, err) != 0) {
     return -1;
