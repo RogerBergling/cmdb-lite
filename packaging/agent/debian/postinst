@@ -25,7 +25,9 @@ if [ -d /run/systemd/system ]; then
   systemctl daemon-reload >/dev/null 2>&1 || true
   systemctl enable cmdb-agent.service >/dev/null 2>&1 || true
   if [ -f /etc/cmdb-lite-agent/agent.json ]; then
-    systemctl try-restart cmdb-agent.service >/dev/null 2>&1 || true
+    # restart, not try-restart: an upgrade stops the inactive unit first, and
+    # try-restart does nothing when the unit is not already running.
+    systemctl restart cmdb-agent.service >/dev/null 2>&1 || true
   fi
 fi
 

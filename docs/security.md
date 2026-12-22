@@ -425,9 +425,11 @@ The monitored fallback contact is `github@bergling.net`. See
   backups only.
 - The derived key is not `sodium_mlock`ed. Swap, hibernation, and core dumps are
   OS-level concerns; zeroization happens on normal close, not on a crash.
-- The Go server holds the database passphrase in a Go string. Go strings cannot
-  be reliably wiped, so the passphrase may remain in the server process memory
-  until exit. Restrict core dumps and swap for server deployments.
+- The Go server holds the database passphrase in Go strings for backup/restore
+  validation and to reopen the database after restarting an unexpectedly exited
+  `cmdb-rpc` child. Go strings cannot be reliably wiped, so the passphrase may
+  remain in the server process memory until exit. Restrict core dumps and swap
+  for server deployments.
 - Server mode has no persistent lockout, RBAC, or session list. TOTP and at
   least one unused recovery code are required before inventory access;
   admin-created/reset passwords are forced to change. Optional passkeys are a

@@ -1,6 +1,6 @@
 # Application inventory agent
 
-> **Status: released in v0.7.0; current release v0.8.0.** The agent reports installed
+> **Status: released in v0.7.0; current release v0.8.1.** The agent reports installed
 > application inventory to a `cmdb-server` and stores current software plus a
 > bounded change history in the encrypted database.
 
@@ -244,8 +244,8 @@ archives are built from the same version/commit as the server.
 Install the packaged service, then enroll as root:
 
 ```bash
-sudo apt install ./cmdb-lite-agent_0.8.0_amd64.deb
-# or: sudo dnf install ./cmdb-lite-agent-0.8.0-*.rpm
+sudo apt install ./cmdb-lite-agent_0.8.1_amd64.deb
+# or: sudo dnf install ./cmdb-lite-agent-0.8.1-*.rpm
 
 sudo cmdb-agent enroll \
   --server https://cmdb.example.internal \
@@ -297,7 +297,7 @@ than `--token` to keep it out of shell history. The helper is kept at
 Install the MSI and enroll from an elevated prompt:
 
 ```powershell
-msiexec /i .\cmdb-lite-agent-0.8.0-windows-x64.msi
+msiexec /i .\cmdb-lite-agent-0.8.1-windows-x64.msi
 & "C:\Program Files\cmdb-lite-agent\cmdb-agent.exe" enroll `
   --server https://cmdb.example.internal `
   --token <one-time-token>
@@ -314,7 +314,7 @@ uninstall registry and loaded per-user `HKEY_USERS` hives.
 For automated deployment, the MSI also accepts public properties:
 
 ```powershell
-msiexec /i .\cmdb-lite-agent-0.8.0-windows-x64.msi /qn `
+msiexec /i .\cmdb-lite-agent-0.8.1-windows-x64.msi /qn `
   SERVER_URL="https://cmdb.example.internal" `
   ENROLLMENT_TOKEN="<one-time-token>"
 ```
@@ -482,6 +482,9 @@ applications that were absent from that report.
 | `cmdb-lite-agent-windows-amd64.zip` | Server-hosted Windows archive with `cmdb-agent.exe`. |
 | `install-agent.sh` | DEB-only unattended install/enroll helper; verifies `SHA256SUMS`. |
 
-Upgrading the agent package replaces the binary and unit. The configuration and
-server-side history are unchanged. Uninstalling the Linux package disables and
-stops the service; the configuration is removed on Debian purge and RPM erase.
+Upgrading the agent package replaces the binary and unit. The Linux package
+scripts stop the service before replacing the files and restart it after the
+upgrade when `/etc/cmdb-lite-agent/agent.json` exists; enrollment is not
+repeated. The configuration and server-side history are unchanged. Uninstalling
+the Linux package disables and stops the service; the configuration is removed
+on Debian purge and RPM erase.

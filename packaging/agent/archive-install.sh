@@ -15,6 +15,12 @@ for file in cmdb-agent cmdb-agent.service agent.json.example; do
   fi
 done
 
+# Replacing a running executable can fail; stop the old unit first. The
+# post-install block starts a configured agent again below.
+if [ -d /run/systemd/system ]; then
+  systemctl stop cmdb-agent.service >/dev/null 2>&1 || true
+fi
+
 install -m 0755 "$script_dir/cmdb-agent" /usr/bin/cmdb-agent
 install -d -m 0755 /etc/systemd/system
 install -m 0644 "$script_dir/cmdb-agent.service" \
@@ -47,7 +53,9 @@ if [ -d /run/systemd/system ]; then
   systemctl daemon-reload >/dev/null 2>&1 || true
   systemctl enable cmdb-agent.service >/dev/null 2>&1 || true
   if [ -f /etc/cmdb-lite-agent/agent.json ]; then
-    systemctl try-restart cmdb-agent.service >/dev/null 2>&1 || true
+    # restart, not try-restart: the old unit was stopped above, and
+    # try-restart does nothing when the unit is not already running.
+    systemctl restart cmdb-agent.service >/dev/null 2>&1 || true
   fi
 fi
 

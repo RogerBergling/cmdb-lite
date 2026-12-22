@@ -2,7 +2,16 @@
 set -e
 
 if [ -d /run/systemd/system ]; then
-  systemctl disable --now cmdb-agent.service >/dev/null 2>&1 || true
+  case "${1:-}" in
+    remove|deconfigure)
+      systemctl disable --now cmdb-agent.service >/dev/null 2>&1 || true
+      ;;
+    upgrade|failed-upgrade)
+      # Stop before the binary is replaced, but keep the unit enabled. The
+      # new package's postinst restarts it when a configuration exists.
+      systemctl stop cmdb-agent.service >/dev/null 2>&1 || true
+      ;;
+  esac
 fi
 
 exit 0

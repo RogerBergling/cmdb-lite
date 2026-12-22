@@ -2,12 +2,12 @@
 
 > **Live demos and hosted apps:** <https://blog.bergling.net/apps/>
 
-**Project facts (2026-12-22):** version **0.8.0** · C17/CMake + Go server/agent, SQLCipher and Argon2id · CTest and Go tests · MIT licensed.
+**Project facts (2026-12-22):** version **0.8.1** · C17/CMake + Go server/agent, SQLCipher and Argon2id · CTest and Go tests · MIT licensed.
 
 A local-first, encrypted Configuration Management Database (CMDB) for Linux and
 Windows.
 
-> **Status: v0.8.0.** The repository contains the C17 core,
+> **Status: v0.8.1.** The repository contains the C17 core,
 > SQLCipher storage layer, Argon2id key derivation, CI categories/types/custom
 > fields, impact-aware typed relationships, seeded infrastructure services,
 > CSV/TSV import, dependency graph builder, `.drawio` export, an embedded
@@ -28,12 +28,15 @@ Windows.
 > check is still recommended.
 
 > **Security note:** the 2026-11-25 audit's MFA-reset fix is included in the
-> v0.8.0 packages.
+> v0.8.1 packages.
 >
-> **Release status:** v0.8.0 is the latest published release. It adds schema v15
-> first-class container/artifact records, Docker metadata and language probes,
-> deep container package scans, SBOM import, server online backup/restore,
-> in-app `cmdb-agent` downloads, and the EUVD large-record fix. v0.7.3 added
+> **Release status:** v0.8.1 is the latest published release. It adds automatic
+> `cmdb-rpc` child restart/reopen recovery so an unexpected child exit no longer
+> leaves login and API calls failing with `write |1: broken pipe`, and fixes
+> agent package upgrade service restarts. v0.8.0 added schema v15 first-class
+> container/artifact records, Docker metadata and language probes, deep
+> container package scans, SBOM import, server online backup/restore, in-app
+> `cmdb-agent` downloads, and the EUVD large-record fix. v0.7.3 added
 > TOTP QR enrollment, administrator host deletion, the machine-ID reuse warning,
 > and the unattended DEB installer. v0.7.2 added the production server container
 > image, `/healthz` and `/readyz`, and graceful shutdown. v0.7.1 added the
@@ -176,7 +179,7 @@ bar after opening a database or connecting to a server. For example, a local
 Debug build shows:
 
 ```text
-v0.8.0 · build 1234 · commit abc123def456 · 2026-11-11T21:05:48Z · Linux/x86_64 · Debug
+v0.8.1 · build 1234 · commit abc123def456 · 2026-11-11T21:05:48Z · Linux/x86_64 · Debug
 ```
 
 The server exposes the same information:
@@ -241,24 +244,24 @@ latest release from:
 
 <https://github.com/RogerBergling/cmdb-lite/releases/latest>
 
-Release assets (the latest published release is v0.8.0; substitute the version
+Release assets (the latest published release is v0.8.1; substitute the version
 you download):
 
 | Platform | Files |
 |---|---|
-| Debian/Ubuntu | `cmdb-lite_0.8.0_amd64.deb` |
-| Fedora (RHEL untested) | `cmdb-lite-0.8.0-*.rpm` |
-| Portable Linux | `cmdb-lite-0.8.0-linux-x86_64.tar.gz` |
+| Debian/Ubuntu | `cmdb-lite_0.8.1_amd64.deb` |
+| Fedora (RHEL untested) | `cmdb-lite-0.8.1-*.rpm` |
+| Portable Linux | `cmdb-lite-0.8.1-linux-x86_64.tar.gz` |
 | Flatpak (Linux) | `cmdb-lite.flatpak` |
 | Windows portable | `cmdb-lite-windows-x64.zip` |
-| Windows installer | `cmdb-lite-0.8.0-windows-x64.msi` |
-| Server-only DEB (v0.7.0+) | `cmdb-lite-server_0.8.0_amd64.deb` |
-| Server-only RPM (v0.7.0+) | `cmdb-lite-server-0.8.0-*.rpm` |
-| Server-only tarball (v0.7.0+) | `cmdb-lite-server-0.8.0-linux-x86_64.tar.gz` |
-| Agent DEB (v0.7.0+) | `cmdb-lite-agent_0.8.0_amd64.deb` |
-| Agent RPM (v0.7.0+) | `cmdb-lite-agent-0.8.0-*.rpm` |
-| Agent Linux tarball (v0.7.0+) | `cmdb-lite-agent-0.8.0-linux-x86_64.tar.gz` |
-| Agent Windows ZIP/MSI (v0.7.0+) | `cmdb-lite-agent-0.8.0-windows-x64.zip`, `cmdb-lite-agent-0.8.0-windows-x64.msi` |
+| Windows installer | `cmdb-lite-0.8.1-windows-x64.msi` |
+| Server-only DEB (v0.7.0+) | `cmdb-lite-server_0.8.1_amd64.deb` |
+| Server-only RPM (v0.7.0+) | `cmdb-lite-server-0.8.1-*.rpm` |
+| Server-only tarball (v0.7.0+) | `cmdb-lite-server-0.8.1-linux-x86_64.tar.gz` |
+| Agent DEB (v0.7.0+) | `cmdb-lite-agent_0.8.1_amd64.deb` |
+| Agent RPM (v0.7.0+) | `cmdb-lite-agent-0.8.1-*.rpm` |
+| Agent Linux tarball (v0.7.0+) | `cmdb-lite-agent-0.8.1-linux-x86_64.tar.gz` |
+| Agent Windows ZIP/MSI (v0.7.0+) | `cmdb-lite-agent-0.8.1-windows-x64.zip`, `cmdb-lite-agent-0.8.1-windows-x64.msi` |
 | Agent DEB installer | `install-agent.sh` |
 | Checksums | `SHA256SUMS` |
 
@@ -300,7 +303,7 @@ Install the dependencies first, then the package:
 ```bash
 sudo apt update
 sudo apt install -y libgtk-3-0t64 libwebkit2gtk-4.1-0 libssl3t64
-sudo apt install ./cmdb-lite_0.8.0_amd64.deb
+sudo apt install ./cmdb-lite_0.8.1_amd64.deb
 cmdb
 ```
 
@@ -315,7 +318,7 @@ Flatpak or build from source. The Flatpak is the fully self-contained option.
 Install with `dnf` so dependencies are resolved automatically:
 
 ```bash
-sudo dnf install ./cmdb-lite-0.8.0-*.rpm
+sudo dnf install ./cmdb-lite-0.8.1-*.rpm
 cmdb
 ```
 
@@ -341,21 +344,21 @@ SmartScreen warning.
 **MSI installer**
 
 ```powershell
-msiexec /i .\cmdb-lite-0.8.0-windows-x64.msi
+msiexec /i .\cmdb-lite-0.8.1-windows-x64.msi
 ```
 
 The MSI is per-machine, requires administrator elevation, and creates a Start
 Menu shortcut. Uninstall with:
 
 ```powershell
-msiexec /x .\cmdb-lite-0.8.0-windows-x64.msi
+msiexec /x .\cmdb-lite-0.8.1-windows-x64.msi
 ```
 
 ### Portable Linux tarball
 
 ```bash
-tar -xzf cmdb-lite-0.8.0-linux-x86_64.tar.gz
-./cmdb-lite-0.8.0-linux-x86_64/bin/cmdb
+tar -xzf cmdb-lite-0.8.1-linux-x86_64.tar.gz
+./cmdb-lite-0.8.1-linux-x86_64/bin/cmdb
 ```
 
 The ELF requires GTK3, WebKitGTK 4.1, expat, and the system OpenSSL 3
@@ -472,6 +475,13 @@ memory-only and are lost on restart. Opening a server-managed database in local
 desktop mode bypasses application logins. See
 [`docs/authentication.md`](docs/authentication.md) for the full design and
 [`docs/backup.md`](docs/backup.md) for backup implications.
+
+`cmdb-server` supervises its single `cmdb-rpc` child. If the child exits
+unexpectedly, subsequent RPC calls detect the dead pipe, start a new bridge,
+reopen the database with the configured passphrase, and retry requests that were
+not delivered (plus idempotent auth-state saves). This recovers login, feeds,
+and agent reporting from a broken pipe; other in-flight calls return an error so
+the caller can retry.
 
 Server mode also accepts unattended agent reports on
 `/api/v1/agent/enroll` and `/api/v1/agent/report`. Administrators create
@@ -631,10 +641,10 @@ backup is created first and its path is shown after opening.
 
 ```bash
 # Debian/Ubuntu
-sudo apt install ./cmdb-lite_0.8.0_amd64.deb
+sudo apt install ./cmdb-lite_0.8.1_amd64.deb
 
 # Fedora
-sudo dnf upgrade ./cmdb-lite-0.8.0-*.rpm
+sudo dnf upgrade ./cmdb-lite-0.8.1-*.rpm
 ```
 
 On Windows, install the new MSI or replace the portable executable and open the
@@ -1156,7 +1166,7 @@ Operations:
   archives from the **Applications** tab; the image includes them under
   `/opt/cmdb/agent/`.
 - Pin an immutable image tag or digest in production. `main`/`edge` track the
-  default branch; `0.8.0`, `0.8`, and `latest` are release tags.
+  default branch; `0.8.1`, `0.8`, and `latest` are release tags.
 - The image is public and contains no secrets; the database passphrase is
   supplied at runtime through the secret file.
 
@@ -1179,10 +1189,10 @@ assets, a systemd unit, documentation, and a sample environment file.
 
 ```bash
 # Debian/Ubuntu
-sudo apt install ./cmdb-lite-server_0.8.0_amd64.deb
+sudo apt install ./cmdb-lite-server_0.8.1_amd64.deb
 
 # Fedora
-sudo dnf install ./cmdb-lite-server-0.8.0-*.rpm
+sudo dnf install ./cmdb-lite-server-0.8.1-*.rpm
 
 # Create the root-only passphrase file from the example, then edit it.
 sudo install -d -o root -g root -m 0700 /etc/cmdb-lite
@@ -1243,8 +1253,8 @@ panel is administrator-only and is hidden when the directory is empty.
 **Linux**
 
 ```bash
-sudo apt install ./cmdb-lite-agent_0.8.0_amd64.deb
-# or: sudo dnf install ./cmdb-lite-agent-0.8.0-*.rpm
+sudo apt install ./cmdb-lite-agent_0.8.1_amd64.deb
+# or: sudo dnf install ./cmdb-lite-agent-0.8.1-*.rpm
 sudo cmdb-agent enroll \
   --server https://cmdb.example.internal \
   --token <one-time-token>
@@ -1266,7 +1276,7 @@ It verifies the release DEB against `SHA256SUMS`, installs it, and runs
 **Windows**
 
 ```powershell
-msiexec /i .\cmdb-lite-agent-0.8.0-windows-x64.msi
+msiexec /i .\cmdb-lite-agent-0.8.1-windows-x64.msi
 & "C:\Program Files\cmdb-lite-agent\cmdb-agent.exe" enroll `
   --server https://cmdb.example.internal `
   --token <one-time-token>
@@ -1318,7 +1328,7 @@ For automated Windows deployment, the MSI accepts public `SERVER_URL` and
 `ENROLLMENT_TOKEN` properties:
 
 ```powershell
-msiexec /i .\cmdb-lite-agent-0.8.0-windows-x64.msi /qn `
+msiexec /i .\cmdb-lite-agent-0.8.1-windows-x64.msi /qn `
   SERVER_URL="https://cmdb.example.internal" `
   ENROLLMENT_TOKEN="<one-time-token>"
 ```
@@ -2040,7 +2050,7 @@ It installs the static vcpkg dependencies, builds, tests, and creates:
 
 ```text
 dist\cmdb-lite-windows-x64.zip
-dist\cmdb-lite-0.8.0-windows-x64.msi
+dist\cmdb-lite-0.8.1-windows-x64.msi
 dist\cmdb-lite-windows-x64\bin\cmdb.exe
 ```
 
@@ -2220,7 +2230,8 @@ cmdb_tests                       ok
 `agent_test.go`, `cve_test.go`, `cve_report_test.go`,
 `cve_sources_test.go`, `cve_enrich_test.go`, `cve_ubuntu_test.go`,
 `cve_docker_test.go`, `cve_container_test.go`, `cve_lang_test.go`,
-`cve_win_test.go`, `backup_test.go`, and `agent_download_test.go`). The CVE tests cover Debian/RPM/APK/CPE version ordering,
+`cve_win_test.go`, `backup_test.go`, `agent_download_test.go`, and
+`rpc_test.go`). The CVE tests cover Debian/RPM/APK/CPE version ordering,
 CVSS scoring, OVAL/OSV/Fedora/Kali/NVD/CVE List/EUVD/GitHub parser and matching
 fixtures, OSV Alpine/Alma/Rocky/SUSE/openSUSE matching, OSV language targets
 and archive matching (PyPI, npm, RubyGems, Packagist, Go, crates.io, Maven,
@@ -2529,6 +2540,8 @@ is still needed before a public or enterprise production rollout.
 - [x] Publish v0.8.0 with schema v15 container/artifact records, Docker/OSV
       probes, SBOM import, online backup/restore, and in-app agent downloads;
       verify all assets and `SHA256SUMS`.
+- [x] Publish v0.8.1 with automatic RPC-child reconnect/reopen recovery and
+      agent upgrade service restarts; verify all assets and `SHA256SUMS`.
 - [x] Signing and SBOMs are not required by the rollout decision. Windows
       artifacts are unsigned and may trigger SmartScreen.
 - [ ] Pin the vcpkg baseline and GitHub Actions SHAs for reproducible builds.
@@ -2629,7 +2642,7 @@ is still needed before a public or enterprise production rollout.
 
 There is no formal long-term support policy yet. The repository is validated on
 the CI platforms listed above, and only the latest release should be considered
-tested. Server mode is v0.8.0 code and is built/tested on Linux x86_64;
+tested. Server mode is v0.8.1 code and is built/tested on Linux x86_64;
 Windows server support is not implemented. Before production use, define:
 
 - which versions receive security fixes;

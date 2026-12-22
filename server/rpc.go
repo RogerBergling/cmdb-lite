@@ -3,8 +3,10 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"sync"
@@ -18,23 +20,59 @@ type rpcClient struct {
 	stdout *bufio.Reader
 	mu     sync.Mutex
 	next   int
+
+	path           string
+	args           []string
+	dbPath         string
+	dbPassphrase   string
+	reconnectReady bool
 }
 
-func startRPC(path string) (*rpcClient, error) {
-	cmd := exec.Command(path)
+func launchRPC(path string, args []string) (*exec.Cmd, io.WriteCloser, *bufio.Reader, error) {
+	cmd := exec.Command(path, args...)
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return nil, nil, nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		return nil, nil, nil, err
+	}
+	return cmd, stdin, bufio.NewReaderSize(stdoutPipe, 64*1024), nil
+}
+
+func startRPC(path string) (*rpcClient, error) {
+	return startRPCCommand(path)
+}
+
+func startRPCCommand(path string, args ...string) (*rpcClient, error) {
+	cmd, stdin, stdout, err := launchRPC(path, args)
 	if err != nil {
 		return nil, err
 	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	return &rpcClient{cmd: cmd, stdin: stdin, stdout: bufio.NewReaderSize(stdout, 64*1024)}, nil
+	return &rpcClient{
+		cmd:    cmd,
+		stdin:  stdin,
+		stdout: stdout,
+		path:   path,
+		args:   args,
+	}, nil
+}
+
+// setReconnect records the database credentials needed to reopen the database
+// if the C bridge exits unexpectedly.
+func (r *rpcClient) setReconnect(dbPath, passphrase string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.dbPath = dbPath
+	r.dbPassphrase = passphrase
+	r.reconnectReady = dbPath != ""
 }
 
 type rpcError struct {
@@ -54,9 +92,8 @@ func (e *rpcError) Error() string {
 	return message
 }
 
-func (r *rpcClient) call(method string, params map[string]any, actor string) (json.RawMessage, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+func (r *rpcClient) callOnceLocked(method string, params map[string]any,
+	actor string) (json.RawMessage, bool, bool, error) {
 	r.next++
 	request := map[string]any{
 		"id":     r.next,
@@ -66,18 +103,21 @@ func (r *rpcClient) call(method string, params map[string]any, actor string) (js
 	}
 	payload, err := json.Marshal(request)
 	if err != nil {
-		return nil, err
+		return nil, false, false, err
+	}
+	if r.stdin == nil || r.stdout == nil {
+		return nil, false, true, errors.New("RPC channel is closed")
 	}
 	if _, err := r.stdin.Write(append(payload, '\n')); err != nil {
-		return nil, err
+		return nil, false, true, err
 	}
 	line, err := r.stdout.ReadBytes('\n')
 	if err != nil {
-		return nil, err
+		return nil, true, true, err
 	}
 	var response map[string]any
 	if err := json.Unmarshal(line, &response); err != nil {
-		return nil, fmt.Errorf("invalid RPC response: %w", err)
+		return nil, true, false, fmt.Errorf("invalid RPC response: %w", err)
 	}
 	ok, _ := response["ok"].(bool)
 	if !ok {
@@ -93,13 +133,101 @@ func (r *rpcClient) call(method string, params map[string]any, actor string) (js
 				failure.Detail = d
 			}
 		}
-		return nil, failure
+		return nil, true, false, failure
 	}
 	result, exists := response["result"]
 	if !exists {
-		return json.RawMessage("null"), nil
+		return json.RawMessage("null"), true, false, nil
 	}
-	return json.Marshal(result)
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return nil, true, false, err
+	}
+	return raw, true, false, nil
+}
+
+func (r *rpcClient) closeProcessLocked() {
+	if r.stdin != nil {
+		_ = r.stdin.Close()
+		r.stdin = nil
+	}
+	if r.cmd != nil {
+		if r.cmd.Process != nil {
+			_ = r.cmd.Process.Kill()
+		}
+		_ = r.cmd.Wait()
+		r.cmd = nil
+	}
+	r.stdout = nil
+}
+
+func (r *rpcClient) restartLocked() error {
+	if r.path == "" || r.dbPath == "" {
+		return errors.New("RPC reconnect is not configured")
+	}
+	r.closeProcessLocked()
+	cmd, stdin, stdout, err := launchRPC(r.path, r.args)
+	if err != nil {
+		return err
+	}
+	r.cmd = cmd
+	r.stdin = stdin
+	r.stdout = stdout
+	_, _, _, err = r.callOnceLocked("db.open", map[string]any{
+		"path":       r.dbPath,
+		"passphrase": r.dbPassphrase,
+	}, "system")
+	if err != nil {
+		r.closeProcessLocked()
+		return fmt.Errorf("reopen database: %w", err)
+	}
+	return nil
+}
+
+// idempotentAfterDelivery reports whether a request that reached a child that
+// exited before replying can be safely sent again to a restarted child.
+func idempotentAfterDelivery(method string) bool {
+	return method == "auth.state.set" || method == "auth.state.get"
+}
+
+func (r *rpcClient) call(method string, params map[string]any, actor string) (json.RawMessage, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stdin == nil || r.stdout == nil {
+		if !r.reconnectReady {
+			return nil, errors.New("RPC channel is closed")
+		}
+		if err := r.restartLocked(); err != nil {
+			return nil, err
+		}
+	}
+	raw, delivered, ioFailure, err := r.callOnceLocked(method, params, actor)
+	if err == nil {
+		return raw, nil
+	}
+	if !ioFailure || !r.reconnectReady {
+		return nil, err
+	}
+	if delivered && !idempotentAfterDelivery(method) {
+		if restartErr := r.restartLocked(); restartErr != nil {
+			log.Printf("cmdb-rpc: request %s failed after delivery (%v); reconnect failed: %v",
+				method, err, restartErr)
+			return nil, err
+		}
+		log.Printf("cmdb-rpc: request %s failed after delivery (%v); restarted RPC child",
+			method, err)
+		return nil, err
+	}
+	log.Printf("cmdb-rpc: request %s failed: %v; restarting RPC child", method, err)
+	if restartErr := r.restartLocked(); restartErr != nil {
+		log.Printf("cmdb-rpc: reconnect failed: %v", restartErr)
+		return nil, fmt.Errorf("%v; reconnect failed: %v", err, restartErr)
+	}
+	raw, _, ioFailure, retryErr := r.callOnceLocked(method, params, actor)
+	if retryErr != nil && ioFailure {
+		r.closeProcessLocked()
+	}
+	return raw, retryErr
 }
 
 func (r *rpcClient) callResult(method string, params map[string]any, actor string, out any) error {
@@ -114,6 +242,9 @@ func (r *rpcClient) close() {
 	if r == nil {
 		return
 	}
-	_ = r.stdin.Close()
-	_ = r.cmd.Wait()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reconnectReady = false
+	r.closeProcessLocked()
+	r.dbPassphrase = ""
 }

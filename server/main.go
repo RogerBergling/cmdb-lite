@@ -254,6 +254,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("open database: %v", err)
 	}
+	rpc.setReconnect(*dbPath, passphrase)
 	log.Printf("database opened: %s", string(opened))
 
 	if *resetAuth {

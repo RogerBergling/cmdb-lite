@@ -9,7 +9,7 @@ For a single linear install walkthrough, start with
 [`installation.md`](installation.md). This document is the detailed reference for
 the server-specific parts.
 
-> **Status:** v0.8.0 ships server-only DEB/RPM/TGZ packages and a server-only
+> **Status:** v0.8.1 ships server-only DEB/RPM/TGZ packages and a server-only
 > container image, with hardened startup, `/healthz` and `/readyz`, graceful
 > shutdown, admin-only encrypted online backup/restore endpoints, and bundled
 > downloadable Linux/Windows agent archives.
@@ -57,10 +57,10 @@ GTK/WebKit dependencies:
 
 ```bash
 # Debian/Ubuntu
-sudo apt install ./cmdb-lite-server_0.8.0_amd64.deb
+sudo apt install ./cmdb-lite-server_0.8.1_amd64.deb
 
 # Fedora
-sudo dnf install ./cmdb-lite-server-0.8.0-*.rpm
+sudo dnf install ./cmdb-lite-server-0.8.1-*.rpm
 ```
 
 Check the installed server build with:
@@ -247,6 +247,20 @@ Create enrollment tokens in the **Applications** tab as an administrator. The
 plaintext token is shown once. The server stores only its hash, along with the
 per-host token hash. Revoke a host token from the same view; the agent receives
 HTTP 401 on its next report.
+
+### RPC bridge recovery
+
+`cmdb-server` supervises one `cmdb-rpc` child. If the child exits unexpectedly,
+the next RPC call detects the dead pipe, starts a replacement child, reopens the
+configured database path with the server passphrase, and retries the request
+that was not delivered to the old child. Idempotent auth-state saves
+(`auth.state.set`) are also retried after a delivery failure. Other requests
+that were already delivered return their original error so callers (including
+agents) can retry; they are not blindly replayed. Login and API traffic recover
+on the next attempt without restarting the server. If reconnecting or reopening
+fails, the server logs the error and keeps returning failures; restart the
+service and inspect the database/log. The Go server retains the database
+passphrase in memory to reopen the bridge.
 
 ### In-app agent downloads
 
@@ -542,9 +556,10 @@ schema v13 added `vendor_wont_fix`, rebuilt match status constraints preserving
 history, and added CVE-level bulk triage dispositions, schema v14 added
 `accepted_risk` plus owner/justification/mitigation/expiry and vendor-status
 metadata, rebuilt match/disposition tables preserving rows and history, and
-added `cve_posture_history` and `cve_vex_statements`, and v0.8.0 adds schema v15
+added `cve_posture_history` and `cve_vex_statements`; v0.8.0 added schema v15
 first-class container/artifact records, online backup/restore, and in-app agent
-downloads. Upgrade agents for
+downloads, and v0.8.1 adds `cmdb-rpc` child restart/reopen recovery with no
+schema change. Upgrade agents for
 Flatpak/Snap, per-user Windows, optional Docker container/image/package-scan and
 running-container language coverage (including virtualenvs/Go/Maven/.NET/Rust
 manifest probes), and CI-linked SBOM imports. Restarting the server invalidates
@@ -558,6 +573,9 @@ a migrated database with an older binary.
   structured request log or access log by default.
 - Authentication and inventory changes are in the encrypted `audit_log` table,
   not in the system log. Export or forward audit events if policy requires it.
+- The server logs `cmdb-rpc: request ... failed: ...; restarting RPC child` when
+  the C bridge exits and is replaced. If reconnect fails, inspect that log and
+  restart the service.
 - Use `GET /healthz` for liveness and `GET /readyz` for readiness at the proxy
   or monitoring system. They do not include inventory data.
 - There is no metrics endpoint, request ID, or tracing.

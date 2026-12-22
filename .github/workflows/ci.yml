@@ -60,6 +60,19 @@ jobs:
             dist/*.tar.gz
           if-no-files-found: error
 
+      - name: Check agent service upgrade scripts
+        run: |
+          set -eu
+          ! grep -R 'systemctl try-restart' packaging/agent
+          grep -q 'systemctl restart cmdb-agent.service' packaging/agent/debian/postinst
+          grep -q 'systemctl restart cmdb-agent.service' packaging/agent/rpm/post.sh
+          grep -q 'systemctl restart cmdb-agent.service' packaging/agent/archive-install.sh
+          for f in packaging/agent/debian/postinst packaging/agent/debian/prerm \
+                   packaging/agent/rpm/post.sh packaging/agent/rpm/preun.sh \
+                   packaging/agent/archive-install.sh; do
+            sh -n "$f"
+          done
+
       - name: Build agent packages
         run: |
           cmake -S . -B build-agent -G Ninja \
