@@ -3,7 +3,7 @@
 # Build from the repository root:
 #   docker build -f demo/Dockerfile -t cmdb-lite-demo .
 
-ARG UBUNTU_VERSION=24.04
+ARG UBUNTU_VERSION=26.04
 
 FROM ubuntu:${UBUNTU_VERSION} AS build
 
@@ -60,6 +60,7 @@ RUN apt-get update \
       passwd \
       tini \
       wget \
+ && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --user-group --home-dir /data \
       --shell /usr/sbin/nologin cmdb \
