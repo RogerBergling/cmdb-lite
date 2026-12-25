@@ -126,6 +126,7 @@ jobs:
         with:
           image-ref: ${{ github.event_name == 'pull_request' && format('ghcr.io/rogerbergling/cmdb-lite-server:pr-{0}', github.event.number) || format('ghcr.io/rogerbergling/cmdb-lite-server@{0}', steps.build.outputs.digest) }}
           format: table
+          scanners: vuln
           vuln-type: os,library
           severity: HIGH,CRITICAL
           ignore-unfixed: true

@@ -17,6 +17,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: |
+            server/go.sum
+            agent/go.sum
+
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -24,7 +31,7 @@ jobs:
             build-essential cmake ninja-build pkg-config \
             fakeroot dpkg-dev \
             libsqlcipher-dev libsodium-dev libexpat1-dev \
-            libssl-dev zlib1g-dev golang-go \
+            libssl-dev zlib1g-dev \
             libgtk-3-dev libwebkit2gtk-4.1-dev nmap
 
       - name: Check embedded web UI

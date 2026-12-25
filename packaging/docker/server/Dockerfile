@@ -5,12 +5,19 @@
 #     -t cmdb-lite-server .
 
 ARG UBUNTU_VERSION=26.04
+ARG GO_VERSION=1.27.5
+
+FROM golang:${GO_VERSION}-trixie AS go
 
 FROM ubuntu:${UBUNTU_VERSION} AS build
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG CMDB_BUILD_NUMBER=dev
 ARG CMDB_BUILD_COMMIT=unknown
+
+COPY --from=go /usr/local/go /usr/local/go
+ENV PATH="/usr/local/go/bin:${PATH}" \
+    GOTOOLCHAIN=local
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -19,7 +26,6 @@ RUN apt-get update \
       g++ \
       gcc \
       git \
-      golang-go \
       libexpat1-dev \
       libsqlcipher-dev \
       libsodium-dev \
@@ -58,7 +64,7 @@ RUN apt-get update \
       tini \
       wget \
  && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
- && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /var/lib/apt/lists/* /usr/bin/pebble /var/lib/pebble \
  && useradd --system --uid 10001 --user-group --home-dir /data \
       --shell /usr/sbin/nologin cmdb \
  && install -d -o 10001 -g 10001 -m 0700 /data

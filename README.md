@@ -1843,7 +1843,7 @@ packaging/           Icons, embed script, Windows resources, Flatpak, installers
 - **Build system:** CMake 3.20+ with Ninja or Visual Studio 2022; CTest for the
   test suite; CPack for DEB/RPM/TGZ/WIX packages.
 - **Languages:** C17 core, C++17 only for the pinned `webview/webview`
-  dependency, Go 1.22+ for `cmdb-server` and the separate `cmdb-agent` module.
+  dependency, Go 1.26+ for `cmdb-server` and Go 1.22+ for the separate `cmdb-agent` module.
   `cmdb-rpc` is the C stdio bridge between the server and the core.
 - **Required libraries:** SQLCipher 4, libsodium, libexpat, cJSON (vendored),
   GTK3 + WebKitGTK 4.1 on Linux, WebView2 on Windows, OpenSSL 3 (SQLCipher
@@ -1859,7 +1859,7 @@ packaging/           Icons, embed script, Windows resources, Flatpak, installers
 | Option | Default | Effect |
 |---|---|---|
 | `CMDB_BUILD_UI` | `ON` | Build the GTK/WebView2 desktop client. |
-| `CMDB_BUILD_SERVER` | `ON` on Linux | Build `cmdb-server` and `cmdb-rpc`; requires Go 1.22+. Set `OFF` for Flatpak or a desktop-only build. |
+| `CMDB_BUILD_SERVER` | `ON` on Linux | Build `cmdb-server` and `cmdb-rpc`; requires Go 1.26+. Set `OFF` for Flatpak or a desktop-only build. |
 | `CMDB_SERVER_DEMO` | `OFF` | Build `cmdb-server` with demo-only login behavior for the public demo image. Never enable this for a real deployment. |
 | `CMDB_BUILD_AGENT` | `OFF` | Build the separate `cmdb-agent` package. Requires Go 1.22+ and must be combined with `-DCMDB_BUILD_UI=OFF -DCMDB_BUILD_SERVER=OFF`. |
 | `CMDB_BUILD_TESTS` | `ON` | Build the C test suite and register `cmdb_server_tests`/`cmdb_agent_tests` when those components are built. |
@@ -1874,14 +1874,15 @@ packaging/           Icons, embed script, Windows resources, Flatpak, installers
 
 ### Dependencies
 
-Ubuntu/Debian:
+Ubuntu/Debian (install Go 1.26+ separately, for example from <https://go.dev/dl/>;
+Ubuntu 24.04's `golang-go` package is too old):
 
 ```bash
 sudo apt update
 sudo apt install -y build-essential cmake ninja-build pkg-config \
   fakeroot dpkg-dev \
   libsqlcipher-dev libsodium-dev libexpat1-dev \
-  libssl-dev zlib1g-dev golang-go \
+  libssl-dev zlib1g-dev \
   libgtk-3-dev libwebkit2gtk-4.1-dev \
   nmap \
   clang lld valgrind cppcheck
@@ -2305,13 +2306,14 @@ covered by the C and Go unit tests. Those HTTP integration flows
 are **not yet committed as automated tests**, so this remains a regression
 risk.
 
-The Go server and agent build with Go 1.22+ (the modules declare 1.22; CI
-installs Ubuntu 24.04's `golang-go`) and are linked with `CGO_ENABLED=0`. The
-server's dependencies are currently `golang.org/x/crypto v0.31.0`,
-`golang.org/x/sys v0.28.0`, and `golang.org/x/term v0.27.0`; the agent uses
-`golang.org/x/sys v0.28.0`. They are older than current upstream releases and
-are not scanned in CI. Run `govulncheck` and update them as part of release
-preparation.
+The Go server builds with Go 1.26+ (the binaries in the container images are
+built with Go 1.27.5; the agent module still declares Go 1.22) and is linked
+with `CGO_ENABLED=0`. The server's dependencies are current releases including
+`golang.org/x/crypto v0.62.0`, `golang.org/x/sys v0.51.0`,
+`golang.org/x/term v0.49.0`, `github.com/klauspost/compress v1.21.0`, and
+`github.com/golang-jwt/jwt/v5 v5.4.0`. CI builds with Go 1.27.5 and scans the
+container images with Trivy. The agent uses `golang.org/x/sys v0.28.0`; run
+`govulncheck` and update it as part of release preparation.
 
 The test suite includes an encryption-at-rest assertion: it creates a database,
 writes known CI names and descriptions, verifies the plaintext does not appear in

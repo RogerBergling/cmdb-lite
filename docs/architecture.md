@@ -302,7 +302,7 @@ details are in [`server.md`](server.md).
 
 - CMake 3.20+ with Ninja or Visual Studio.
 - C17 core; C++17 only as required by the pinned `webview/webview` dependency.
-- Go 1.22+ for `cmdb-server` and the separate `cmdb-agent` module; the C bridge
+- Go 1.26+ for `cmdb-server` and Go 1.22+ for the separate `cmdb-agent` module; the C bridge
   `cmdb-rpc` is built with the core.
 - `pkg-config` for SQLCipher, libsodium, GTK3, and WebKitGTK on Linux.
 - CMake `FetchContent` pins `webview/webview` to a specific commit and SHA-256
